@@ -2,7 +2,7 @@ import 'package:flutter/services.dart';
 
 class VpnService {
   static const _channel = MethodChannel('com.example.stream_box_tv/vpn');
-  static const playlistUrl = 'https://iptv-org.github.io/iptv/countries/de.m3u8';
+  static const playlistUrl = 'https://iptv-org.github.io/iptv/countries/de.m3u';
 
   Future<bool> start() async {
     var config = await rootBundle.loadString('assets/wg/vpn.conf');
