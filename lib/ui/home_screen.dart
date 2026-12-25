@@ -35,18 +35,29 @@ class _HomeScreenState extends State<HomeScreen> {
     });
 
     try {
-      final enabled = await _warpService.isEnabled();
       final endpoint = await _warpService.getEndpoint();
-      final channels = await _playlistService.loadAssetPlaylist(
-        'assets/playlists/germany.m3u8',
-      );
+      final playlistUrl = await _warpService.getPlaylistUrl();
+      final tunnelState = await _warpService.setTunnelEnabled(true);
+
+      List<Channel> channels;
+      try {
+        channels = await _playlistService.loadRemotePlaylist(playlistUrl);
+      } catch (_) {
+        channels = await _playlistService.loadAssetPlaylist(
+          'assets/playlists/germany.m3u8',
+        );
+      }
 
       if (!mounted) return;
       setState(() {
-        _warpEnabled = enabled;
+        _warpEnabled = tunnelState == TunnelState.connected;
         _endpoint = endpoint;
         _channels = channels;
         _isLoading = false;
+        if (tunnelState != TunnelState.connected) {
+          _statusMessage =
+              'Native WireGuard VpnService is not attached yet; showing direct streams.';
+        }
       });
     } catch (e) {
       if (!mounted) return;
@@ -62,6 +73,9 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!mounted) return;
     setState(() {
       _warpEnabled = state == TunnelState.connected;
+      _statusMessage = state == TunnelState.connected
+          ? null
+          : 'Native WireGuard VpnService is not attached yet; showing direct streams.';
     });
   }
 
@@ -101,7 +115,8 @@ class _HomeScreenState extends State<HomeScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                   color: Colors.black26,
                   child: Text(
                     'Endpoint: $_endpoint  |  Channels: ${_channels.length}',
