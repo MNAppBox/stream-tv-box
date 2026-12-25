@@ -24,4 +24,4 @@ flutter:
   uses-material-design: true
   assets:
     - assets/playlists/germany.m3u8
-    - assets/wg/warp.conf
+    - assets/wg/vpn.conf

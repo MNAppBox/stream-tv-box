@@ -58,11 +58,21 @@ jobs:
             echo "sdkmanager not found under $SDK_ROOT; continuing with Flutter SDK resolution"
           fi
 
-      - name: Ensure placeholder assets exist
+      - name: Write VPN config from secret
+        env:
+          WG_CONFIG: ${{ secrets.WG_CONFIG }}
         run: |
           mkdir -p assets/wg
-          if [ ! -f "assets/wg/warp.conf" ]; then
-            printf "[Interface]\nPrivateKey = REPLACE_WITH_PRIVATE_KEY\nAddress = 172.16.0.2/32\nDNS = 1.1.1.1\nMTU = 1280\n" > assets/wg/warp.conf
+          if [ -n "$WG_CONFIG" ]; then
+            printf '%s\n' "$WG_CONFIG" > assets/wg/vpn.conf
+          else
+            # No secret: register a free WARP account with wgcf
+            curl -fsSL -o /tmp/wgcf https://github.com/ViRb3/wgcf/releases/download/v2.3.1/wgcf_2.3.1_linux_amd64
+            chmod +x /tmp/wgcf
+            cd /tmp
+            ./wgcf register --accept-tos
+            ./wgcf generate
+            cp wgcf-profile.conf "$GITHUB_WORKSPACE/assets/wg/vpn.conf"
           fi
 
       - name: Install dependencies

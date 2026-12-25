@@ -20,4 +20,4 @@ android/key.properties
 *.jks
 
 # Secrets / WireGuard keys
-assets/wg/warp.conf
+assets/wg/vpn.conf
