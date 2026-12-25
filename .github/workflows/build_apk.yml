@@ -21,6 +21,9 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
@@ -28,10 +31,30 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Ensure Android SDK 36 is installed
+      - name: Install Android SDK 36 and build-tools
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platforms;android-36" "build-tools;35.0.0"
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Android/Sdk}}"
+          CMDLINE_BIN=""
+          for candidate in \
+            "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
+            "$SDK_ROOT/cmdline-tools/bin/sdkmanager" \
+            "$SDK_ROOT/tools/bin/sdkmanager"; do
+            if [ -x "$candidate" ]; then
+              CMDLINE_BIN="$candidate"
+              break
+            fi
+          done
+
+          if [ -z "$CMDLINE_BIN" ]; then
+            CMDLINE_BIN="$(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
+          fi
+
+          if [ -n "$CMDLINE_BIN" ]; then
+            yes | "$CMDLINE_BIN" --sdk_root="$SDK_ROOT" --licenses > /dev/null || true
+            "$CMDLINE_BIN" --sdk_root="$SDK_ROOT" "platforms;android-36" "build-tools;35.0.0"
+          else
+            echo "sdkmanager not found under $SDK_ROOT; continuing with Flutter SDK resolution"
+          fi
 
       - name: Ensure placeholder assets exist
         run: |
