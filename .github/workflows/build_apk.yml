@@ -24,21 +24,20 @@ jobs:
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: "3.24.5"
+          flutter-version: "3.27.4"
           channel: stable
           cache: true
 
-      - name: Generate missing Android runner files
+      - name: Ensure Android SDK 36 is installed
         run: |
-          if [ ! -f "android/gradlew" ]; then
-            flutter create . --platforms=android --org com.example --project-name stream_box_tv
-          fi
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-36" "build-tools;35.0.0"
 
       - name: Ensure placeholder assets exist
         run: |
           mkdir -p assets/wg
           if [ ! -f "assets/wg/warp.conf" ]; then
-            echo "# Placeholder WireGuard config" > assets/wg/warp.conf
+            printf "[Interface]\nPrivateKey = REPLACE_WITH_PRIVATE_KEY\nAddress = 172.16.0.2/32\nDNS = 1.1.1.1\nMTU = 1280\n" > assets/wg/warp.conf
           fi
 
       - name: Install dependencies
