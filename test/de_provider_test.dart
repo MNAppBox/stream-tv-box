@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:stream_box_tv/core/services/stream_speed.dart';
+import 'package:stream_box_tv/core/services/live_health.dart';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stream_box_tv/core/services/de_provider.dart';
@@ -30,6 +31,127 @@ String _row(String country) {
 }
 
 void main() {
+  test('three stalls of three seconds in a minute trigger one switch', () {
+    final window = StallWindow()
+      ..completed(4000, 3000)
+      ..completed(12000, 2000);
+    expect(window.repeated(16000, 3000), isFalse);
+    window.completed(16000, 3000);
+    expect(window.repeated(22000, 2999), isFalse);
+    expect(window.repeated(22000, 3000), isTrue);
+    expect(window.repeated(65000, 3100), isFalse);
+    for (final canSwitch in [true, false]) {
+      expect(
+        LiveHealth.decide(
+          error: '',
+          rendered: true,
+          segments: 4,
+          waitingMs: 3000,
+          repeatedStalls: true,
+          canSwitch: canSwitch,
+        ),
+        canSwitch ? LiveAction.switchRoute : LiveAction.wait,
+      );
+    }
+    window.clear();
+    expect(window.repeated(25000, 4500), isFalse);
+  });
+  test('HLS links include case-insensitive paths and format parameters', () {
+    expect(LiveHealth.handles('https://cdn.test/v.M3U8?t=1'), isTrue);
+    expect(LiveHealth.handles('https://cdn.test/v?fmt=hls'), isTrue);
+    expect(LiveHealth.handles('https://cdn.test/v?output=m3u8'), isTrue);
+    expect(LiveHealth.handles('https://cdn.test/live.ts'), isFalse);
+    expect(LiveHealth.handles('https://cdn.test/live.mp4?t=.m3u8'), isFalse);
+    expect(LiveHealth.handles('file:///v.m3u8'), isFalse);
+    expect(LiveHealth.handles('bad url'), isFalse);
+  });
+  test('2.9 Mbit/s seeds the estimate but is not a permanent cap', () {
+    expect(LiveHealth.initialEstimate(2.9), 1305000);
+    expect(LiveHealth.initialEstimate(0.1), 400000);
+    expect(LiveHealth.initialEstimate(50), 1800000);
+    expect(LiveHealth.initialEstimate(null), 900000);
+    expect(LiveHealth.initialEstimate(double.nan), 900000);
+  });
+  test('recheck a slow cached winner and bound the comparison', () {
+    bool check(
+      double? rate, {
+      bool stable = true,
+      int n = 1,
+      int ms = 0,
+      bool recovery = false,
+    }) => LiveHealth.compare(
+      speed: rate,
+      stable: stable,
+      attempts: n,
+      elapsedMs: ms,
+      recovering: recovery,
+    );
+    expect(check(2.9), isTrue);
+    expect(check(null), isTrue);
+    expect(check(4), isFalse);
+    expect(check(4, stable: false), isTrue);
+    expect(check(6, stable: false), isFalse);
+    expect(check(2.9, n: 2, recovery: true), isFalse);
+    expect(check(2.9, n: 3), isFalse);
+    expect(check(2.9, ms: 12000), isFalse);
+  });
+  LiveAction decision(
+    int ms, {
+    bool frame = false,
+    int segments = 0,
+    String error = '',
+    bool alternate = true,
+  }) => LiveHealth.decide(
+    error: error,
+    rendered: frame,
+    waitingMs: ms,
+    segments: segments,
+    canSwitch: alternate,
+  );
+  test('no media switches once, then shows a bounded failure', () {
+    expect(decision(15999), LiveAction.wait);
+    expect(decision(16000), LiveAction.switchRoute);
+    expect(decision(16000, alternate: false), LiveAction.stop);
+    expect(decision(100, error: 'Netzwerk'), LiveAction.switchRoute);
+  });
+  test('media arriving without frames gets a compatibility attempt', () {
+    expect(decision(21999, segments: 1), LiveAction.wait);
+    expect(decision(22000, segments: 1), LiveAction.compatibility);
+    expect(decision(0, error: 'Decoder'), LiveAction.compatibility);
+    expect(decision(0, error: 'Format'), LiveAction.compatibility);
+  });
+  test('rebuffer timeout starts only after playback', () {
+    expect(decision(13999, frame: true, segments: 4), LiveAction.wait);
+    expect(decision(14000, frame: true, segments: 4), LiveAction.switchRoute);
+    expect(
+      decision(14000, frame: true, segments: 4, alternate: false),
+      LiveAction.stop,
+    );
+  });
+  test('no route rotation for HTTP, TLS, DRM and VPN failures', () {
+    for (final e in [
+      'HTTP 401',
+      'HTTP 403',
+      'HTTP 404',
+      'HTTP 429',
+      'HTTP 503',
+      'TLS',
+      'DRM',
+      'VPN',
+    ]) {
+      expect(decision(0, error: e), LiveAction.stop);
+    }
+  });
+  test('a stalled winner loses priority across sessions', () {
+    const weak = 'DE220 / 443', other = 'DE20 / 25000';
+    final memory = RouteMemory()
+      ..remember(weak, 2.9, 100, renewed: true)
+      ..fail(weak, 200);
+    final restored = RouteMemory()..restore(memory.encode());
+    expect(restored.stable(weak, 2.9, 250), isFalse);
+    expect(restored.rank([weak, other], null, 250).first, other);
+  });
+
   test(
     '2.7 Mbit/s triggers comparison, strong links or three samples stop',
     () {

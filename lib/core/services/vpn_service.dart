@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:openvpn_flutter/openvpn_flutter.dart';
 
 import 'de_provider.dart';
+import 'live_health.dart';
 import 'stream_speed.dart';
 import 'vpn_network.dart';
 
@@ -36,10 +37,19 @@ class VpnService {
       '${_last ?? connectedVia} · ${mbps?.toStringAsFixed(1) ?? "–"} Mbit/s';
   bool canChange = false;
 
-  Future<void> changeRoute() async {
+  Future<void> changeRoute() => _switch(recovery: false, stalled: false);
+
+  Future<void> recoverPlayback({required bool stalled}) =>
+      _switch(recovery: true, stalled: stalled);
+
+  Future<void> _switch({required bool recovery, required bool stalled}) async {
     if (_busy || !ready.value || !canChange) return;
+    if (stalled && _last != null) {
+      _memory.fail(_last!, _now);
+      unawaited(_save());
+    }
     ready.value = false;
-    await _run();
+    await _run(compareAlternates: recovery);
   }
 
   final _sources = DeCandidates(
@@ -163,7 +173,7 @@ class VpnService {
     ready.value = true;
   }
 
-  Future<void> _run() async {
+  Future<void> _run({bool compareAlternates = false}) async {
     if (_busy || !_enabled) return;
     _timer?.cancel();
     _busy = true;
@@ -207,6 +217,7 @@ class VpnService {
         final pending = labels.map(lookup).toList();
         final trial = SpeedTrial();
         final clock = Stopwatch();
+        var attempts = 0;
         bool returning = false;
         while (pending.isNotEmpty) {
           final server = pending.removeAt(0);
@@ -220,18 +231,26 @@ class VpnService {
                 ? 12
                 : 7;
             if (!await _connect(server, seconds: seconds)) return;
+            attempts++;
             final speed = mbps;
             if (speed != null) trial.rates[server.label] = speed;
             final stable =
                 speed != null && _memory.stable(server.label, speed, _now);
             if (!clock.isRunning) clock.start();
+            // A manual switch still picks the first available alternative.
+            // Never compare a usable replacement against the stalled route.
             final done =
                 returning ||
-                _last != null ||
-                stable ||
-                trial.enough(speed) ||
+                (_last != null && !compareAlternates) ||
                 pending.isEmpty ||
-                clock.elapsedMilliseconds >= 10000;
+                (compareAlternates && pending.first.label == _last) ||
+                !LiveHealth.compare(
+                  speed: speed,
+                  stable: stable,
+                  attempts: attempts,
+                  elapsedMs: clock.elapsedMilliseconds,
+                  recovering: compareAlternates,
+                );
             if (done) {
               if (returning || trial.keep(server.label)) {
                 _memory.remember(
@@ -247,8 +266,12 @@ class VpnService {
               returning = true;
               pending.insertAll(0, [lookup(trial.best!), server]);
             } else {
+              if (speed == null && attempts == 1) {
+                // Keep one verified fallback when the external probe is down.
+                pending.add(server);
+              }
               message.value =
-                  '${server.label} · ${speed?.toStringAsFixed(1)} Mbit/s · Vergleich …';
+                  '${server.label} · ${speed?.toStringAsFixed(1) ?? "–"} Mbit/s · Vergleich …';
             }
           } catch (e) {
             final why = e is VpnFailure ? e.detail : 'V03 · ${_reason(e)}';
@@ -261,7 +284,9 @@ class VpnService {
             }
             if (!returning &&
                 trial.best != null &&
-                (pending.isEmpty || clock.elapsedMilliseconds >= 10000)) {
+                (pending.isEmpty ||
+                    (compareAlternates && pending.first.label == _last) ||
+                    clock.elapsedMilliseconds >= 12000)) {
               returning = true;
               for (final label in trial.rates.keys) {
                 pending.insert(0, lookup(label));

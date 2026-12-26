@@ -1,10 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../core/models/channel.dart';
-import '../core/services/library.dart';
 import '../core/services/playlist_service.dart';
 import '../core/services/vpn_service.dart';
-import 'player_screen.dart';
+import 'adaptive_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -15,8 +14,6 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   static const _all = 'Alle';
-  static const _favorites = '★ Favoriten';
-  bool _offline = false;
   final _playlist = PlaylistService();
   final _vpn = VpnService.instance;
 
@@ -30,9 +27,6 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
-    Library.load().then((_) {
-      if (mounted) setState(() {});
-    });
     _vpn.ready.addListener(_changed);
     if (_vpn.ready.value) {
       _load();
@@ -73,21 +67,18 @@ class _HomeScreenState extends State<HomeScreen> {
     });
     try {
       List<Channel> items;
-      var offline = false;
       try {
         items = await _playlist
             .loadRemotePlaylist(VpnService.playlistUrl)
             .timeout(const Duration(seconds: 20));
       } catch (_) {
         if (!mounted || id != _revision) return;
-        offline = true;
         items = await _playlist.loadAssetPlaylist(
           'assets/playlists/germany.m3u8',
         );
       }
       if (!mounted || id != _revision) return;
       _channels = items;
-      _offline = offline;
       _category = _all;
     } catch (_) {
       if (mounted && id == _revision) _error = 'Senderliste nicht verfügbar.';
@@ -126,15 +117,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
   List<String> _groups(Channel c) => c.group.split(';');
 
-  Future<void> _play(List<Channel> list, int index) async {
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => PlayerScreen(channels: list, index: index),
-      ),
-    );
-    if (mounted) setState(() {});
-  }
-
   @override
   Widget build(BuildContext context) {
     final categories = {for (final c in _channels) ..._groups(c)}.toList()
@@ -142,10 +124,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final shown = _channels
         .where(
           (c) =>
-              (_category == _all ||
-                  (_category == _favorites
-                      ? Library.favorites.contains(c.url)
-                      : _groups(c).contains(_category))) &&
+              (_category == _all || _groups(c).contains(_category)) &&
               c.name.toLowerCase().contains(_query.toLowerCase()),
         )
         .toList();
@@ -190,15 +169,6 @@ class _HomeScreenState extends State<HomeScreen> {
       appBar: AppBar(
         title: Text('Stream Box TV (${shown.length})'),
         actions: [
-          if (_channels.any((c) => c.url == Library.last))
-            IconButton(
-              tooltip: 'Zuletzt gesehen',
-              icon: const Icon(Icons.history),
-              onPressed: () => _play(
-                _channels,
-                _channels.indexWhere((c) => c.url == Library.last),
-              ),
-            ),
           IconButton(
             icon: Icon(_query.isEmpty ? Icons.search : Icons.saved_search),
             onPressed: _search,
@@ -215,10 +185,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
-          : Padding(
-              // Keep content clear of TV overscan.
-              padding: const EdgeInsets.symmetric(horizontal: 24),
-              child: Column(
+          : Column(
               children: [
                 if (_error != null)
                   Padding(
@@ -228,17 +195,12 @@ class _HomeScreenState extends State<HomeScreen> {
                       style: const TextStyle(color: Colors.redAccent),
                     ),
                   ),
-                if (_offline)
-                  const Text(
-                    'Senderliste nicht erreichbar – Ersatzliste. Bitte neu laden.',
-                    style: TextStyle(color: Colors.orangeAccent),
-                  ),
                 SizedBox(
                   height: 56,
                   child: ListView(
                     scrollDirection: Axis.horizontal,
                     children: [
-                      for (final name in [_all, _favorites, ...categories])
+                      for (final name in [_all, ...categories])
                         Padding(
                           padding: const EdgeInsets.all(4),
                           child: ChoiceChip(
@@ -253,7 +215,6 @@ class _HomeScreenState extends State<HomeScreen> {
                 Expanded(child: _grid(shown)),
               ],
             ),
-            ),
     );
   }
 
@@ -263,7 +224,7 @@ class _HomeScreenState extends State<HomeScreen> {
       padding: const EdgeInsets.all(12),
       cacheExtent: 0,
       gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: 200,
+        maxCrossAxisExtent: 180,
         mainAxisSpacing: 10,
         crossAxisSpacing: 10,
       ),
@@ -275,7 +236,11 @@ class _HomeScreenState extends State<HomeScreen> {
           child: InkWell(
             autofocus: i == 0,
             focusColor: Colors.blue.shade700,
-            onTap: () => _play(shown, i),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => AdaptiveScreen(channels: shown, index: i),
+              ),
+            ),
             child: Padding(
               padding: const EdgeInsets.all(8),
               child: Column(
@@ -283,9 +248,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   Expanded(child: _logo(channel.logoUrl)),
                   const SizedBox(height: 6),
                   Text(
-                    Library.favorites.contains(channel.url)
-                        ? '★ ${channel.name}'
-                        : channel.name,
+                    channel.name,
                     maxLines: 2,
                     textAlign: TextAlign.center,
                     overflow: TextOverflow.ellipsis,

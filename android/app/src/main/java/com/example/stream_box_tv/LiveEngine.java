@@ -1,0 +1,236 @@
+package com.example.stream_box_tv;
+
+import android.app.Activity;
+import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Surface;
+import android.view.WindowManager;
+import androidx.media3.common.AudioAttributes;
+import androidx.media3.common.C;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Player;
+import androidx.media3.common.VideoSize;
+import androidx.media3.common.util.UnstableApi;
+import androidx.media3.datasource.HttpDataSource;
+import androidx.media3.datasource.okhttp.OkHttpDataSource;
+import androidx.media3.exoplayer.DefaultLoadControl;
+import androidx.media3.exoplayer.DefaultRenderersFactory;
+import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.analytics.AnalyticsListener;
+import androidx.media3.exoplayer.hls.HlsMediaSource;
+import androidx.media3.exoplayer.source.LoadEventInfo;
+import androidx.media3.exoplayer.source.MediaLoadData;
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter;
+import io.flutter.embedding.engine.FlutterEngine;
+import io.flutter.plugin.common.MethodCall;
+import io.flutter.plugin.common.MethodChannel;
+import io.flutter.view.TextureRegistry;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import javax.net.ssl.SSLException;
+import okhttp3.OkHttpClient;
+
+@UnstableApi
+public final class LiveEngine implements MethodChannel.MethodCallHandler {
+    private final Activity activity;
+    private final TextureRegistry registry;
+    private final MethodChannel channel;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private ExoPlayer player;
+    private TextureRegistry.SurfaceTextureEntry texture;
+    private Surface surface;
+    private OkHttpClient client;
+    private long session;
+    private boolean frame, addedScreenFlag;
+    private int height, segments;
+    private double ratio, rate;
+    private String error = "";
+
+    public LiveEngine(Activity activity, FlutterEngine engine) {
+        this.activity = activity;
+        registry = engine.getRenderer();
+        channel = new MethodChannel(engine.getDartExecutor().getBinaryMessenger(),
+                "stream_box_tv/live15");
+        channel.setMethodCallHandler(this);
+    }
+
+    @Override public void onMethodCall(MethodCall call, MethodChannel.Result result) {
+        Number id = call.argument("id");
+        if (id == null) {
+            result.error("INPUT", "Sitzung fehlt", null);
+            return;
+        }
+        try {
+            if ("open".equals(call.method)) {
+                String url = call.argument("url");
+                Number initial = call.argument("initial");
+                if (url == null || initial == null) {
+                    result.error("INPUT", "Quelle fehlt", null);
+                    return;
+                }
+                release();
+                open(id.longValue(), url, initial.longValue());
+                result.success(texture.id());
+                return;
+            }
+            if (player != null && id.longValue() == session) {
+                switch (call.method) {
+                    case "stop": release(); break;
+                    case "pause": player.pause(); screen(false); break;
+                    case "play": player.play(); screen(true); break;
+                    default: result.notImplemented(); return;
+                }
+            }
+            result.success(null);
+        } catch (RuntimeException e) {
+            release();
+            result.error("PLAYER", "Player nicht verfügbar", null);
+        }
+    }
+
+    private void open(long id, String url, long initial) {
+        session = id;
+        frame = false;
+        segments = height = 0;
+        ratio = 16.0 / 9;
+        rate = 0;
+        error = "";
+        Context context = activity.getApplicationContext();
+        texture = registry.createSurfaceTexture();
+        surface = new Surface(texture.surfaceTexture());
+        // Keep connections for consecutive segments, never across VPN switches.
+        client = new OkHttpClient.Builder()
+                .connectTimeout(7, TimeUnit.SECONDS)
+                .readTimeout(12, TimeUnit.SECONDS)
+                .build();
+        OkHttpDataSource.Factory http = new OkHttpDataSource.Factory(client)
+                .setUserAgent("StreamBoxTV/1.5 (Android)");
+        DefaultBandwidthMeter meter = new DefaultBandwidthMeter.Builder(context)
+                .setInitialBitrateEstimate(initial).build();
+        DefaultLoadControl buffers = new DefaultLoadControl.Builder()
+                .setBufferDurationsMs(12000, 30000, 1000, 3000)
+                .setTargetBufferBytes(24 * 1024 * 1024).build();
+        ExoPlayer p = new ExoPlayer.Builder(context, new DefaultRenderersFactory(context)
+                .setEnableDecoderFallback(true))
+                .setLoadControl(buffers).setBandwidthMeter(meter).build();
+        player = p;
+        p.setVideoSurface(surface);
+        p.setAudioAttributes(AudioAttributes.DEFAULT, true);
+        p.addListener(new Player.Listener() {
+            @Override public void onRenderedFirstFrame() {
+                if (p != player || frame) return;
+                frame = true;
+                emit();
+            }
+            @Override public void onVideoSizeChanged(VideoSize size) {
+                if (p != player || size.width <= 0 || size.height <= 0) return;
+                height = size.height;
+                ratio = size.width * (double) size.pixelWidthHeightRatio / height;
+                texture.surfaceTexture().setDefaultBufferSize(size.width, size.height);
+                emit();
+            }
+            @Override public void onPlaybackStateChanged(int state) {
+                if (p != player) return;
+                if (state == Player.STATE_ENDED) error = "Ende";
+                emit();
+            }
+            @Override public void onPlayerError(PlaybackException e) {
+                if (p != player) return;
+                error = classify(e);
+                emit();
+            }
+        });
+        p.addAnalyticsListener(new AnalyticsListener() {
+            @Override public void onLoadCompleted(EventTime time, LoadEventInfo info,
+                                                   MediaLoadData data) {
+                if (p != player || data.dataType != C.DATA_TYPE_MEDIA ||
+                        data.trackType == C.TRACK_TYPE_AUDIO ||
+                        data.trackType == C.TRACK_TYPE_TEXT ||
+                        info.bytesLoaded <= 0 || info.loadDurationMs <= 0) return;
+                double sample = info.bytesLoaded * 8.0 / (info.loadDurationMs * 1000.0);
+                rate = segments++ == 0 ? sample : 0.65 * rate + 0.35 * sample;
+            }
+        });
+        p.setMediaSource(new HlsMediaSource.Factory(http)
+                .setAllowChunklessPreparation(true)
+                .createMediaSource(MediaItem.fromUri(url)));
+        p.prepare();
+        p.play();
+        screen(true);
+        handler.postDelayed(tick, 1000);
+    }
+
+    private static String classify(PlaybackException e) {
+        for (Throwable x = e; x != null; x = x.getCause()) {
+            if (x instanceof HttpDataSource.InvalidResponseCodeException) {
+                return "HTTP " + ((HttpDataSource.InvalidResponseCodeException) x).responseCode;
+            }
+            if (x instanceof SSLException) return "TLS";
+        }
+        int group = e.errorCode / 1000;
+        if (group == 6) return "DRM";
+        if (group == 4 || group == 5) return "Decoder";
+        if (group == 3) return "Format";
+        return group == 2 ? "Netzwerk" : "Player";
+    }
+
+    private final Runnable tick = new Runnable() {
+        @Override public void run() {
+            if (player == null || !error.isEmpty()) return;
+            emit();
+            handler.postDelayed(this, 1000);
+        }
+    };
+
+    private void emit() {
+        if (player == null) return;
+        Map<String, Object> status = new HashMap<>();
+        status.put("id", session);
+        status.put("frame", frame);
+        status.put("waiting", !frame || player.getPlaybackState() == Player.STATE_BUFFERING);
+        status.put("segments", segments);
+        status.put("rate", rate);
+        status.put("ratio", ratio);
+        status.put("height", height);
+        status.put("buffer", player.getTotalBufferedDuration());
+        status.put("error", error);
+        channel.invokeMethod("status", status);
+    }
+
+    private void screen(boolean active) {
+        int flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
+        if (active && (activity.getWindow().getAttributes().flags & flag) == 0) {
+            activity.getWindow().addFlags(flag);
+            addedScreenFlag = true;
+        } else if (!active && addedScreenFlag) {
+            activity.getWindow().clearFlags(flag);
+            addedScreenFlag = false;
+        }
+    }
+
+    private void release() {
+        handler.removeCallbacks(tick);
+        screen(false);
+        ExoPlayer old = player;
+        player = null;
+        if (client != null) client.dispatcher().cancelAll();
+        try {
+            if (old != null) old.release();
+        } finally {
+            if (surface != null) surface.release();
+            if (texture != null) texture.release();
+            if (client != null) client.connectionPool().evictAll();
+            surface = null;
+            texture = null;
+            client = null;
+        }
+    }
+
+    public void dispose() {
+        channel.setMethodCallHandler(null);
+        release();
+    }
+}

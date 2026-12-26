@@ -1,0 +1,93 @@
+enum LiveAction { wait, switchRoute, compatibility, stop }
+
+class LiveHealth {
+  static bool handles(String url) {
+    try {
+      final uri = Uri.parse(url);
+      if (!['https', 'http'].contains(uri.scheme) || uri.host.isEmpty) {
+        return false;
+      }
+      if (uri.path.toLowerCase().endsWith('.m3u8')) return true;
+      return uri.queryParameters.entries.any(
+        (e) =>
+            ['format', 'fmt', 'output', 'type'].contains(e.key.toLowerCase()) &&
+            ['m3u8', 'hls'].contains(e.value.toLowerCase()),
+      );
+    } on FormatException {
+      return false;
+    }
+  }
+
+  // Seed the bandwidth meter. Do not cap subsequent adaptive selection.
+  static int initialEstimate(double? mbps) {
+    if (mbps == null || !mbps.isFinite || mbps <= 0) return 900000;
+    return (mbps * 450000).clamp(400000, 1800000).round();
+  }
+
+  // Compare weak routes even if the cached result was similarly slow.
+  static bool compare({
+    required double? speed,
+    required bool stable,
+    required int attempts,
+    required int elapsedMs,
+    required bool recovering,
+  }) {
+    if (elapsedMs >= 12000 || attempts >= (recovering ? 2 : 3)) {
+      return false;
+    }
+    if (speed == null) return true;
+    return speed < 6.0 && !(stable && speed >= 4.0);
+  }
+
+  static LiveAction decide({
+    required String error,
+    required bool rendered,
+    required int waitingMs,
+    required int segments,
+    required bool canSwitch,
+    bool repeatedStalls = false,
+  }) {
+    if (error.startsWith('HTTP 4') ||
+        error.startsWith('HTTP 5') ||
+        error == 'DRM' ||
+        error == 'TLS' ||
+        error == 'Ende' ||
+        error == 'VPN') {
+      return LiveAction.stop;
+    }
+    if (error == 'Decoder' || error == 'Format' || error == 'Player') {
+      return LiveAction.compatibility;
+    }
+    if (error.isEmpty) {
+      if (rendered && segments > 0 && repeatedStalls && canSwitch) {
+        return LiveAction.switchRoute;
+      }
+      final limit = rendered ? 14000 : (segments > 0 ? 22000 : 16000);
+      if (waitingMs < limit) return LiveAction.wait;
+      if (!rendered && segments > 0) return LiveAction.compatibility;
+    }
+    return canSwitch ? LiveAction.switchRoute : LiveAction.stop;
+  }
+}
+
+// Count only post-start buffering, measured on a monotonic clock.
+class StallWindow {
+  int? _older, _newer;
+  void clear() {
+    _older = _newer = null;
+  }
+
+  void completed(int nowMs, int durationMs) {
+    if (durationMs < 3000) return;
+    _older = _newer;
+    _newer = nowMs;
+  }
+
+  bool repeated(int nowMs, int durationMs) {
+    final older = _older;
+    return older != null &&
+        nowMs >= older &&
+        nowMs - older <= 60000 &&
+        durationMs >= 3000;
+  }
+}
