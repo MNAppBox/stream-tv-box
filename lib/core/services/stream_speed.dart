@@ -212,6 +212,49 @@ class RouteMemory {
     winner = label;
   }
 
+  // Prefer proven playback. Without measurements use the TCP route that
+  // worked on this installation, then the other TCP host before UDP.
+  List<String> connectionOrder(List<String> labels, String? last, int now) {
+    final ordered = rank(labels, last, now);
+    final original = List<String>.of(ordered);
+    int tier(String label) {
+      if (!_valid(label)) return 10;
+      if (recentFailure(label, now)) return 9;
+      if (label == last) return 8;
+      final speed = live(label, now);
+      if (speed != null && speed >= 5) return 0;
+      if (speed != null && speed < 2) return 7;
+      final measured = _connect[label];
+      if (last == null &&
+          measured != null &&
+          _fresh(now, measured.at, 30) &&
+          winner != null &&
+          _fresh(now, saved, 120))
+        return 1;
+      if (label == winner && _fresh(now, saved, 120)) return 1;
+      if (speed != null) return 2;
+      if (label == 'DE220 / 443') return 3;
+      if (label.endsWith('/ 443')) return 4;
+      return 5;
+    }
+
+    ordered.sort((a, b) {
+      final order = tier(a).compareTo(tier(b));
+      return order != 0
+          ? order
+          : original.indexOf(a).compareTo(original.indexOf(b));
+    });
+    return ordered;
+  }
+
+  static bool rememberFailure(String detail) =>
+      !detail.contains('auth_failed') &&
+      (detail.startsWith('V05') ||
+          (detail.startsWith('L01') &&
+              !detail.contains('HTTP 429') &&
+              !detail.contains('HTTP 5') &&
+              !detail.contains('HTTP 4')));
+
   List<String> rank(List<String> labels, String? last, int now) {
     final list = StreamSpeed.order(labels, last);
     if (last == null &&

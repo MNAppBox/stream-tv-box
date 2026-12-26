@@ -53,6 +53,9 @@ class VpnService {
   String get route => _last ?? connectedVia;
   final _elapsed = Stopwatch();
   int _attempts = 0, _checkMs = 0;
+  final _handshakes = Stopwatch(), _disconnects = Stopwatch();
+  String _previous = '';
+
   String timings = '', vpnTime = '';
   String _seconds(int ms) => (ms / 1000).toStringAsFixed(1);
   bool canChange = false;
@@ -133,7 +136,12 @@ class VpnService {
   Future<void> _stop() async {
     if (!_initialized || (!_attempted && !_vpn.currentStage.isConnected))
       return;
-    await _vpn.disconnect().timeout(const Duration(seconds: 20));
+    _disconnects.start();
+    try {
+      await _vpn.disconnect().timeout(const Duration(seconds: 20));
+    } finally {
+      _disconnects.stop();
+    }
     if (_vpn.currentStage.isConnected) {
       throw const VpnFailure('Tunnel noch aktiv');
     }
@@ -150,7 +158,16 @@ class VpnService {
   }
 
   Future<bool> _connect(DeServer server, {required int seconds}) async {
-    final handshake = Stopwatch()..start();
+    _handshakes.start();
+    final startMs = _handshakes.elapsedMilliseconds;
+    try {
+      return await _startTunnel(server, seconds, startMs);
+    } finally {
+      _handshakes.stop();
+    }
+  }
+
+  Future<bool> _startTunnel(DeServer server, int seconds, int startMs) async {
     _attempts++;
     _attempted = true;
     final started = await _vpn.connect(
@@ -180,8 +197,8 @@ class VpnService {
       if (state == 'auth_failed' && server.user != null) _sources.expire();
       throw VpnFailure('V05 · $state');
     }
-    handshake.stop();
-    message.value = '${server.source} · IPinfo prüft den Standort …';
+    _handshakes.stop();
+    message.value = '${server.label} · IPinfo prüft den Standort …';
     final check = Stopwatch()..start();
     try {
       await _check();
@@ -193,7 +210,11 @@ class VpnService {
     if (!_vpn.currentStage.isConnected) {
       throw const VpnFailure('V05 · Tunnel getrennt');
     }
-    _memory.connectedIn(server.label, handshake.elapsedMilliseconds, _now);
+    _memory.connectedIn(
+      server.label,
+      _handshakes.elapsedMilliseconds - startMs,
+      _now,
+    );
     return true;
   }
 
@@ -202,7 +223,16 @@ class VpnService {
     _tunnelId = DateTime.now().microsecondsSinceEpoch;
     _elapsed.stop();
     vpnTime = '${_seconds(_elapsed.elapsedMilliseconds)} s';
-    timings = 'VPN $vpnTime · IPinfo ${_seconds(_checkMs)} s · ×$_attempts';
+    final open = _handshakes.elapsedMilliseconds;
+    final stop = _disconnects.elapsedMilliseconds;
+    final other = (_elapsed.elapsedMilliseconds - open - stop - _checkMs)
+        .clamp(0, 99999999)
+        .toInt();
+    timings =
+        'VPN $vpnTime · ×$_attempts\n'
+        'Tunnel ${_seconds(open)} s · IPinfo ${_seconds(_checkMs)} s\n'
+        'Trennen ${_seconds(stop)} s · Rest ${_seconds(other)} s'
+        '${_previous.isEmpty ? "" : "\nZuletzt: $_previous"}';
     _memory.verified(server.label, _now);
     unawaited(_save());
     _last = server.label;
@@ -219,6 +249,9 @@ class VpnService {
       ..reset()
       ..start();
     _attempts = _checkMs = 0;
+    _handshakes.reset();
+    _disconnects.reset();
+    _previous = '';
     var step = 'V01 · OpenVPN-Start';
     const again = 'Neuer Versuch in 2 Minuten.';
     try {
@@ -252,7 +285,7 @@ class VpnService {
         await _stop();
         canChange = group.length > 1;
         await history;
-        final labels = _memory.rank(
+        final labels = _memory.connectionOrder(
           [for (final s in group) s.label],
           _last,
           _now,
@@ -262,11 +295,11 @@ class VpnService {
         while (pending.isNotEmpty) {
           final server = pending.removeAt(0);
           step = 'V03 · ${server.source}';
-          message.value = '${server.label} · Verbindung wird geprüft …';
+          message.value = '${server.label} · Versuch ${_attempts + 1} …';
           var badLogin = false;
           try {
             // Stop at the first connected tunnel with a verified German exit.
-            if (!await _connect(server, seconds: pending.isEmpty ? 24 : 12))
+            if (!await _connect(server, seconds: pending.isEmpty ? 18 : 9))
               return;
             _accept(server);
             return;
@@ -275,7 +308,8 @@ class VpnService {
             failures[server.source] =
                 '${server.source} · ${server.label} · $why';
             badLogin = server.user != null && why.contains('auth_failed');
-            if (why.startsWith('V05') && !badLogin) {
+            _previous = '${server.label} · $why';
+            if (RouteMemory.rememberFailure(why)) {
               _memory.fail(server.label, _now);
               unawaited(_save());
             }
