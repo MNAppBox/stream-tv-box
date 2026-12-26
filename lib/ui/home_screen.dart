@@ -9,6 +9,7 @@ import '../core/models/channel.dart';
 import '../core/services/playlist_service.dart';
 import '../core/services/vpn_service.dart';
 import 'adaptive_screen.dart';
+import '../core/services/epg_service.dart';
 import 'update_button.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -99,7 +100,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) _cancelWarm();
+    if (state != AppLifecycleState.resumed) {
+      _cancelWarm();
+      EpgService.instance.cancel();
+    }
   }
 
   static const _all = 'Alle';
@@ -157,6 +161,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       return;
     }
     _cancelWarm();
+    EpgService.instance.cancel();
     Navigator.of(context)
         .push(
           MaterialPageRoute<void>(
@@ -201,6 +206,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _load();
       }
     } else {
+      EpgService.instance.cancel();
       _cancelWarm(reset: true);
       _revision++;
       _playlist.close();
@@ -215,6 +221,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    EpgService.instance.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _cancelWarm(reset: true);
     _vpn.ready.removeListener(_changed);
@@ -254,6 +261,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     } finally {
       if (mounted && id == _revision) setState(() => _loading = false);
     }
+  }
+
+  Future<void> _loadGuide() async {
+    if (!_vpn.ready.value || !_canWarm() || _loading) return;
+    await EpgService.instance.load();
+    if (mounted && _canWarm() && _vpn.ready.value) setState(() {});
   }
 
   Future<void> _search() async {
@@ -339,6 +352,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         title: Text('Stream Box TV (${shown.length})'),
         actions: [
           if (_vpn.ready.value && !_loading && _channels.isNotEmpty)
+            IconButton(
+              tooltip: 'Programm laden',
+              icon: const Icon(Icons.calendar_today),
+              onPressed: _loadGuide,
+            ),
+          if (_vpn.ready.value && !_loading && _channels.isNotEmpty)
             UpdateButton(key: ValueKey(_vpn.tunnelId)),
           IconButton(
             icon: Icon(_query.isEmpty ? Icons.search : Icons.saved_search),
@@ -414,7 +433,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           child: ChoiceChip(
                             label: Text(name),
                             selected: name == _category,
-                            onSelected: (_) => setState(() => _category = name),
+                            onSelected: (_) => setState(() {
+                              _category = name;
+                              if (name == _all) _query = '';
+                            }),
                           ),
                         ),
                     ],
@@ -442,6 +464,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         itemCount: shown.length,
         itemBuilder: (context, i) {
           final channel = shown[i];
+          final programme = EpgService.instance.now(channel);
           return Card(
             clipBehavior: Clip.antiAlias,
             child: InkWell(
@@ -461,6 +484,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       textAlign: TextAlign.center,
                       overflow: TextOverflow.ellipsis,
                     ),
+                    if (programme != null) ...[
+                      Text(programme.title, maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 11)),
+                      LinearProgressIndicator(value: programme.progress(DateTime.now())),
+                    ],
                   ],
                 ),
               ),
@@ -482,4 +510,3 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 }
-

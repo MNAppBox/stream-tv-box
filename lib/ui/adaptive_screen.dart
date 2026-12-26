@@ -9,6 +9,7 @@ import '../core/services/source_failover.dart';
 import '../core/services/stream_speed.dart';
 import '../core/services/vpn_service.dart';
 import 'player_screen.dart';
+import 'player_widgets.dart';
 
 part 'adaptive_overlay.dart';
 

@@ -9,6 +9,7 @@ import '../core/models/channel.dart';
 import '../core/services/library.dart';
 import '../core/services/vpn_service.dart';
 import '../core/services/stream_speed.dart';
+import 'player_widgets.dart';
 
 class PlayerScreen extends StatefulWidget {
   const PlayerScreen({
@@ -367,11 +368,23 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   child: Container(
                     color: Colors.black87,
                     padding: const EdgeInsets.all(12),
-                    child: Text(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
                       '${_index + 1}/${widget.channels.length}  '
                       '${Library.favorites.contains(_key) ? '★ ' : ''}'
                       '${widget.channels[_index].name}\n${_vpn.route} · $_elapsed',
                       style: const TextStyle(fontSize: 20),
+                        ),
+                        NowNext(widget.channels[_index]),
+                        PlayerControls(buttons: [
+                          (Icons.skip_previous, 'Zurück', () => _zap(-1)),
+                          (Icons.play_arrow, 'Play / Pause', _select),
+                          (Icons.skip_next, 'Weiter', () => _zap(1)),
+                          (Icons.list, 'Senderliste', _openList),
+                        ]),
+                      ],
                     ),
                   ),
                 ),

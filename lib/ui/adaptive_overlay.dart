@@ -34,6 +34,14 @@ extension _AdaptiveOverlay on _AdaptiveScreenState {
                 overflow: TextOverflow.ellipsis,
               ),
               const SizedBox(height: 8),
+              NowNext(_channel),
+              PlayerControls(buttons: [
+                (Icons.skip_previous, 'Zurück', () => _zap(-1)),
+                (_paused ? Icons.play_arrow : Icons.pause, 'Play / Pause', _select),
+                (Icons.skip_next, 'Weiter', () => _zap(1)),
+                (Icons.list, 'Senderliste', _leave),
+                (Icons.swap_horiz, 'Alternativer Player', () { unawaited(_compatibility()); }),
+              ]),
               if (pending && _error.isEmpty && !_paused)
                 const Padding(
                   padding: EdgeInsets.all(8),
