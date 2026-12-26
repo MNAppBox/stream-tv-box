@@ -12,8 +12,15 @@ extension _AdaptiveOverlay on _AdaptiveScreenState {
     String stamp(int ms) =>
         ms < 0 ? '–' : '${(ms / 1000).toStringAsFixed(2)} s';
     final vpn = '${_vpn.route} · ${_vpn.timings}';
+    final phase = StartDiagnostics.phase(
+      setup: _nativeSetup,
+      manifest: _manifest,
+      media: _media,
+      frame: _nativeFrame,
+      total: _start.elapsedMilliseconds,
+    );
     return '$vpn\nPlayer ${stamp(_nativeSetup)} · Liste ${stamp(_manifest)} · Abruf ${stamp(_media)}\nHLS · $transfer · $_segments Seg.$size\n'
-        'Puffer ${_buffer.toStringAsFixed(1)} s$elapsed$history';
+        'Puffer ${_buffer.toStringAsFixed(1)} s$elapsed$history\n$phase';
   }
 
   Widget _details(bool pending) => SafeArea(
@@ -73,6 +80,7 @@ extension _AdaptiveOverlay on _AdaptiveScreenState {
                         : '$_error · OK zum Wiederholen',
                   ),
                 if (_paused) const Text('Pause · OK zum Fortsetzen'),
+                if (_learnedSource) const Text('Bewährte Senderquelle'),
                 if (_sources.used) const Text('Alternative Senderquelle · 2/2'),
                 if (_probe.active) const Text('HLS · Spurprüfung'),
                 if (_retry.used) const Text('Automatischer Neuversuch · 2/2'),

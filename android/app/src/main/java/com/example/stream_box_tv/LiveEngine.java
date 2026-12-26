@@ -52,7 +52,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
     private TextureRegistry.SurfaceTextureEntry texture;
     private Surface surface;
     private OkHttpClient client;
-    private long session, tunnel, opened, manifestMs, mediaMs, setupMs;
+    private long session, tunnel, opened, manifestMs, mediaMs, setupMs, frameMs;
     private final OriginWarmup warmup = new OriginWarmup();
 
     private void ensureClient() {
@@ -153,7 +153,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
     private void open(long id, String url, long initial, boolean inspectTracks) {
         session = id;
         opened = SystemClock.elapsedRealtime();
-        manifestMs = mediaMs = setupMs = -1;
+        manifestMs = mediaMs = setupMs = frameMs = -1;
         frame = false;
         segments = height = 0;
         ratio = 16.0 / 9;
@@ -187,6 +187,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
             @Override public void onRenderedFirstFrame() {
                 if (p != player || parked || session != id || frame) return;
                 frame = true;
+                frameMs = SystemClock.elapsedRealtime() - opened;
                 emit();
             }
             @Override public void onVideoSizeChanged(VideoSize size) {
@@ -293,6 +294,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         status.put("manifest", manifestMs);
         status.put("media", mediaMs);
         status.put("frame", frame);
+        status.put("frameMs", frameMs);
         status.put("waiting", !frame || player.getPlaybackState() == Player.STATE_BUFFERING);
         status.put("segments", segments);
         status.put("rate", rate);

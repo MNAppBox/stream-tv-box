@@ -70,6 +70,13 @@ class RouteMemory {
   double rate = 0;
   int saved = 0;
   final _connect = <String, ({int at, int ms})>{};
+  final _readyTime = <String, ({int at, int ms})>{};
+
+  void readyIn(String label, int ms, int now) {
+    if (!_valid(label) || ms < 1 || ms > 60000 || now < 0) return;
+    _readyTime[label] = (at: now, ms: ms);
+  }
+
   void connectedIn(String label, int ms, int now) {
     if (!_valid(label) || ms < 1 || ms > 60000 || now < 0) return;
     _connect[label] = (at: now, ms: ms);
@@ -155,6 +162,14 @@ class RouteMemory {
     if (value == null) return;
     for (final record in value.split(';')) {
       final parts = record.split('|');
+      if (parts.length == 4 && parts.first == 'ready') {
+        readyIn(
+          parts[1],
+          int.tryParse(parts[3]) ?? -1,
+          int.tryParse(parts[2]) ?? -1,
+        );
+        continue;
+      }
       if (parts.length == 4 && parts.first == 'open') {
         connectedIn(
           parts[1],
@@ -194,6 +209,8 @@ class RouteMemory {
     if (winner != null) '$winner|$saved|$rate',
     for (final item in _connect.entries)
       'open|${item.key}|${item.value.at}|${item.value.ms}',
+    for (final item in _readyTime.entries)
+      'ready|${item.key}|${item.value.at}|${item.value.ms}',
     for (final item in failures.entries) '${item.key}|${item.value}|-1',
     for (final item in _live.entries)
       'hls|${item.key}|${item.value.at}|${item.value.mbps}',
@@ -204,6 +221,7 @@ class RouteMemory {
     if (winner == label) winner = null;
     _live.remove(label);
     _connect.remove(label);
+    _readyTime.remove(label);
     failures[label] = now;
   }
 
@@ -296,14 +314,18 @@ class RouteMemory {
     if (last != null && order.remove(last)) order.add(last);
     // Promote a measured faster handshake only within the same playback tier.
     if (last == null && order.isNotEmpty && priority(order.first) == 1) {
-      final baseline = _connect[order.first];
+      final complete = _readyTime[order.first];
+      final timing = complete != null && _fresh(now, complete.at, 30)
+          ? _readyTime
+          : _connect;
+      final baseline = timing[order.first];
       if (baseline != null &&
           _fresh(now, baseline.at, 30) &&
           !recent(order.first)) {
         var best = order.first;
         var fastest = baseline.ms;
         for (final label in order.skip(1)) {
-          final sample = _connect[label];
+          final sample = timing[label];
           if (recent(label) ||
               priority(label) != 1 ||
               sample == null ||

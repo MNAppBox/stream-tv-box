@@ -214,16 +214,16 @@ class VpnService {
     } catch (e) {
       throw VpnFailure('L01 · ${_reason(e)}');
     } finally {
+      check.stop();
       _checkMs += check.elapsedMilliseconds;
     }
     if (!_vpn.currentStage.isConnected) {
       throw const VpnFailure('V05 · Tunnel getrennt');
     }
-    _memory.connectedIn(
-      server.label,
-      _handshakes.elapsedMilliseconds - startMs,
-      _now,
-    );
+    final handshake = _handshakes.elapsedMilliseconds - startMs;
+    final now = _now;
+    _memory.connectedIn(server.label, handshake, now);
+    _memory.readyIn(server.label, handshake + check.elapsedMilliseconds, now);
     return true;
   }
 

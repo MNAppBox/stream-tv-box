@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../core/models/channel.dart';
 import '../core/services/live_health.dart';
 import '../core/services/source_failover.dart';
+import '../core/services/start_diagnostics.dart';
 import '../core/services/stream_speed.dart';
 import '../core/services/vpn_service.dart';
 import 'player_screen.dart';
@@ -25,6 +26,19 @@ class AdaptiveScreen extends StatefulWidget {
   final int index;
   final List<Channel>? sourceCatalog;
 
+  static Channel preferredSource(
+    int tunnel,
+    Channel selected,
+    Iterable<Channel> catalog,
+  ) =>
+      _AdaptiveScreenState._sourceHistory.choose(
+        tunnel,
+        selected,
+        catalog,
+        _AdaptiveScreenState._age.elapsedMilliseconds,
+      ) ??
+      selected;
+
   @override
   State<AdaptiveScreen> createState() => _AdaptiveScreenState();
 }
@@ -37,6 +51,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   static final _alternate = ChannelModeMemory<AlternateMode>();
   static final _trackHistory = ChannelModeMemory<bool>();
   static final _history = ChannelStart();
+  static final _sourceHistory = SourceHistory();
   static final _age = Stopwatch()..start();
   int get _keyId => _channel.url.hashCode;
   static _AdaptiveScreenState? _owner;
@@ -48,15 +63,17 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   int _probeTunnel = 0, _selectionRevision = 0;
   final _playback = PlaybackWindow();
   final _start = Stopwatch(), _stall = Stopwatch();
-  final _attempt = Stopwatch();
-  int _nativeSetup = -1;
+  final _attempt = Stopwatch(), _sourceStart = Stopwatch();
+  int _nativeSetup = -1, _nativeFrame = -1;
   int get _sinceMedia => _media < 0
       ? -1
       : (_attempt.elapsedMilliseconds - _media).clamp(0, 1 << 30).toInt();
   late int _index = widget.index;
   final _sources = SourceFailover();
   Channel? _alternateSource;
-  Channel get _channel => _alternateSource ?? widget.channels[_index];
+  bool _learnedSource = false;
+  Channel get _primary => widget.channels[_index];
+  Channel get _channel => _alternateSource ?? _primary;
   Timer? _infoTimer, _zapTimer, _deadline;
   int _id = 0, _segments = 0, _height = 0;
   int? _texture;
@@ -77,6 +94,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     WidgetsBinding.instance.addObserver(this);
     _vpn.ready.addListener(_connection);
     _bridge.setMethodCallHandler(_event);
+    _start.start();
     unawaited(_open());
   }
 
@@ -134,6 +152,8 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     }
     if (state == AppLifecycleState.paused) {
       _background = true;
+      _start.stop();
+      _sourceStart.stop();
       unawaited(_stop());
       setState(() {});
     } else if (state == AppLifecycleState.resumed && _background) {
@@ -155,9 +175,20 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     }
     if (!resume) {
       _sources.reset();
-      _alternateSource = null;
+      _alternateSource = _sourceHistory.choose(
+        _vpn.tunnelId,
+        _primary,
+        widget.sourceCatalog ?? widget.channels,
+        _age.elapsedMilliseconds,
+      );
+      _learnedSource = _alternateSource != null;
       _changed = false;
       _retry.reset();
+    }
+    if (!resume || !_sourceStart.isRunning) {
+      _sourceStart
+        ..reset()
+        ..start();
     }
     final now = _age.elapsedMilliseconds;
     final tunnel = _vpn.tunnelId;
@@ -176,7 +207,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     }
     unawaited(_stop(keepParked: true));
     final id = _id = ++_next;
-    if (!resume || _frame) {
+    if (!_start.isRunning || _frame) {
       _start
         ..reset()
         ..start();
@@ -191,7 +222,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       _waiting = _overlay = true;
       _error = _elapsed = '';
       _height = _segments = 0;
-      _manifest = _media = _nativeSetup = -1;
+      _manifest = _media = _nativeSetup = _nativeFrame = -1;
       _rate = _buffer = 0;
       _ratio = 16 / 9;
     });
@@ -258,6 +289,18 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
         _paused;
     if (first) {
       _frame = true;
+      final nativeFrame = data['frameMs'] as int? ?? -1;
+      _sourceStart.stop();
+      if (_vpn.ready.value && !_changed && nativeFrame >= 0) {
+        _sourceHistory.started(
+          _vpn.tunnelId,
+          _primary,
+          _channel,
+          _age.elapsedMilliseconds,
+          _sourceStart.elapsedMilliseconds,
+          recovered: _sources.used || _learnedSource,
+        );
+      }
       _vpn.playbackStarted();
       _probe.remember(_vpn.tunnelId, _channel.url, _age.elapsedMilliseconds);
       _start.stop();
@@ -266,7 +309,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
           _keyId,
           _age.elapsedMilliseconds,
           (data['media'] as int?) ?? -1,
-          _start.elapsedMilliseconds,
+          nativeFrame >= 0 ? nativeFrame : _attempt.elapsedMilliseconds,
         );
       }
       _elapsed =
@@ -288,6 +331,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     }
     if (ratio.isFinite && ratio > 0) _ratio = ratio;
     _nativeSetup = data['setup'] as int? ?? -1;
+    _nativeFrame = data['frameMs'] as int? ?? -1;
     _manifest = data['manifest'] as int? ?? -1;
     _media = data['media'] as int? ?? -1;
     _segments = data['segments'] as int;
@@ -349,7 +393,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       _waiting = _overlay = true;
       _error = _elapsed = '';
       _segments = _height = 0;
-      _manifest = _media = _nativeSetup = -1;
+      _manifest = _media = _nativeSetup = _nativeFrame = -1;
       _rate = _buffer = 0;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -368,6 +412,9 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   void _zap(int delta) {
     if (_moving || _legacy || widget.channels.length < 2) return;
     _selectionRevision++;
+    _start
+      ..reset()
+      ..start();
     unawaited(_stop(park: true));
     setState(() {
       _index = (_index + delta) % widget.channels.length;
@@ -377,7 +424,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       _frame = _paused = false;
       _elapsed = _error = '';
       _segments = _height = 0;
-      _manifest = _media = _nativeSetup = -1;
+      _manifest = _media = _nativeSetup = _nativeFrame = -1;
       _rate = _buffer = 0;
     });
     _retry.reset();
@@ -387,6 +434,9 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   void _select() {
     if (_moving || _legacy) return;
     if (_error.isNotEmpty || (_paused && _id == 0)) {
+      _start
+        ..reset()
+        ..start();
       unawaited(_open());
     } else if (_frame) {
       setState(() => _paused = !_paused);

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:http/http.dart' as http;
 
 import '../models/channel.dart';
+import 'playlist_cache.dart';
 
 class PlaylistService {
   PlaylistService({http.Client? client}) : _client = client ?? http.Client();
@@ -36,24 +37,28 @@ class PlaylistService {
   }
 
   // No network access while the VPN is being established.
-  Future<List<Channel>> localPreview() async {
+  Future<({List<Channel> items, bool stale})?> localPreview() async {
     try {
-      return _cached(await SharedPreferences.getInstance());
+      final prefs = await SharedPreferences.getInstance();
+      final cached = PlaylistCache.read(
+        prefs.getString(_cacheKey),
+        DateTime.now().millisecondsSinceEpoch,
+        preview: true,
+      );
+      if (cached == null) return null;
+      final items = parseM3u8(cached.body);
+      return items.isEmpty ? null : (items: items, stale: cached.stale);
     } catch (_) {
-      return const [];
+      return null;
     }
   }
 
   List<Channel> _cached(SharedPreferences prefs) {
-    final raw = prefs.getString(_cacheKey);
-    if (raw == null || raw.length > 1500030) return const [];
-    final split = raw.indexOf('\n');
-    if (split <= 0) return const [];
-    final at = int.tryParse(raw.substring(0, split));
-    if (at == null) return const [];
-    final age = DateTime.now().millisecondsSinceEpoch - at;
-    if (age < 0 || age >= 3600000) return const [];
-    return parseM3u8(raw.substring(split + 1));
+    final cached = PlaylistCache.read(
+      prefs.getString(_cacheKey),
+      DateTime.now().millisecondsSinceEpoch,
+    );
+    return cached == null ? const [] : parseM3u8(cached.body);
   }
 
   Future<List<Channel>> loadRemotePlaylist(
@@ -144,4 +149,3 @@ class PlaylistService {
     return match?.group(1);
   }
 }
-

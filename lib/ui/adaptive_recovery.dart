@@ -33,6 +33,7 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
     }
     if (action == LiveAction.wait) return;
     if (_vpn.ready.value &&
+        !_learnedSource &&
         !_probe.active &&
         _retry.take(
           error: problem,
@@ -45,10 +46,19 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
       await _open(resume: true);
       return;
     }
+    _AdaptiveScreenState._sourceHistory.failed(
+      _vpn.tunnelId,
+      _primary,
+      _channel,
+      _AdaptiveScreenState._age.elapsedMilliseconds,
+    );
     final alternative = _vpn.ready.value
         ? _sources.take(
             selected: _channel,
-            catalog: widget.sourceCatalog ?? widget.channels,
+            catalog: [
+              if (_learnedSource) _primary,
+              ...(widget.sourceCatalog ?? widget.channels),
+            ],
             action: action,
             error: problem,
             rendered: _frame,
@@ -56,6 +66,10 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
         : null;
     if (alternative != null) {
       _alternateSource = alternative;
+      _learnedSource = false;
+      _sourceStart
+        ..reset()
+        ..start();
       _probe.select(
         _vpn.tunnelId,
         alternative.url,
