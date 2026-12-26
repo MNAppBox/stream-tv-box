@@ -35,6 +35,27 @@ class PlaylistService {
     } catch (_) {}
   }
 
+  // No network access while the VPN is being established.
+  Future<List<Channel>> localPreview() async {
+    try {
+      return _cached(await SharedPreferences.getInstance());
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  List<Channel> _cached(SharedPreferences prefs) {
+    final raw = prefs.getString(_cacheKey);
+    if (raw == null || raw.length > 1500030) return const [];
+    final split = raw.indexOf('\n');
+    if (split <= 0) return const [];
+    final at = int.tryParse(raw.substring(0, split));
+    if (at == null) return const [];
+    final age = DateTime.now().millisecondsSinceEpoch - at;
+    if (age < 0 || age >= 3600000) return const [];
+    return parseM3u8(raw.substring(split + 1));
+  }
+
   Future<List<Channel>> loadRemotePlaylist(
     String url, {
     bool refresh = false,
@@ -44,15 +65,9 @@ class PlaylistService {
     if (url == _public) {
       try {
         prefs = await SharedPreferences.getInstance();
-        final raw = refresh ? null : prefs.getString(_cacheKey);
-        if (raw != null && raw.length <= 1500030) {
-          final split = raw.indexOf('\n');
-          final at = split > 0 ? int.tryParse(raw.substring(0, split)) : null;
-          final age = DateTime.now().millisecondsSinceEpoch - (at ?? 0);
-          if (age >= 0 && age < 3600000) {
-            final cached = parseM3u8(raw.substring(split + 1));
-            if (cached.isNotEmpty) return cached;
-          }
+        if (!refresh) {
+          final cached = _cached(prefs);
+          if (cached.isNotEmpty) return cached;
         }
       } catch (_) {}
     }

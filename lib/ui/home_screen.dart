@@ -33,13 +33,64 @@ class _HomeScreenState extends State<HomeScreen> {
       _load();
     } else {
       _vpn.retry();
+      _preview();
     }
+  }
+
+  ({List<Channel> items, int index})? _pending;
+  bool _previewing = false;
+
+  Future<void> _preview() async {
+    final id = _revision;
+    final items = await _playlist.localPreview();
+    if (!mounted || id != _revision || _vpn.ready.value || items.isEmpty)
+      return;
+    setState(() {
+      _previewing = true;
+      _channels = items;
+      _loading = false;
+    });
+  }
+
+  void _select(List<Channel> items, int index) {
+    if (!_vpn.ready.value) {
+      if (_previewing) setState(() => _pending = (items: items, index: index));
+      return;
+    }
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => AdaptiveScreen(channels: items, index: index),
+      ),
+    );
+  }
+
+  void _markEntry() {
+    if (!_login.isRunning) return;
+    _login.stop();
+    _entry =
+        ' · Start ${(_login.elapsedMilliseconds / 1000).toStringAsFixed(1)} s';
   }
 
   void _changed() {
     if (_vpn.ready.value) {
       if (_channels.isNotEmpty) {
-        setState(() {});
+        _markEntry();
+        final pending = _pending;
+        setState(() {
+          _previewing = false;
+          _pending = null;
+        });
+        if (pending != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted &&
+                _vpn.ready.value &&
+                WidgetsBinding.instance.lifecycleState ==
+                    AppLifecycleState.resumed) {
+              _select(pending.items, pending.index);
+            }
+          });
+        }
       } else {
         _load();
       }
@@ -86,11 +137,7 @@ class _HomeScreenState extends State<HomeScreen> {
         );
       }
       if (!mounted || id != _revision) return;
-      if (_login.isRunning) {
-        _login.stop();
-        _entry =
-            ' · Start ${(_login.elapsedMilliseconds / 1000).toStringAsFixed(1)} s';
-      }
+      _markEntry();
       _channels = items;
       _category = _all;
     } catch (_) {
@@ -142,7 +189,7 @@ class _HomeScreenState extends State<HomeScreen> {
         )
         .toList();
 
-    if (!_vpn.ready.value) {
+    if (!_vpn.ready.value && !_previewing) {
       return Scaffold(
         body: SafeArea(
           child: Center(
@@ -167,7 +214,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   const SizedBox(height: 10),
                   const Text(
                     'VPNBook und VPN Gate protokollieren Verbindungen.\n'
-                    'Standortprüfung über IPinfo · Nur für private Nutzung',
+                    'Standortprüfung über IPinfo und ggf. Country.is · Nur für private Nutzung',
                     textAlign: TextAlign.center,
                     style: TextStyle(fontSize: 13),
                   ),
@@ -188,12 +235,20 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           IconButton(
             icon: const Icon(Icons.refresh),
-            onPressed: _loading ? null : () => _load(refresh: true),
+            onPressed: _loading || !_vpn.ready.value
+                ? null
+                : () => _load(refresh: true),
           ),
           TextButton(
-            onPressed: _vpn.canChange ? _vpn.changeRoute : null,
+            onPressed: !_vpn.ready.value
+                ? _vpn.retry
+                : _vpn.canChange
+                ? _vpn.changeRoute
+                : null,
             child: Text(
-              'DE · VPN ${_vpn.vpnTime}$_entry',
+              !_vpn.ready.value
+                  ? 'VPN · Erneut versuchen'
+                  : 'DE · VPN ${_vpn.vpnTime}$_entry',
               style: const TextStyle(fontSize: 12),
             ),
           ),
@@ -203,6 +258,32 @@ class _HomeScreenState extends State<HomeScreen> {
           ? const Center(child: CircularProgressIndicator())
           : Column(
               children: [
+                if (_previewing) ...[
+                  ValueListenableBuilder<String>(
+                    valueListenable: _vpn.message,
+                    builder: (_, msg, child) => Text(
+                      'Offline-Liste · $msg',
+                      textAlign: TextAlign.center,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const Text(
+                    'VPNBook und VPN Gate protokollieren Verbindungen.\n'
+                    'IPinfo und ggf. Country.is · Nur für private Nutzung',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 11),
+                  ),
+                  if (_pending != null)
+                    TextButton(
+                      onPressed: () => setState(() => _pending = null),
+                      child: Text(
+                        '${_pending!.items[_pending!.index].name} · Autostart abbrechen',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
                 if (_error != null)
                   Padding(
                     padding: const EdgeInsets.all(8),
@@ -252,13 +333,7 @@ class _HomeScreenState extends State<HomeScreen> {
           child: InkWell(
             autofocus: i == 0,
             focusColor: Colors.blue.shade700,
-            onTap: () {
-              Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => AdaptiveScreen(channels: shown, index: i),
-                ),
-              );
-            },
+            onTap: () => _select(shown, i),
             child: Padding(
               padding: const EdgeInsets.all(8),
               child: Column(
@@ -282,7 +357,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _logo(String? url) {
     const fallback = Icon(Icons.tv, size: 48);
-    if (url == null || url.isEmpty) return fallback;
+    if (!_vpn.ready.value || url == null || url.isEmpty) return fallback;
     return Image.network(
       url,
       cacheWidth: 160,

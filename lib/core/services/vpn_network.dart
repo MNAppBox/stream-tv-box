@@ -13,6 +13,8 @@ class VpnNetwork {
   static final feed = Uri.https('www.vpngate.net', '/api/iphone/');
   static final location = Uri.https('ipinfo.io', '/json');
 
+  static final backup = Uri.https('api.country.is', '/');
+
   static Uri redirect(Uri current, String? target) {
     final next = target == null ? null : current.resolve(target);
     if (next == null ||
@@ -34,13 +36,17 @@ class VpnNetwork {
     return code;
   }
 
-  // Only a delayed or transient request gets one additional connection.
-  static Future<String> locate() async {
+  // The deadline covers both requests, including DNS and the stagger.
+  static Future<String> locate({void Function(String)? onProvider}) async {
     final active = <HttpClient>[];
     try {
-      return await firstCountry(() => _once(location, active: active));
+      return await firstCountry(
+        () => _once(location, active: active),
+        fallback: () => _once(backup, active: active),
+        onProvider: onProvider,
+      );
     } finally {
-      for (final client in active) {
+      for (final client in active.toList()) {
         client.close(force: true);
       }
     }
@@ -48,34 +54,49 @@ class VpnNetwork {
 
   static Future<String> firstCountry(
     Future<String> Function() request, {
-    Duration delay = const Duration(milliseconds: 1250),
+    Future<String> Function()? fallback,
+    void Function(String)? onProvider,
+    Duration delay = const Duration(milliseconds: 600),
+    Duration deadline = const Duration(milliseconds: 3800),
   }) async {
     final result = Completer<String>();
     Timer? timer;
     var launched = 0, failed = 0;
     Future<void> start() async {
       if (result.isCompleted || launched >= 2) return;
-      launched++;
+      final second = ++launched == 2;
       try {
-        final body = await request();
-        if (!result.isCompleted) result.complete(country(body));
+        final body = await (second ? fallback ?? request : request)();
+        if (result.isCompleted) return;
+        // First valid country wins, even when it is outside Germany.
+        final code = country(body);
+        onProvider?.call(second && fallback != null ? 'Country.is' : 'IPinfo');
+        result.complete(code);
       } catch (e, trace) {
         if (result.isCompleted) return;
         failed++;
-        if (e is! VpnFailure || !e.transient || failed == 2) {
+        if (failed == 2) {
           result.completeError(e, trace);
         } else if (launched == 1) {
           timer?.cancel();
-          timer = Timer(const Duration(milliseconds: 200), start);
+          timer = Timer(Duration.zero, start);
         }
       }
     }
 
     timer = Timer(delay, start);
+    final limit = Timer(deadline, () {
+      if (!result.isCompleted) {
+        result.completeError(
+          const VpnFailure('Zeitüberschreitung', transient: true),
+        );
+      }
+    });
     unawaited(start());
     try {
       return await result.future;
     } finally {
+      limit.cancel();
       timer?.cancel();
     }
   }

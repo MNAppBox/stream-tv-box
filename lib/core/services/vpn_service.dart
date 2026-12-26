@@ -82,7 +82,7 @@ class VpnService {
       unawaited(_save());
     }
     ready.value = false;
-    await _run();
+    await _run(rotate: true);
   }
 
   final _sources = DeCandidates(
@@ -148,10 +148,13 @@ class VpnService {
     _attempted = false;
   }
 
+  String _provider = '';
   Future<void> _check() async {
     if (!_vpn.currentStage.isConnected)
       throw const VpnFailure('Tunnel getrennt');
-    final code = await VpnNetwork.locate();
+    final code = await VpnNetwork.locate(
+      onProvider: (name) => _provider = name,
+    );
     if (!_vpn.currentStage.isConnected)
       throw const VpnFailure('Tunnel getrennt');
     if (code != 'DE') throw VpnFailure('Standort $code statt DE');
@@ -187,6 +190,9 @@ class VpnService {
     for (var n = 0; n < seconds * 10; n++) {
       final stage = _vpn.currentStage;
       if (stage.isConnected) break;
+      // A stalled TCP connection should not consume the full fallback
+      // window. Leave extra time for authentication and the final candidate.
+      if (seconds == 9 && n >= 65 && stage.name == 'wait_connection') break;
       if (n >= 10 && ['auth_failed', 'error', 'denied'].contains(stage.name)) {
         break;
       }
@@ -198,7 +204,7 @@ class VpnService {
       throw VpnFailure('V05 · $state');
     }
     _handshakes.stop();
-    message.value = '${server.label} · IPinfo prüft den Standort …';
+    message.value = '${server.label} · Standortprüfung …';
     final check = Stopwatch()..start();
     try {
       await _check();
@@ -230,7 +236,7 @@ class VpnService {
         .toInt();
     timings =
         'VPN $vpnTime · ×$_attempts\n'
-        'Tunnel ${_seconds(open)} s · IPinfo ${_seconds(_checkMs)} s\n'
+        'Tunnel ${_seconds(open)} s · Geo ${_seconds(_checkMs)} s ($_provider)\n'
         'Trennen ${_seconds(stop)} s · Rest ${_seconds(other)} s'
         '${_previous.isEmpty ? "" : "\nZuletzt: $_previous"}';
     _memory.verified(server.label, _now);
@@ -241,7 +247,7 @@ class VpnService {
     ready.value = true;
   }
 
-  Future<void> _run() async {
+  Future<void> _run({bool rotate = false}) async {
     if (_busy || !_enabled) return;
     _timer?.cancel();
     _busy = true;
@@ -252,6 +258,7 @@ class VpnService {
     _handshakes.reset();
     _disconnects.reset();
     _previous = '';
+    _provider = '';
     var step = 'V01 · OpenVPN-Start';
     const again = 'Neuer Versuch in 2 Minuten.';
     try {
@@ -287,7 +294,7 @@ class VpnService {
         await history;
         final labels = _memory.connectionOrder(
           [for (final s in group) s.label],
-          _last,
+          rotate ? _last : null,
           _now,
         );
         DeServer lookup(String id) => group.firstWhere((s) => s.label == id);
@@ -308,7 +315,8 @@ class VpnService {
             failures[server.source] =
                 '${server.source} · ${server.label} · $why';
             badLogin = server.user != null && why.contains('auth_failed');
-            _previous = '${server.label} · $why';
+            final failed = '${server.label} · $why';
+            _previous = _previous.isEmpty ? failed : '$_previous\n$failed';
             if (RouteMemory.rememberFailure(why)) {
               _memory.fail(server.label, _now);
               unawaited(_save());

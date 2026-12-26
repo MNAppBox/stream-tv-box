@@ -219,8 +219,13 @@ class RouteMemory {
     final original = List<String>.of(ordered);
     int tier(String label) {
       if (!_valid(label)) return 10;
-      if (recentFailure(label, now)) return 9;
-      if (label == last) return 8;
+      if (label == last) return 11;
+      // If every endpoint failed recently, avoid repeating both UDP
+      // timeouts before reaching the two TCP endpoints.
+      if (recentFailure(label, now)) {
+        if (label == 'DE220 / 443') return 8;
+        return label.endsWith('/ 443') ? 9 : 10;
+      }
       final speed = live(label, now);
       if (speed != null && speed >= 5) return 0;
       if (speed != null && speed < 2) return 7;
