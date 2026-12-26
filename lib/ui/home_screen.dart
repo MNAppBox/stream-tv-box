@@ -4,6 +4,7 @@ import '../core/models/channel.dart';
 import '../core/services/playlist_service.dart';
 import '../core/services/vpn_service.dart';
 import 'adaptive_screen.dart';
+import 'update_button.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -229,6 +230,8 @@ class _HomeScreenState extends State<HomeScreen> {
       appBar: AppBar(
         title: Text('Stream Box TV (${shown.length})'),
         actions: [
+          if (_vpn.ready.value && !_loading && _channels.isNotEmpty)
+            UpdateButton(key: ValueKey(_vpn.tunnelId)),
           IconButton(
             icon: Icon(_query.isEmpty ? Icons.search : Icons.saved_search),
             onPressed: _search,
