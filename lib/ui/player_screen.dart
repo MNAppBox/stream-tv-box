@@ -7,6 +7,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 
 import '../core/models/channel.dart';
 import '../core/services/vpn_service.dart';
+import '../core/services/stream_speed.dart';
 
 class PlayerScreen extends StatefulWidget {
   const PlayerScreen({super.key, required this.channels, required this.index});
@@ -30,62 +31,140 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool _loading = true;
   bool _failed = false;
 
+  final _vpn = VpnService.instance;
+  late final StreamSubscription<String> _errors;
+  int _generation = 0;
+  bool _low = false, _changed = false, _recovering = false;
+  String _status = '', _error = '', _quality = '';
+  Timer? _zapTimer;
+
   @override
   void initState() {
     super.initState();
-    VpnService.instance.ready.addListener(_connection);
+    _vpn.ready.addListener(_connection);
     _controller = VideoController(_player);
     _position = _player.stream.position.listen((p) {
-      if (!_switching && p > Duration.zero && (_loading || _failed)) {
+      if (mounted && !_switching && p > Duration.zero && _loading) {
         _failTimer?.cancel();
-        setState(() => _loading = _failed = false);
+        setState(() => _loading = false);
+        _info();
+      }
+    });
+    _errors = _player.stream.error.listen((text) {
+      if (!mounted || _switching || !_loading) return;
+      final code = RegExp(r'\b(401|403|404|410|429|5\d\d)\b').firstMatch(text);
+      if (code != null) {
+        _error = 'HTTP ${code[1]}';
+      } else if (text.toLowerCase().contains('decoder')) {
+        _error = 'Decoderfehler';
+      } else if (_error.isEmpty) {
+        _error = 'Wiedergabefehler';
       }
     });
     _open();
   }
 
   void _connection() {
-    if (!mounted || VpnService.instance.ready.value) return;
+    if (!mounted || _vpn.ready.value) return;
     _generation++;
+    _switching = true;
+    _zapTimer?.cancel();
+    _failTimer?.cancel();
     unawaited(_player.stop());
-    if (ModalRoute.of(context)?.isCurrent == true) Navigator.of(context).pop();
+    if (!_recovering && ModalRoute.of(context)?.isCurrent == true) {
+      Navigator.of(context).pop();
+    }
   }
 
-  int _generation = 0;
-
   Future<void> _open() async {
-    final generation = ++_generation;
+    if (_recovering || !_vpn.ready.value) return;
+    _low = false;
+    _changed = false;
+    await _start();
+  }
+
+  Future<void> _start() async {
+    final id = ++_generation;
     _failTimer?.cancel();
     _switching = true;
+    _error = '';
+    final target = _low ? 'min' : StreamSpeed.target(_vpn.mbps);
+    _quality = target == 'min'
+        ? 'HLS: niedrigste Stufe'
+        : 'HLS-Ziel: ${(int.parse(target) / 1000000).toStringAsFixed(1)} Mbit/s';
     setState(() {
       _loading = true;
       _failed = false;
+      _status = '${_vpn.route}\n$_quality';
     });
     _info();
-    _failTimer = Timer(const Duration(seconds: 20), () {
-      setState(() {
-        _loading = false;
-        _failed = true;
-      });
-    });
     try {
       await _player.stop();
-      if (!mounted || generation != _generation) return;
-      await VpnService.instance.verify();
-      if (!mounted || generation != _generation) return;
+      if (!mounted || id != _generation) return;
+      // Preserve the master playlist, redirects and separate audio tracks.
+      try {
+        final dynamic backend = _player.platform;
+        await backend.setProperty('hls-bitrate', target);
+      } catch (_) {
+        if (!mounted || id != _generation) return;
+        _quality = 'Standardqualität';
+        setState(() => _status = '${_vpn.route}\n$_quality');
+      }
+      if (!mounted || id != _generation) return;
+      await _vpn.verify();
+      if (!mounted || id != _generation) return;
       _switching = false;
+      _failTimer = Timer(const Duration(seconds: 13), () => _recover(id));
       await _player.open(Media(widget.channels[_index].url));
-    } catch (e) {
-      if (!mounted || generation != _generation) return;
-      _failTimer?.cancel();
-      setState(() {
-        _loading = false;
-        _failed = true;
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e is String ? e : 'VPN oder Stream prüfen.')),
-      );
+    } catch (_) {
+      if (mounted && id == _generation && _loading) {
+        _error = 'Start fehlgeschlagen';
+        await _recover(id);
+      }
     }
+  }
+
+  Future<void> _recover(int id) async {
+    if (!mounted || id != _generation || !_loading || _recovering) return;
+    _failTimer?.cancel();
+    ++_generation;
+    _switching = true;
+    final blocked = _error.startsWith('HTTP 4') || _error == 'Decoderfehler';
+    if (!blocked && !_low && _quality.startsWith('HLS-Ziel')) {
+      _low = true;
+      await _start();
+      return;
+    }
+    if (!blocked && !_changed && _vpn.canChange) {
+      _changed = true;
+      _low = true;
+      _recovering = true;
+      setState(() => _status = 'Anderer DE-Server wird geprüft …');
+      try {
+        await _player.stop();
+        if (!mounted) return;
+        await _vpn.changeRoute();
+      } catch (_) {
+        _error = 'Serverwechsel fehlgeschlagen';
+      } finally {
+        _recovering = false;
+      }
+      if (!mounted) return;
+      if (!_vpn.ready.value) {
+        if (ModalRoute.of(context)?.isCurrent == true)
+          Navigator.of(context).pop();
+        return;
+      }
+      await _start();
+      return;
+    }
+    setState(() {
+      _loading = false;
+      _failed = true;
+      _status =
+          '${_error.isEmpty ? "Kein Wiedergabestart" : _error}\n${_vpn.route}\nOK zum Wiederholen';
+    });
+    unawaited(_player.stop());
   }
 
   void _info() {
@@ -97,11 +176,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _zap(int step) {
+    if (_recovering) return;
+    _zapTimer?.cancel();
+    _generation++;
+    _switching = true;
+    _failTimer?.cancel();
     _index = (_index + step) % widget.channels.length;
-    _open();
+    _info();
+    _zapTimer = Timer(const Duration(milliseconds: 180), _open);
   }
 
   void _select() {
+    if (_loading || _recovering) return;
     if (_failed) {
       _open();
     } else {
@@ -134,6 +220,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _infoTimer?.cancel();
     _failTimer?.cancel();
     VpnService.instance.ready.removeListener(_connection);
+    _generation++;
+    _zapTimer?.cancel();
+    _errors.cancel();
     _position.cancel();
     _player.dispose();
     super.dispose();
@@ -150,16 +239,21 @@ class _PlayerScreenState extends State<PlayerScreen> {
           behavior: HitTestBehavior.opaque,
           onTap: _failed ? _open : _info,
           onDoubleTap: _select,
-          onVerticalDragEnd: (d) =>
-              _zap((d.primaryVelocity ?? 0) < 0 ? 1 : -1),
+          onVerticalDragEnd: (d) => _zap((d.primaryVelocity ?? 0) < 0 ? 1 : -1),
           child: Stack(
             fit: StackFit.expand,
             children: [
               Video(controller: _controller, controls: NoVideoControls),
-              if (_loading) const Center(child: CircularProgressIndicator()),
-              if (_failed)
-                const Center(
-                  child: Text('Sender nicht verfügbar. OK zum Wiederholen.'),
+              if (_loading || _failed)
+                Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (_loading) const CircularProgressIndicator(),
+                      const SizedBox(height: 12),
+                      Text(_status, textAlign: TextAlign.center),
+                    ],
+                  ),
                 ),
               if (_showInfo)
                 Positioned(
@@ -170,7 +264,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     padding: const EdgeInsets.all(12),
                     child: Text(
                       '${_index + 1}/${widget.channels.length}  '
-                      '${widget.channels[_index].name}',
+                      '${widget.channels[_index].name}\n${_vpn.route}',
                       style: const TextStyle(fontSize: 20),
                     ),
                   ),

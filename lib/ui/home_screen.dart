@@ -37,11 +37,15 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _changed() {
     if (_vpn.ready.value) {
-      _load();
+      if (_channels.isNotEmpty) {
+        setState(() {});
+      } else {
+        _load();
+      }
     } else {
       _revision++;
       setState(() {
-        _channels = const [];
+        // Preserve the playlist and selection while changing tunnels.
         _loading = false;
         _error = null;
       });
@@ -173,7 +177,10 @@ class _HomeScreenState extends State<HomeScreen> {
             icon: const Icon(Icons.refresh),
             onPressed: _loading ? null : _load,
           ),
-          Center(child: Text('DE · ${_vpn.connectedVia}  ')),
+          TextButton(
+            onPressed: _vpn.canChange ? _vpn.changeRoute : null,
+            child: Text('DE · ${_vpn.mbps?.toStringAsFixed(1) ?? "–"} Mbit/s'),
+          ),
         ],
       ),
       body: _loading
@@ -215,6 +222,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (shown.isEmpty) return const Center(child: Text('Keine Sender'));
     return GridView.builder(
       padding: const EdgeInsets.all(12),
+      cacheExtent: 0,
       gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
         maxCrossAxisExtent: 180,
         mainAxisSpacing: 10,
@@ -259,7 +267,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (url == null || url.isEmpty) return fallback;
     return Image.network(
       url,
-      cacheWidth: 300,
+      cacheWidth: 160,
       errorBuilder: (_, __, ___) => fallback,
     );
   }

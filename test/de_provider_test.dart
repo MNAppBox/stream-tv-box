@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:stream_box_tv/core/services/stream_speed.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stream_box_tv/core/services/de_provider.dart';
 import 'package:stream_box_tv/core/services/gate.dart';
@@ -28,6 +30,20 @@ String _row(String country) {
 }
 
 void main() {
+  test('UDP first, alternate German server before the same route', () {
+    const ids = ['DE20 / 443', 'DE220 / 443', 'DE20 / 25000', 'DE220 / 25000'];
+    expect(StreamSpeed.order(ids, null).first, ids[2]);
+    expect(StreamSpeed.order(ids, ids[2]).first, ids[3]);
+    expect(StreamSpeed.order(ids, ids[2]).last, ids[2]);
+    expect(StreamSpeed.order([ids[0]], null), [ids[0]]);
+  });
+  test('HLS budget keeps headroom and limits peak quality', () {
+    expect(StreamSpeed.target(null), '1400000');
+    expect(StreamSpeed.target(0.7), 'min');
+    expect(StreamSpeed.target(4), '2400000');
+    expect(StreamSpeed.target(25), '8000000');
+  });
+
   test('95 entries without Germany do not prevent an independent German connection', () async {
     final snapshot = List.filled(95, _row('PL')).join('\n');
     expect(Gate.inspect(snapshot).total, 95);

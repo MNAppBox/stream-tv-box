@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:openvpn_flutter/openvpn_flutter.dart';
 
 import 'de_provider.dart';
+import 'stream_speed.dart';
 import 'vpn_network.dart';
 
 class VpnService {
@@ -18,6 +19,17 @@ class VpnService {
   bool _busy = false, _enabled = true, _initialized = false;
   Timer? _timer;
   String? _last;
+  double? mbps;
+  String get route =>
+      '${_last ?? connectedVia} · ${mbps?.toStringAsFixed(1) ?? "–"} Mbit/s';
+  bool canChange = false;
+
+  Future<void> changeRoute() async {
+    if (_busy || !ready.value || !canChange) return;
+    ready.value = false;
+    await _run();
+  }
+
   final _sources = DeCandidates(
     profiles: () => rootBundle.loadString(VpnBook.asset),
     fetch: VpnNetwork.fetch,
@@ -125,11 +137,18 @@ class VpnService {
     if (!_vpn.currentStage.isConnected) {
       throw const VpnFailure('V05 · Tunnel getrennt');
     }
+    message.value = 'DE · ${server.label} · Durchsatz wird gemessen …';
+    mbps = await StreamSpeed.sample();
+    if (!_vpn.currentStage.isConnected)
+      throw const VpnFailure('V05 · Tunnel getrennt');
+    return true;
+  }
+
+  void _accept(DeServer server) {
     _last = server.label;
     connectedVia = server.source;
     message.value = 'DE · $connectedVia';
     ready.value = true;
-    return true;
   }
 
   Future<void> _run() async {
@@ -160,21 +179,50 @@ class VpnService {
         await _initialize();
         step = 'V02 · Trennen';
         await _stop();
-        final ordered = [
-          ...group.where((e) => e.label != _last),
-          ...group.where((e) => e.label == _last),
-        ];
-        for (final server in ordered) {
+        canChange = group.length > 1;
+        final labels = StreamSpeed.order([
+          for (final s in group) s.label,
+        ], _last);
+        final ordered = labels.map(
+          (id) => group.firstWhere((s) => s.label == id),
+        );
+        final pending = ordered.toList();
+        DeServer? previous;
+        double? previousRate;
+        bool compared = _last != null;
+        while (pending.isNotEmpty) {
+          final server = pending.removeAt(0);
           step = 'V03 · ${server.source}';
           message.value = '${server.source} · ${server.label} wird verbunden …';
           var badLogin = false;
           try {
-            if (await _connect(server) || !_enabled) return;
+            if (!await _connect(server)) return;
+            if (!compared &&
+                pending.isNotEmpty &&
+                mbps != null &&
+                mbps! < 1.5) {
+              compared = true;
+              previous = server;
+              previousRate = mbps;
+            } else if (previous == null ||
+                mbps == null ||
+                mbps! >= previousRate!) {
+              _accept(server);
+              return;
+            } else {
+              // Reconnect once to the better measured route. Recheck DE first.
+              pending.insertAll(0, [previous, server]);
+              previous = null;
+            }
           } catch (e) {
             final why = e is VpnFailure ? e.detail : 'V03 · ${_reason(e)}';
             failures[server.source] =
                 '${server.source} · ${server.label} · $why';
             badLogin = server.user != null && why.contains('auth_failed');
+            if (previous != null && !badLogin) {
+              pending.insert(0, previous);
+              previous = null;
+            }
           }
           step = 'V02 · Trennen';
           await _stop();
