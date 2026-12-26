@@ -1,0 +1,100 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+class VpnFailure implements Exception {
+  const VpnFailure(this.detail, {this.transient = false});
+  final String detail;
+  final bool transient;
+}
+
+class VpnNetwork {
+  static final feed = Uri.https('www.vpngate.net', '/api/iphone/');
+  static final location = Uri.https('ipinfo.io', '/json');
+
+  static Uri redirect(Uri current, String? target) {
+    final next = target == null ? null : current.resolve(target);
+    if (next == null ||
+        next.scheme != 'https' ||
+        next.userInfo.isNotEmpty ||
+        next.port != 443 ||
+        next.host != current.host) {
+      throw const VpnFailure('unsichere Weiterleitung blockiert');
+    }
+    return next;
+  }
+
+  static String country(String body) {
+    final data = jsonDecode(body);
+    final code = data is Map ? data['country'] : null;
+    if (code is! String || !RegExp(r'^[A-Z]{2}$').hasMatch(code)) {
+      throw const VpnFailure('keine Länderkennung');
+    }
+    return code;
+  }
+
+  static Future<String> fetch(Uri uri) async {
+    for (var n = 0; ; n++) {
+      try {
+        return await _once(uri);
+      } on VpnFailure catch (e) {
+        if (n != 0 || !e.transient) rethrow;
+        await Future<void>.delayed(const Duration(seconds: 2));
+      }
+    }
+  }
+
+  static Future<String> _once(Uri uri) async {
+    final isFeed = uri == feed;
+    final limit = isFeed ? 16 * 1024 * 1024 : 32768;
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 10)
+      ..userAgent = 'StreamBoxTV/1.1 (Android)';
+    try {
+      return await (() async {
+        var url = uri;
+        for (var i = 0; i <= 3; i++) {
+          final req = await client.getUrl(url);
+          req.followRedirects = false;
+          req.headers.set('Cache-Control', 'no-cache');
+          final res = await req.close();
+          final status = res.statusCode;
+          if ([301, 302, 303, 307, 308].contains(status)) {
+            url = redirect(url, res.headers.value('location'));
+            await res.drain<void>();
+            continue;
+          }
+          if (status != 200) {
+            throw VpnFailure(
+              'HTTP $status',
+              transient: status >= 500 || status == 408,
+            );
+          }
+          final bytes = BytesBuilder(copy: false);
+          await for (final chunk in res) {
+            if (bytes.length + chunk.length > limit) {
+              throw const VpnFailure('Antwort zu groß');
+            }
+            bytes.add(chunk);
+          }
+          // Non-UTF8 comments must not invalidate unrelated server rows.
+          return utf8.decode(bytes.takeBytes(), allowMalformed: isFeed);
+        }
+        throw const VpnFailure('zu viele Weiterleitungen');
+      })().timeout(Duration(seconds: isFeed ? 30 : 10));
+    } on TimeoutException {
+      throw const VpnFailure('Zeitüberschreitung', transient: true);
+    } on TlsException {
+      throw const VpnFailure('TLS-Fehler');
+    } on SocketException {
+      throw const VpnFailure('DNS oder Netzwerk', transient: true);
+    } on HttpException {
+      throw const VpnFailure('HTTP-Verbindung abgebrochen', transient: true);
+    } on FormatException {
+      throw const VpnFailure('ungültige Antwort');
+    } finally {
+      client.close(force: true);
+    }
+  }
+}
