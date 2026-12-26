@@ -9,6 +9,7 @@ import 'package:openvpn_flutter/openvpn_flutter.dart';
 import 'de_provider.dart';
 import 'live_health.dart';
 import 'stream_speed.dart';
+import 'tunnel_wait.dart';
 import 'vpn_network.dart';
 
 class VpnService {
@@ -171,17 +172,21 @@ class VpnService {
     if (code != 'DE') throw VpnFailure('Standort $code statt DE');
   }
 
-  Future<bool> _connect(DeServer server, {required int seconds}) async {
+  Future<bool> _connect(DeServer server, {required bool lastCandidate}) async {
     _handshakes.start();
     final startMs = _handshakes.elapsedMilliseconds;
     try {
-      return await _startTunnel(server, seconds, startMs);
+      return await _startTunnel(server, lastCandidate, startMs);
     } finally {
       _handshakes.stop();
     }
   }
 
-  Future<bool> _startTunnel(DeServer server, int seconds, int startMs) async {
+  Future<bool> _startTunnel(
+    DeServer server,
+    bool lastCandidate,
+    int startMs,
+  ) async {
     _attempts++;
     _attempted = true;
     final started = await _vpn.connect(
@@ -198,22 +203,30 @@ class VpnService {
           'V04 · VPN-Freigabe abgelehnt. Zum Wiederholen OK drücken.';
       return false;
     }
-    for (var n = 0; n < seconds * 10; n++) {
+    final stageClock = Stopwatch()..start();
+    final policy = TunnelWait(
+      lastCandidate: lastCandidate,
+      recentWaitMs: _memory.recentStageWait(server.label, _now),
+    );
+    while (true) {
       final stage = _vpn.currentStage;
-      if (stage.isConnected) break;
-      // A stalled TCP connection should not consume the full fallback
-      // window. Leave extra time for authentication and the final candidate.
-      if (seconds == 9 && n >= 65 && stage.name == 'wait_connection') break;
-      if (n >= 10 && ['auth_failed', 'error', 'denied'].contains(stage.name)) {
-        break;
+      final action = policy.observe(
+        elapsedMs: stageClock.elapsedMilliseconds,
+        stage: stage.name,
+        connected: stage.isConnected,
+      );
+      if (action == TunnelWaitAction.connected) break;
+      if (action != TunnelWaitAction.wait) {
+        if (stage.name == 'auth_failed' && server.user != null) {
+          _sources.expire();
+        }
+        throw VpnFailure(
+          'V05 · ${stage.name} (${_seconds(stageClock.elapsedMilliseconds)} s)',
+        );
       }
       await Future<void>.delayed(const Duration(milliseconds: 100));
     }
-    if (!_vpn.currentStage.isConnected) {
-      final state = _vpn.currentStage.name;
-      if (state == 'auth_failed' && server.user != null) _sources.expire();
-      throw VpnFailure('V05 · $state');
-    }
+    stageClock.stop();
     _handshakes.stop();
     message.value = '${server.label} · Standortprüfung …';
     final check = Stopwatch()..start();
@@ -238,6 +251,7 @@ class VpnService {
     final handshake = _handshakes.elapsedMilliseconds - startMs;
     final now = _now;
     _memory.connectedIn(server.label, handshake, now);
+    _memory.stageWaitIn(server.label, stageClock.elapsedMilliseconds, now);
     _memory.readyIn(server.label, handshake + check.elapsedMilliseconds, now);
     return true;
   }
@@ -326,6 +340,7 @@ class VpnService {
         );
         DeServer lookup(String id) => group.firstWhere((s) => s.label == id);
         final pending = labels.map(lookup).toList();
+        var refreshedLogin = false;
         while (pending.isNotEmpty) {
           final server = pending.removeAt(0);
           step = 'V03 · ${server.source}';
@@ -333,8 +348,7 @@ class VpnService {
           var badLogin = false;
           try {
             // Stop at the first connected tunnel with a verified German exit.
-            if (!await _connect(server, seconds: pending.isEmpty ? 18 : 9))
-              return;
+            if (!await _connect(server, lastCandidate: pending.isEmpty)) return;
             _accept(server);
             return;
           } catch (e) {
@@ -351,7 +365,23 @@ class VpnService {
           }
           step = 'V02 · Trennen';
           await _stop();
-          if (badLogin) break;
+          if (badLogin) {
+            if (!refreshedLogin && server.cachedLogin) {
+              refreshedLogin = true;
+              message.value = 'VPNBook · Zugang wird aktualisiert …';
+              final fresh = await _sources.refreshAfterAuth(
+                server,
+                pending.map((s) => s.label),
+              );
+              if (fresh.isNotEmpty) {
+                pending
+                  ..clear()
+                  ..addAll(fresh);
+                continue;
+              }
+            }
+            break;
+          }
         }
         message.value = 'Weitere DE-Server werden gesucht …';
       }

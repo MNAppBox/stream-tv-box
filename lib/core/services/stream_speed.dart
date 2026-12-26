@@ -71,15 +71,42 @@ class RouteMemory {
   int saved = 0;
   final _connect = <String, ({int at, int ms})>{};
   final _readyTime = <String, ({int at, int ms})>{};
+  final _stageWait = <String, ({int at, int ms})>{};
 
-  void readyIn(String label, int ms, int now) {
-    if (!_valid(label) || ms < 1 || ms > 60000 || now < 0) return;
-    _readyTime[label] = (at: now, ms: ms);
+  void _timing(
+    Map<String, ({int at, int ms})> samples,
+    String label,
+    int ms,
+    int now, {
+    int limit = 60000,
+  }) {
+    if (!_valid(label) || ms < 1 || ms > limit || now < 0) return;
+    final old = samples[label];
+    if (old != null && now < old.at) return;
+    final value = old != null && _fresh(now, old.at, 30)
+        ? (old.ms * (ms > old.ms ? 0.35 : 0.6) +
+                  ms * (ms > old.ms ? 0.65 : 0.4))
+              .round()
+        : ms;
+    samples[label] = (at: now, ms: value);
   }
 
-  void connectedIn(String label, int ms, int now) {
-    if (!_valid(label) || ms < 1 || ms > 60000 || now < 0) return;
-    _connect[label] = (at: now, ms: ms);
+  void readyIn(String label, int ms, int now) =>
+      _timing(_readyTime, label, ms, now);
+
+  void connectedIn(String label, int ms, int now) =>
+      _timing(_connect, label, ms, now);
+
+  void stageWaitIn(String label, int ms, int now) =>
+      _timing(_stageWait, label, ms, now, limit: 18000);
+
+  int? recentStageWait(String label, int now) {
+    final entry = _stageWait[label];
+    return entry != null &&
+            _fresh(now, entry.at, 30) &&
+            !recentFailure(label, now)
+        ? entry.ms
+        : null;
   }
 
   final failures = <String, int>{};
@@ -162,6 +189,14 @@ class RouteMemory {
     if (value == null) return;
     for (final record in value.split(';')) {
       final parts = record.split('|');
+      if (parts.length == 4 && parts.first == 'wait') {
+        stageWaitIn(
+          parts[1],
+          int.tryParse(parts[3]) ?? -1,
+          int.tryParse(parts[2]) ?? -1,
+        );
+        continue;
+      }
       if (parts.length == 4 && parts.first == 'ready') {
         readyIn(
           parts[1],
@@ -211,6 +246,8 @@ class RouteMemory {
       'open|${item.key}|${item.value.at}|${item.value.ms}',
     for (final item in _readyTime.entries)
       'ready|${item.key}|${item.value.at}|${item.value.ms}',
+    for (final item in _stageWait.entries)
+      'wait|${item.key}|${item.value.at}|${item.value.ms}',
     for (final item in failures.entries) '${item.key}|${item.value}|-1',
     for (final item in _live.entries)
       'hls|${item.key}|${item.value.at}|${item.value.mbps}',
@@ -222,6 +259,7 @@ class RouteMemory {
     _live.remove(label);
     _connect.remove(label);
     _readyTime.remove(label);
+    _stageWait.remove(label);
     failures[label] = now;
   }
 
@@ -267,11 +305,30 @@ class RouteMemory {
       return 5;
     }
 
+    // Rank every known healthy candidate in the same tier by comparable
+    // timings, not just the first candidate. Never mix a complete DE
+    // verification time with a handshake-only measurement.
+    bool freshTiming(({int at, int ms})? value) =>
+        value != null && _fresh(now, value.at, 30);
+    final comparable = ordered.where((label) => tier(label) == 1);
+    final useReady = comparable.any((label) => freshTiming(_readyTime[label]));
+    final times = useReady ? _readyTime : _connect;
+    int timingOrder(String a, String b) {
+      final first = times[a], second = times[b];
+      final hasFirst = freshTiming(first), hasSecond = freshTiming(second);
+      if (hasFirst && hasSecond) return first!.ms.compareTo(second!.ms);
+      if (hasFirst != hasSecond) return hasFirst ? -1 : 1;
+      return 0;
+    }
+
     ordered.sort((a, b) {
       final order = tier(a).compareTo(tier(b));
-      return order != 0
-          ? order
-          : original.indexOf(a).compareTo(original.indexOf(b));
+      if (order != 0) return order;
+      if (tier(a) == 1) {
+        final measured = timingOrder(a, b);
+        if (measured != 0) return measured;
+      }
+      return original.indexOf(a).compareTo(original.indexOf(b));
     });
     return ordered;
   }

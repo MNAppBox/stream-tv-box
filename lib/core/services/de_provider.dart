@@ -4,9 +4,18 @@ import 'gate.dart';
 import 'vpn_network.dart';
 
 class DeServer {
-  const DeServer(this.source, this.label, this.profile, {this.password});
+  const DeServer(
+    this.source,
+    this.label,
+    this.profile, {
+    this.password,
+    this.cachedLogin = false,
+  });
   final String source, label, profile;
   final String? password;
+  // Only an in-memory credential from an earlier lookup can be refreshed
+  // immediately after an authentication rejection.
+  final bool cachedLogin;
   String? get user => password == null ? null : 'vpnbook';
 }
 
@@ -200,15 +209,20 @@ class VpnBook {
 }
 
 class DeCandidates {
-  DeCandidates({required this.profiles, required this.fetch});
+  DeCandidates({
+    required this.profiles,
+    required this.fetch,
+    DateTime Function()? now,
+  }) : _now = now ?? DateTime.now;
   final Future<String> Function() profiles;
   final Future<String> Function(Uri) fetch;
+  final DateTime Function() _now;
   String? _password;
-  DateTime? _until;
+  DateTime? _fetchedAt;
   String bookStatus = '', gateStatus = '';
   void expire() {
     _password = null;
-    _until = null;
+    _fetchedAt = null;
   }
 
   Future<List<DeServer>> book() async {
@@ -217,21 +231,62 @@ class DeCandidates {
       final raw = await profiles();
       if (raw.length > 1024 * 1024 || raw.trim() == '[]') return [];
       bookStatus = 'B02 · Profil ungültig';
-      if (VpnBook.parse(raw, '').isEmpty) return [];
+      final parsed = VpnBook.parse(raw, '');
+      if (parsed.isEmpty) return [];
       bookStatus = 'B03 · VPNBook';
-      if (_password == null ||
-          _until == null ||
-          !DateTime.now().isBefore(_until!)) {
+      final now = _now();
+      final fetched = _fetchedAt;
+      final cached =
+          _password != null &&
+          fetched != null &&
+          !now.isBefore(fetched) &&
+          now.difference(fetched) < const Duration(minutes: 30);
+      if (!cached) {
+        expire();
         _password = VpnBook.publishedPassword(await fetch(VpnBook.page));
-        _until = DateTime.now().add(const Duration(minutes: 30));
+        _fetchedAt = _now();
       }
-      final values = VpnBook.parse(raw, _password!);
+      final values = [
+        for (final server in parsed)
+          DeServer(
+            server.source,
+            server.label,
+            server.profile,
+            password: _password!,
+            cachedLogin: cached,
+          ),
+      ];
       bookStatus = 'VPNBook · ${values.length} Profile';
       return values;
     } catch (e) {
       if (e is VpnFailure) bookStatus += ': ${e.detail}';
       return [];
     }
+  }
+
+  /// Refresh only a previously cached public password. A freshly retrieved
+  /// password or an unchanged new response must not trigger another attempt.
+  /// The ordered allowlist excludes endpoints already tried in this cycle.
+  Future<List<DeServer>> refreshAfterAuth(
+    DeServer rejected,
+    Iterable<String> remaining,
+  ) async {
+    if (rejected.source != 'VPNBook' ||
+        rejected.password == null ||
+        !rejected.cachedLogin)
+      return [];
+    expire();
+    final fresh = await book();
+    if (fresh.isEmpty || fresh.first.password == rejected.password) {
+      expire();
+      return [];
+    }
+    final order = [rejected.label, ...remaining].toSet();
+    final byLabel = {for (final server in fresh) server.label: server};
+    return [
+      for (final id in order)
+        if (byLabel.containsKey(id)) byLabel[id]!,
+    ];
   }
 
   Future<List<DeServer>> gate() async {
