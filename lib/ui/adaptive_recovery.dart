@@ -3,36 +3,60 @@ part of 'adaptive_screen.dart';
 extension _AdaptiveRecovery on _AdaptiveScreenState {
   Future<void> _recover(int id, String problem) async {
     if (!_current(id) || _moving || _background) return;
-    if (_probe.start(
-      error: problem,
-      rendered: _frame,
-      segments: _segments,
-      sinceMediaMs: _sinceMedia,
-      buffer: _buffer,
-      busy: _changed || _retry.used || !_vpn.ready.value,
-    )) {
+    final detected = problem == 'Freeze' || problem == 'Puffer';
+    final cause = detected ? 'Netzwerk' : problem;
+    final repeated = _stalls.repeated(
+      _clock.elapsedMilliseconds,
+      _stall.elapsedMilliseconds,
+    );
+    final runtimeFault =
+        _frame &&
+        (cause == 'Netzwerk' ||
+            (cause.isEmpty &&
+                _waiting &&
+                (repeated || _stall.elapsedMilliseconds >= 14000)));
+    if (!_paused &&
+        _runtime.take(transient: runtimeFault, connected: _vpn.ready.value)) {
+      _AdaptiveScreenState._sourceHistory.failed(
+        _vpn.tunnelId,
+        _primary,
+        _channel,
+        _AdaptiveScreenState._age.elapsedMilliseconds,
+      );
+      await _open(resume: true);
+      return;
+    }
+    if (!_runtime.rendered &&
+        _probe.start(
+          error: problem,
+          rendered: _frame,
+          segments: _segments,
+          sinceMediaMs: _sinceMedia,
+          buffer: _buffer,
+          busy: _changed || _retry.used || !_vpn.ready.value,
+        )) {
       await _open(resume: true);
       return;
     }
     var action = LiveHealth.decide(
       awaitingManifest: _manifest < 0 && _media < 0,
-      error: problem,
+      error: cause,
       rendered: _frame,
       waitingMs: _stall.elapsedMilliseconds,
       segments: _segments,
       bufferMs: (_buffer * 1000).round(),
       sinceMediaMs: _media < 0 ? null : _sinceMedia,
       canSwitch: !_changed && _vpn.canChange,
-      repeatedStalls: _stalls.repeated(
-        _clock.elapsedMilliseconds,
-        _stall.elapsedMilliseconds,
-      ),
+      repeatedStalls: repeated,
     );
     if (_probe.expired(_stall.elapsedMilliseconds, _buffer, _frame, problem)) {
       action = LiveAction.compatibility;
     }
     if (action == LiveAction.wait) return;
-    if (_vpn.ready.value &&
+    if (_paused) action = LiveAction.stop;
+    if (!_paused &&
+        !_runtime.rendered &&
+        _vpn.ready.value &&
         !_learnedSource &&
         !_probe.active &&
         _retry.take(
@@ -52,7 +76,19 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
       _channel,
       _AdaptiveScreenState._age.elapsedMilliseconds,
     );
-    final alternative = _vpn.ready.value
+    // After an established broadcast fails, do not blame a free VPN
+    // for a single source. Record distinct hosts before any route change.
+    final postTransient =
+        _runtime.rendered &&
+        (cause == 'Netzwerk' || cause.isEmpty) &&
+        (action == LiveAction.switchRoute || action == LiveAction.stop);
+    final corroborated =
+        !_paused && postTransient && _vpn.confirmSourceFailure(_channel.url);
+    final identified = (_channel.tvgId ?? '').trim().isNotEmpty;
+    final alternative =
+        !_paused &&
+            _vpn.ready.value &&
+            (!_runtime.rendered || (postTransient && identified))
         ? _sources.take(
             selected: _channel,
             catalog: [
@@ -60,8 +96,8 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
               ...(widget.sourceCatalog ?? widget.channels),
             ],
             action: action,
-            error: problem,
-            rendered: _frame,
+            error: cause,
+            rendered: _frame && !postTransient,
           )
         : null;
     if (alternative != null) {
@@ -89,17 +125,22 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
       return;
     }
     if (action == LiveAction.switchRoute &&
-        !_frame &&
-        !_vpn.confirmSourceFailure(_channel.url)) {
+        (_runtime.rendered
+            ? !corroborated
+            : !_vpn.confirmSourceFailure(_channel.url))) {
       action = LiveAction.stop;
     }
     if (action == LiveAction.stop) {
       unawaited(_stop());
       _redraw(() {
         _waiting = false;
-        _error = problem.isNotEmpty
+        _error = problem == 'Freeze'
+            ? 'Wiedergabe hängt'
+            : problem == 'Puffer'
+            ? 'Puffer erschöpft'
+            : problem.isNotEmpty
             ? problem
-            : (_frame
+            : (_runtime.rendered
                   ? 'Wiedergabe unterbrochen'
                   : _manifest < 0
                   ? 'Senderliste nicht erreichbar'
@@ -108,7 +149,7 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
       return;
     }
     _moving = _changed = true;
-    final stalled = _frame && _segments > 0 && problem.isEmpty;
+    final stalled = postTransient && corroborated;
     final stopped = _stop();
     _redraw(() {});
     try {

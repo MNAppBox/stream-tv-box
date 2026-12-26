@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../core/models/channel.dart';
 import '../core/services/live_health.dart';
+import '../core/services/playback_recovery.dart';
 import '../core/services/source_failover.dart';
 import '../core/services/start_diagnostics.dart';
 import '../core/services/stream_speed.dart';
@@ -14,6 +15,7 @@ import 'player_widgets.dart';
 
 part 'adaptive_overlay.dart';
 part 'adaptive_recovery.dart';
+part 'adaptive_events.dart';
 
 class AdaptiveScreen extends StatefulWidget {
   const AdaptiveScreen({
@@ -62,6 +64,8 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   final _probe = TrackProbe(_trackHistory);
   int _probeTunnel = 0, _selectionRevision = 0;
   final _playback = PlaybackWindow();
+  final _progress = PlaybackWatch();
+  final _runtime = PlaybackRecovery();
   final _start = Stopwatch(), _stall = Stopwatch();
   final _attempt = Stopwatch(), _sourceStart = Stopwatch();
   int _nativeSetup = -1, _nativeFrame = -1;
@@ -112,6 +116,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   }
 
   Future<void> _stop({bool park = false, bool keepParked = false}) {
+    _progress.reset();
     _deadline?.cancel();
     _zapTimer?.cancel();
     _infoTimer?.cancel();
@@ -184,6 +189,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       _learnedSource = _alternateSource != null;
       _changed = false;
       _retry.reset();
+      _runtime.reset();
     }
     if (!resume || !_sourceStart.isRunning) {
       _sourceStart
@@ -243,14 +249,15 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
         ..reset()
         ..start();
       final normal = LiveHealth.initialEstimate(_vpn.recentHls);
-      final initial = _history.seed(_keyId, _age.elapsedMilliseconds, normal);
+      final seed = _history.seed(_keyId, _age.elapsedMilliseconds, normal);
+      final initial = _runtime.estimate(seed);
       final texture = await _bridge.invokeMethod<int>('open', {
         'id': id,
         'url': _channel.url,
         'inspectTracks': _probe.active,
         'tunnel': _vpn.tunnelId,
         'initial': initial,
-        'freshEstimate': initial < normal,
+        'freshEstimate': initial < normal || _runtime.retried,
       });
       if (!_current(id)) {
         await _command('stop', id);
@@ -265,88 +272,6 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     } catch (_) {
       if (_current(id)) await _compatibility();
     }
-  }
-
-  Future<void> _event(MethodCall call) async {
-    if (call.method != 'status') return;
-    final data = call.arguments as Map;
-    final id = data['id'] as int;
-    if (!_current(id) || _moving || _background) return;
-    final problem = data['error'] as String;
-    if (problem.isNotEmpty) {
-      await _recover(id, problem);
-      return;
-    }
-    final first = !_frame && data['frame'] == true;
-    final waiting = data['waiting'] == true;
-    final ratio = (data['ratio'] as num).toDouble();
-    final redraw =
-        first ||
-        _waiting != waiting ||
-        _ratio != ratio ||
-        _overlay ||
-        waiting ||
-        _paused;
-    if (first) {
-      _frame = true;
-      final nativeFrame = data['frameMs'] as int? ?? -1;
-      _sourceStart.stop();
-      if (_vpn.ready.value && !_changed && nativeFrame >= 0) {
-        _sourceHistory.started(
-          _vpn.tunnelId,
-          _primary,
-          _channel,
-          _age.elapsedMilliseconds,
-          _sourceStart.elapsedMilliseconds,
-          recovered: _sources.used || _learnedSource,
-        );
-      }
-      _vpn.playbackStarted();
-      _probe.remember(_vpn.tunnelId, _channel.url, _age.elapsedMilliseconds);
-      _start.stop();
-      if (!_changed && !_retry.used && !_probe.active) {
-        _history.record(
-          _keyId,
-          _age.elapsedMilliseconds,
-          (data['media'] as int?) ?? -1,
-          nativeFrame >= 0 ? nativeFrame : _attempt.elapsedMilliseconds,
-        );
-      }
-      _elapsed =
-          'Start ${(_start.elapsedMilliseconds / 1000).toStringAsFixed(1)} s';
-      _info();
-    }
-    if (_waiting != waiting || first) {
-      if (_waiting && !waiting && !first && _frame && !_paused) {
-        _stalls.completed(
-          _clock.elapsedMilliseconds,
-          _stall.elapsedMilliseconds,
-        );
-      }
-      _waiting = waiting;
-      _stall
-        ..stop()
-        ..reset();
-      if (waiting && !_paused) _stall.start();
-    }
-    if (ratio.isFinite && ratio > 0) _ratio = ratio;
-    _nativeSetup = data['setup'] as int? ?? -1;
-    _nativeFrame = data['frameMs'] as int? ?? -1;
-    _manifest = data['manifest'] as int? ?? -1;
-    _media = data['media'] as int? ?? -1;
-    _segments = data['segments'] as int;
-    _height = data['height'] as int;
-    _buffer = (data['buffer'] as num) / 1000;
-    _rate = (data['rate'] as num).toDouble();
-    final observed = _playback.observe(
-      _clock.elapsedMilliseconds,
-      _segments,
-      _rate,
-      _buffer,
-      playing: _frame && !_waiting && !_paused,
-    );
-    if (observed != null) _vpn.recordPlayback(observed);
-    if (redraw) setState(() {});
   }
 
   void _redraw(VoidCallback callback) => setState(callback);
@@ -440,6 +365,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       unawaited(_open());
     } else if (_frame) {
       setState(() => _paused = !_paused);
+      _progress.reset();
       if (_paused) {
         _stalls.clear();
         _playback.reset(_segments);

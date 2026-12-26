@@ -1,0 +1,104 @@
+part of 'adaptive_screen.dart';
+
+extension _AdaptiveEvents on _AdaptiveScreenState {
+  Future<void> _event(MethodCall call) async {
+    if (call.method != 'status') return;
+    final data = call.arguments as Map;
+    final id = data['id'] as int;
+    if (!_current(id) || _moving || _background) return;
+    final problem = data['error'] as String;
+    if (problem.isNotEmpty) {
+      await _recover(id, problem);
+      return;
+    }
+    final first = !_frame && data['frame'] == true;
+    final waiting = data['waiting'] == true;
+    final ratio = (data['ratio'] as num).toDouble();
+    final redraw =
+        first ||
+        _waiting != waiting ||
+        _ratio != ratio ||
+        _overlay ||
+        waiting ||
+        _paused;
+    if (first) {
+      _frame = true;
+      _runtime.started();
+      final nativeFrame = data['frameMs'] as int? ?? -1;
+      _sourceStart.stop();
+      if (_vpn.ready.value &&
+          !_changed &&
+          !_runtime.retried &&
+          nativeFrame >= 0) {
+        _AdaptiveScreenState._sourceHistory.started(
+          _vpn.tunnelId,
+          _primary,
+          _channel,
+          _AdaptiveScreenState._age.elapsedMilliseconds,
+          _sourceStart.elapsedMilliseconds,
+          recovered: _sources.used || _learnedSource,
+        );
+      }
+      _vpn.playbackStarted();
+      _probe.remember(
+        _vpn.tunnelId,
+        _channel.url,
+        _AdaptiveScreenState._age.elapsedMilliseconds,
+      );
+      _start.stop();
+      if (!_changed && !_retry.used && !_probe.active && !_runtime.retried) {
+        _AdaptiveScreenState._history.record(
+          _keyId,
+          _AdaptiveScreenState._age.elapsedMilliseconds,
+          (data['media'] as int?) ?? -1,
+          nativeFrame >= 0 ? nativeFrame : _attempt.elapsedMilliseconds,
+        );
+      }
+      _elapsed =
+          'Start ${(_start.elapsedMilliseconds / 1000).toStringAsFixed(1)} s';
+      _info();
+    }
+    if (_waiting != waiting || first) {
+      if (_waiting && !waiting && !first && _frame && !_paused) {
+        _stalls.completed(
+          _clock.elapsedMilliseconds,
+          _stall.elapsedMilliseconds,
+        );
+      }
+      _waiting = waiting;
+      _stall
+        ..stop()
+        ..reset();
+      if (waiting && !_paused) _stall.start();
+    }
+    if (ratio.isFinite && ratio > 0) _ratio = ratio;
+    _nativeSetup = data['setup'] as int? ?? -1;
+    _nativeFrame = data['frameMs'] as int? ?? -1;
+    _manifest = data['manifest'] as int? ?? -1;
+    _media = data['media'] as int? ?? -1;
+    _segments = data['segments'] as int;
+    _height = data['height'] as int;
+    _buffer = (data['buffer'] as num) / 1000;
+    _rate = (data['rate'] as num).toDouble();
+    final observed = _playback.observe(
+      _clock.elapsedMilliseconds,
+      _segments,
+      _rate,
+      _buffer,
+      playing: _frame && !_waiting && !_paused && data['playing'] == true,
+    );
+    if (observed != null) _vpn.recordPlayback(observed);
+    final fault = _progress.observe(
+      nowMs: _clock.elapsedMilliseconds,
+      positionMs: data['positionMs'] as int?,
+      active: _frame && !_paused && (waiting || data['playing'] == true),
+      buffering: waiting,
+      bufferMs: (_buffer * 1000).round(),
+    );
+    if (fault != PlaybackFault.none) {
+      await _recover(id, fault == PlaybackFault.frozen ? 'Freeze' : 'Puffer');
+      return;
+    }
+    if (redraw) _redraw(() {});
+  }
+}

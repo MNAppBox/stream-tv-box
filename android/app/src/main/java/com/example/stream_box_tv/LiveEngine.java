@@ -296,6 +296,8 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         status.put("frame", frame);
         status.put("frameMs", frameMs);
         status.put("waiting", !frame || player.getPlaybackState() == Player.STATE_BUFFERING);
+        status.put("positionMs", player.getCurrentPosition());
+        status.put("playing", player.isPlaying());
         status.put("segments", segments);
         status.put("rate", rate);
         status.put("ratio", ratio);

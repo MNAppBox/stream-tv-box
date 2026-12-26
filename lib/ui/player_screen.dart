@@ -7,11 +7,13 @@ import 'package:media_kit_video/media_kit_video.dart';
 
 import '../core/models/channel.dart';
 import '../core/services/library.dart';
+import '../core/services/playback_recovery.dart';
 import '../core/services/vpn_service.dart';
 import '../core/services/stream_speed.dart';
 import 'player_widgets.dart';
 
 part 'player_view.dart';
+part 'player_runtime.dart';
 
 class PlayerScreen extends StatefulWidget {
   const PlayerScreen({
@@ -36,14 +38,20 @@ class PlayerScreen extends StatefulWidget {
   State<PlayerScreen> createState() => _PlayerScreenState();
 }
 
-class _PlayerScreenState extends State<PlayerScreen> {
+class _PlayerScreenState extends State<PlayerScreen>
+    with WidgetsBindingObserver {
   final _player = Player();
   late final VideoController _controller;
   bool _switching = true;
   late int _index = widget.index;
   late final StreamSubscription<Duration> _position;
   Timer? _infoTimer;
-  Timer? _failTimer;
+  Timer? _failTimer, _monitor;
+  final _runtimeClock = Stopwatch()..start();
+  final _progress = PlaybackWatch();
+  final _runtime = PlaybackRecovery();
+  bool _foreground = true, _userPaused = false;
+  int _lastIssueAt = -1;
   bool _showInfo = true;
   bool _loading = true;
   bool _failed = false;
@@ -103,18 +111,28 @@ class _PlayerScreenState extends State<PlayerScreen> {
     super.initState();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     _vpn.ready.addListener(_connection);
+    WidgetsBinding.instance.addObserver(this);
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
     _controller = VideoController(_player);
     _position = _player.stream.position.listen((p) {
       if (mounted && !_switching && p > Duration.zero && _loading) {
         _failTimer?.cancel();
         _watch.stop();
         _vpn.playbackStarted();
-        if (_index == widget.index && !_changed) {
+        _runtime.started();
+        _error = '';
+        _lastIssueAt = -1;
+        _progress.reset();
+        if (_index == widget.index && !_changed && !_runtime.retried) {
           widget.onAlternateStarted?.call(_key);
         }
         _elapsed =
             'Start: ${(_watch.elapsedMilliseconds / 1000).toStringAsFixed(1)} s';
-        if (_low && !_changed && _quality != 'Standardqualität') {
+        if (_low &&
+            !_changed &&
+            !_runtime.retried &&
+            _quality != 'Standardqualität') {
           if (_fastStart.length >= 24) _fastStart.remove(_fastStart.first);
           _fastStart.add(_key);
         }
@@ -123,22 +141,43 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
     });
     _errors = _player.stream.error.listen((text) {
-      if (!mounted || _switching || !_loading) return;
+      if (!mounted || _switching || _failed || _returning) return;
+      if (!_loading) {
+        _recordRuntimeIssue(text);
+        return;
+      }
       final code = RegExp(r'\b(401|403|404|410|429|5\d\d)\b').firstMatch(text);
       if (code != null) {
         _error = 'HTTP ${code[1]}';
+      } else if (text.toLowerCase().contains('certificate') ||
+          text.toLowerCase().contains('ssl') ||
+          text.toLowerCase().contains('tls')) {
+        _error = 'TLS';
+      } else if (text.toLowerCase().contains('drm')) {
+        _error = 'DRM';
       } else if (text.toLowerCase().contains('decoder')) {
         _error = 'Decoderfehler';
       } else if (_error.isEmpty) {
         _error = 'Wiedergabefehler';
       }
     });
+    _monitor = Timer.periodic(
+      const Duration(seconds: 1),
+      (_) => _runtimeTick(),
+    );
     _open();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    _progress.reset();
   }
 
   void _connection() {
     if (!mounted || _vpn.ready.value) return;
     _generation++;
+    _progress.reset();
     _switching = true;
     _zapTimer?.cancel();
     _failTimer?.cancel();
@@ -155,6 +194,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       ..reset()
       ..start();
     _elapsed = '';
+    _runtime.reset();
     _low = widget.isStuckSource(_index) || _fastStart.contains(_key);
     _changed = false;
     await _start();
@@ -165,6 +205,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _failTimer?.cancel();
     _switching = true;
     _error = '';
+    _lastIssueAt = -1;
+    _userPaused = false;
+    _progress.reset();
     final target = _low ? 'min' : StreamSpeed.target(_vpn.mbps);
     _quality = target == 'min'
         ? 'HLS: niedrigste Stufe'
@@ -172,7 +215,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     setState(() {
       _loading = true;
       _failed = false;
-      _status = '${_vpn.route}\n$_quality';
+      _status =
+          '${_vpn.route}\n$_quality${_runtime.retried ? '\nLokaler Neuversuch' : ''}';
     });
     _info();
     try {
@@ -205,7 +249,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       await _player.open(Media(widget.channels[_index].url));
     } catch (_) {
       if (mounted && id == _generation && _loading) {
-        _error = 'Start fehlgeschlagen';
+        if (_error.isEmpty) _error = 'Start fehlgeschlagen';
         await _recover(id);
       }
     }
@@ -216,7 +260,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _failTimer?.cancel();
     ++_generation;
     _switching = true;
-    final blocked = _error.startsWith('HTTP ') || _error == 'Decoderfehler';
+    final blocked = _blockedRuntimeIssue || _runtime.rendered;
     if (!blocked && !_low && _quality.startsWith('HLS-Ziel')) {
       _low = true;
       await _start();
@@ -249,17 +293,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
       await _start();
       return;
     }
-    if (_index == widget.index && !_changed) {
-      widget.onAlternateFailed?.call(_key);
-    }
-    setState(() {
-      _loading = false;
-      _failed = true;
-      _status =
-          '${_error.isEmpty ? "Kein Wiedergabestart" : _error}\n${_vpn.route}\nOK zum Wiederholen';
-    });
-    unawaited(_player.stop());
+    _finishFailure(_error.isEmpty ? 'Kein Wiedergabestart' : _error);
   }
+
+  void _redrawRuntime(VoidCallback callback) => setState(callback);
 
   void _info() {
     _infoTimer?.cancel();
@@ -318,6 +355,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (_failed) {
       _open();
     } else {
+      _userPaused = _player.state.playing;
+      _progress.reset();
       _player.playOrPause();
       _info();
     }
@@ -359,6 +398,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void dispose() {
     _infoTimer?.cancel();
     _failTimer?.cancel();
+    _monitor?.cancel();
+    _runtimeClock.stop();
+    WidgetsBinding.instance.removeObserver(this);
     VpnService.instance.ready.removeListener(_connection);
     _generation++;
     _zapTimer?.cancel();

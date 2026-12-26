@@ -84,6 +84,8 @@ extension _AdaptiveOverlay on _AdaptiveScreenState {
                 if (_sources.used) const Text('Alternative Senderquelle · 2/2'),
                 if (_probe.active) const Text('HLS · Spurprüfung'),
                 if (_retry.used) const Text('Automatischer Neuversuch · 2/2'),
+                if (_runtime.retried)
+                  const Text('Wiedergabe · lokaler Neuversuch'),
                 Text(_metrics, textAlign: TextAlign.center),
                 if (pending)
                   const Text(
