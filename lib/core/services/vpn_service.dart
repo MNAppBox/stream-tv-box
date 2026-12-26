@@ -7,7 +7,6 @@ import 'package:flutter/services.dart';
 import 'package:openvpn_flutter/openvpn_flutter.dart';
 
 import 'de_provider.dart';
-import 'live_health.dart';
 import 'stream_speed.dart';
 import 'vpn_network.dart';
 
@@ -34,10 +33,12 @@ class VpnService {
 
   int _tunnelId = 0;
   int get tunnelId => _tunnelId;
-  bool reused = false;
-  double? mbps;
-  String get route =>
-      '${_last ?? connectedVia} · ${mbps?.toStringAsFixed(1) ?? "–"} Mbit/s';
+  double? get mbps => recentHls;
+  String get route => _last ?? connectedVia;
+  final _elapsed = Stopwatch();
+  int _attempts = 0, _checkMs = 0;
+  String timings = '', vpnTime = '';
+  String _seconds(int ms) => (ms / 1000).toStringAsFixed(1);
   bool canChange = false;
   double? get recentHls => _memory.live(_last ?? '', _now);
 
@@ -50,19 +51,19 @@ class VpnService {
     }
   }
 
-  Future<void> changeRoute() => _switch(recovery: false, stalled: false);
+  Future<void> changeRoute() => _switch(stalled: false);
 
   Future<void> recoverPlayback({required bool stalled}) =>
-      _switch(recovery: true, stalled: stalled);
+      _switch(stalled: stalled);
 
-  Future<void> _switch({required bool recovery, required bool stalled}) async {
+  Future<void> _switch({required bool stalled}) async {
     if (_busy || !ready.value || !canChange) return;
     if (stalled && _last != null) {
       _memory.fail(_last!, _now);
       unawaited(_save());
     }
     ready.value = false;
-    await _run(compareAlternates: recovery);
+    await _run();
   }
 
   final _sources = DeCandidates(
@@ -134,11 +135,8 @@ class VpnService {
     if (code != 'DE') throw VpnFailure('Standort $code statt DE');
   }
 
-  Future<bool> _connect(
-    DeServer server, {
-    required int seconds,
-    required bool quick,
-  }) async {
+  Future<bool> _connect(DeServer server, {required int seconds}) async {
+    _attempts++;
     _attempted = true;
     final started = await _vpn.connect(
       server.profile,
@@ -154,13 +152,13 @@ class VpnService {
           'V04 · VPN-Freigabe abgelehnt. Zum Wiederholen OK drücken.';
       return false;
     }
-    for (var n = 0; n < seconds * 2; n++) {
+    for (var n = 0; n < seconds * 5; n++) {
       final stage = _vpn.currentStage;
       if (stage.isConnected) break;
-      if (n > 1 && ['auth_failed', 'error', 'denied'].contains(stage.name)) {
+      if (n >= 5 && ['auth_failed', 'error', 'denied'].contains(stage.name)) {
         break;
       }
-      await Future<void>.delayed(const Duration(milliseconds: 500));
+      await Future<void>.delayed(const Duration(milliseconds: 200));
     }
     if (!_vpn.currentStage.isConnected) {
       final state = _vpn.currentStage.name;
@@ -168,39 +166,41 @@ class VpnService {
       throw VpnFailure('V05 · $state');
     }
     message.value = '${server.source} · IPinfo prüft den Standort …';
+    final check = Stopwatch()..start();
     try {
       await _check();
     } catch (e) {
       throw VpnFailure('L01 · ${_reason(e)}');
+    } finally {
+      _checkMs += check.elapsedMilliseconds;
     }
     if (!_vpn.currentStage.isConnected) {
       throw const VpnFailure('V05 · Tunnel getrennt');
     }
-    // A cached result never replaces the country or connection checks.
-    reused = quick && _memory.quickStart(server.label, _now);
-    if (reused) {
-      mbps = null;
-      return true;
-    }
-    message.value = 'DE · ${server.label} · Durchsatz wird gemessen …';
-    mbps = await StreamSpeed.sample();
-    if (!_vpn.currentStage.isConnected)
-      throw const VpnFailure('V05 · Tunnel getrennt');
     return true;
   }
 
   void _accept(DeServer server) {
     _tunnelId = DateTime.now().microsecondsSinceEpoch;
+    _elapsed.stop();
+    vpnTime = '${_seconds(_elapsed.elapsedMilliseconds)} s';
+    timings = 'VPN $vpnTime · IPinfo ${_seconds(_checkMs)} s · ×$_attempts';
+    _memory.verified(server.label, _now);
+    unawaited(_save());
     _last = server.label;
     connectedVia = server.source;
     message.value = 'DE · $connectedVia';
     ready.value = true;
   }
 
-  Future<void> _run({bool compareAlternates = false}) async {
+  Future<void> _run() async {
     if (_busy || !_enabled) return;
     _timer?.cancel();
     _busy = true;
+    _elapsed
+      ..reset()
+      ..start();
+    _attempts = _checkMs = 0;
     var step = 'V01 · OpenVPN-Start';
     const again = 'Neuer Versuch in 2 Minuten.';
     try {
@@ -220,9 +220,15 @@ class VpnService {
       connectedVia = '';
       message.value = 'Deutsche VPN-Server werden gesucht …';
       final failures = <String, String>{};
+      // Fetch public profiles while Android initializes the VPN plugin.
+      final init = _initialize().then<Object?>(
+        (_) => null,
+        onError: (Object e) => e,
+      );
       await for (final group in _sources.groups()) {
         step = 'V01 · OpenVPN-Start';
-        await _initialize();
+        final error = await init;
+        if (error != null) throw error;
         step = 'V02 · Trennen';
         await _stop();
         canChange = group.length > 1;
@@ -239,79 +245,17 @@ class VpnService {
         );
         DeServer lookup(String id) => group.firstWhere((s) => s.label == id);
         final pending = labels.map(lookup).toList();
-        final trial = SpeedTrial();
-        final clock = Stopwatch();
-        var attempts = 0;
-        bool returning = false;
         while (pending.isNotEmpty) {
           final server = pending.removeAt(0);
           step = 'V03 · ${server.source}';
           message.value = '${server.label} · Verbindung wird geprüft …';
           var badLogin = false;
           try {
-            final seconds = returning || pending.isEmpty && trial.best == null
-                ? 24
-                : trial.best == null
-                ? 12
-                : 7;
-            final quick =
-                _last == null &&
-                !returning &&
-                attempts == 0 &&
-                !compareAlternates;
-            if (!await _connect(server, seconds: seconds, quick: quick)) return;
-            if (reused) {
-              _accept(server);
+            // Stop at the first connected tunnel with a verified German exit.
+            if (!await _connect(server, seconds: pending.isEmpty ? 24 : 12))
               return;
-            }
-            attempts++;
-            final speed = mbps;
-            final quality = speed == null
-                ? null
-                : _memory.score(server.label, speed, _now);
-            if (quality != null) trial.rates[server.label] = quality;
-            final stable =
-                speed != null && _memory.stable(server.label, speed, _now);
-            if (!clock.isRunning) clock.start();
-            // A manual switch still picks the first available alternative.
-            // Never compare a usable replacement against the stalled route.
-            final done =
-                returning ||
-                (_last != null && !compareAlternates) ||
-                pending.isEmpty ||
-                (compareAlternates && pending.first.label == _last) ||
-                _memory.recentFailure(pending.first.label, _now) ||
-                _memory.proven(server.label, speed, _now) ||
-                !LiveHealth.compare(
-                  speed: quality,
-                  stable:
-                      stable && (_memory.live(server.label, _now) ?? 4) >= 4,
-                  attempts: attempts,
-                  elapsedMs: clock.elapsedMilliseconds,
-                  recovering: compareAlternates,
-                );
-            if (done) {
-              if (returning || trial.keep(server.label)) {
-                _memory.remember(
-                  server.label,
-                  speed,
-                  _now,
-                  renewed: !stable || trial.rates.length > 1,
-                );
-                unawaited(_save());
-                _accept(server);
-                return;
-              }
-              returning = true;
-              pending.insertAll(0, [lookup(trial.best!), server]);
-            } else {
-              if (speed == null && attempts == 1) {
-                // Keep one verified fallback when the external probe is down.
-                pending.add(server);
-              }
-              message.value =
-                  '${server.label} · ${speed?.toStringAsFixed(1) ?? "–"} Mbit/s · Vergleich …';
-            }
+            _accept(server);
+            return;
           } catch (e) {
             final why = e is VpnFailure ? e.detail : 'V03 · ${_reason(e)}';
             failures[server.source] =
@@ -321,20 +265,6 @@ class VpnService {
               _memory.fail(server.label, _now);
               unawaited(_save());
             }
-            if (!returning &&
-                trial.best != null &&
-                (pending.isEmpty ||
-                    (compareAlternates && pending.first.label == _last) ||
-                    _memory.recentFailure(pending.first.label, _now) ||
-                    clock.elapsedMilliseconds >= 12000)) {
-              returning = true;
-              for (final label in trial.rates.keys) {
-                pending.insert(0, lookup(label));
-              }
-              final best = lookup(trial.best!);
-              pending.remove(best);
-              pending.insert(0, best);
-            }
           }
           step = 'V02 · Trennen';
           await _stop();
@@ -342,6 +272,7 @@ class VpnService {
         }
         message.value = 'Weitere DE-Server werden gesucht …';
       }
+      await init;
       final first = failures['VPNBook'] ?? _sources.bookStatus;
       final second = failures['VPN Gate'] ?? _sources.gateStatus;
       message.value = '$first\n$second\n$again';

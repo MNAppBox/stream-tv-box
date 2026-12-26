@@ -40,7 +40,9 @@ class VpnNetwork {
         return await _once(uri);
       } on VpnFailure catch (e) {
         if (n != 0 || !e.transient) rethrow;
-        await Future<void>.delayed(const Duration(seconds: 2));
+        await Future<void>.delayed(
+          Duration(milliseconds: uri == location ? 350 : 2000),
+        );
       }
     }
   }
@@ -86,7 +88,15 @@ class VpnNetwork {
           return utf8.decode(bytes.takeBytes(), allowMalformed: isFeed);
         }
         throw const VpnFailure('zu viele Weiterleitungen');
-      })().timeout(Duration(seconds: isFeed ? 30 : 10));
+      })().timeout(
+        Duration(
+          seconds: isFeed
+              ? 30
+              : uri == location
+              ? 5
+              : 10,
+        ),
+      );
     } on TimeoutException {
       throw const VpnFailure('Zeitüberschreitung', transient: true);
     } on TlsException {

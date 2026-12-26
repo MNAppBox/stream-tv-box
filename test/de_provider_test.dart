@@ -31,6 +31,33 @@ String _row(String country) {
 }
 
 void main() {
+  test('verified route persists without inventing probe throughput', () {
+    const a = 'DE20 / 25000', b = 'DE220 / 443';
+    final memory = RouteMemory()..verified(b, 100);
+    final loaded = RouteMemory()..restore(memory.encode());
+    expect(loaded.rank([a, b], null, 101).first, b);
+    expect(loaded.live(b, 101), null);
+    expect(loaded.rank([a, b], b, 102).first, a);
+    loaded.fail(b, 103);
+    expect(loaded.rank([a, b], null, 104).first, a);
+    loaded.verified('foreign', 105);
+    expect(loaded.encode(), isNot(contains('foreign')));
+  });
+  test('only a slow first media transfer changes a subsequent seed', () {
+    final history = ChannelStart();
+    history.record(1, 0, 1210, 2000);
+    expect(history.seed(1, 10, 1800000), 1800000);
+    history.record(1, 20, 6000, 7000);
+    expect(history.seed(1, 21, 1800000), 1800000);
+    history.record(1, 25, 1200, 8100);
+    expect(history.seed(1, 26, 1800000), 550000);
+    expect(history.seed(2, 26, 1800000), 1800000);
+    expect(history.seed(1, 26, 400000), 400000);
+    expect(history.seed(1, 900025, 1800000), 1800000);
+    history.record(1, 900026, 1000, 6000);
+    history.record(1, 900030, 1000, 2200);
+    expect(history.seed(1, 900031, 1800000), 1800000);
+  });
   test('quick start requires recent playback on the same measured route', () {
     const id = 'DE20 / 25000';
     final m = RouteMemory()..remember(id, 4.5, 0, renewed: true);

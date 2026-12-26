@@ -90,7 +90,7 @@ class _HomeScreenState extends State<HomeScreen> {
       if (_login.isRunning) {
         _login.stop();
         _entry =
-            ' · ${(_login.elapsedMilliseconds / 1000).toStringAsFixed(1)} s';
+            ' · Start ${(_login.elapsedMilliseconds / 1000).toStringAsFixed(1)} s';
       }
       _channels = items;
       _category = _all;
@@ -194,9 +194,7 @@ class _HomeScreenState extends State<HomeScreen> {
           TextButton(
             onPressed: _vpn.canChange ? _vpn.changeRoute : null,
             child: Text(
-              _vpn.reused
-                  ? 'DE · Schnellstart$_entry'
-                  : 'DE · ${_vpn.mbps?.toStringAsFixed(1) ?? "–"} Mbit/s$_entry',
+              'DE · VPN ${_vpn.vpnTime}$_entry',
               style: const TextStyle(fontSize: 12),
             ),
           ),

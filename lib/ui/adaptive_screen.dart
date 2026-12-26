@@ -26,6 +26,9 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     with WidgetsBindingObserver {
   static const _bridge = MethodChannel('stream_box_tv/live15');
   static int _next = 0;
+  static final _history = ChannelStart();
+  static final _age = Stopwatch()..start();
+  int get _keyId => _channel.url.hashCode;
   static _AdaptiveScreenState? _owner;
   final _vpn = VpnService.instance;
   final _clock = Stopwatch()..start();
@@ -155,7 +158,11 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
         'id': id,
         'url': _channel.url,
         'tunnel': _vpn.tunnelId,
-        'initial': LiveHealth.initialEstimate(_vpn.recentHls ?? _vpn.mbps),
+        'initial': _history.seed(
+          _keyId,
+          _age.elapsedMilliseconds,
+          LiveHealth.initialEstimate(_vpn.recentHls),
+        ),
       });
       if (!_current(id)) {
         await _command('stop', id);
@@ -194,6 +201,14 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     if (first) {
       _frame = true;
       _start.stop();
+      if (!_changed) {
+        _history.record(
+          _keyId,
+          _age.elapsedMilliseconds,
+          (data['media'] as int?) ?? -1,
+          _start.elapsedMilliseconds,
+        );
+      }
       _elapsed =
           'Start ${(_start.elapsedMilliseconds / 1000).toStringAsFixed(1)} s';
       _info();
@@ -379,9 +394,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
         : '\nHLS-Verlauf · ${known.toStringAsFixed(1)} Mbit/s';
     String stamp(int ms) =>
         ms < 0 ? '–' : '${(ms / 1000).toStringAsFixed(2)} s';
-    final vpn = _vpn.reused
-        ? 'Schnellstart · ${_vpn.route.split(" · ").first}'
-        : 'VPN-Test · ${_vpn.route}';
+    final vpn = '${_vpn.route} · ${_vpn.timings}';
     return '$vpn\nListe ${stamp(_manifest)} · Abruf ${stamp(_media)}\nHLS · $transfer · $_segments Seg.$size\n'
         'Puffer ${_buffer.toStringAsFixed(1)} s$elapsed$history';
   }

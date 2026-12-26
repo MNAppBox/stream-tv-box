@@ -95,6 +95,15 @@ class RouteMemory {
     return sample.mbps;
   }
 
+  // Zero means no synthetic speed measurement. It is never shown as throughput.
+  void verified(String label, int now) {
+    if (!_valid(label)) return;
+    failures.remove(label);
+    winner = label;
+    saved = now;
+    rate = 0;
+  }
+
   bool quickStart(String label, int now) {
     final sample = _live[label];
     return winner == label &&
@@ -286,5 +295,27 @@ class PlaybackWindow {
     final median = sorted[sorted.length ~/ 2];
     reset(segments);
     return median;
+  }
+}
+
+// Keep only an in-memory channel identifier and the time of a slow media start.
+class ChannelStart {
+  final _slow = <int, int>{};
+
+  void record(int key, int now, int requestMs, int frameMs) {
+    if (requestMs < 0 || frameMs < requestMs) return;
+    if (frameMs - requestMs >= 3000) {
+      _slow.remove(key);
+      if (_slow.length >= 64) _slow.remove(_slow.keys.first);
+      _slow[key] = now;
+    } else if (frameMs - requestMs <= 1500) {
+      _slow.remove(key);
+    }
+  }
+
+  int seed(int key, int now, int normal) {
+    final at = _slow[key];
+    if (at == null || now < at || now - at >= 900000) return normal;
+    return normal > 550000 ? 550000 : normal;
   }
 }
