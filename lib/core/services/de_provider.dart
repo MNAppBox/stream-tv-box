@@ -1,0 +1,272 @@
+import 'dart:convert';
+
+import 'gate.dart';
+import 'vpn_network.dart';
+
+class DeServer {
+  const DeServer(this.source, this.label, this.profile, {this.password});
+  final String source, label, profile;
+  final String? password;
+  String? get user => password == null ? null : 'vpnbook';
+}
+
+/// Only publicly advertised, personal-use German OpenVPN profiles.
+class VpnBook {
+  static const asset = 'assets/auto_de.json';
+  static const hosts = ['de20.vpnbook.com', 'de220.vpnbook.com'];
+  static final page = Uri.https('www.vpnbook.com', '/freevpn/openvpn');
+
+  // Accept the published login text only. Never read an image or solve a challenge.
+  static String publishedPassword(String html) {
+    final text = html
+        .replaceAll(
+          RegExp(
+            r'<(script|style)\b[^>]*>.*?</\1>',
+            caseSensitive: false,
+            dotAll: true,
+          ),
+          ' ',
+        )
+        .replaceAll(RegExp(r'<[^>]+>'), ' ')
+        .replaceAll(RegExp(r'&nbsp;|&#160;|&#xA0;', caseSensitive: false), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ');
+    final found =
+        RegExp(
+              r'\bUsername\s*:?\s*vpnbook\b[\s.:-]*(?:Copy\s*)?Password\s*:?\s*([A-Za-z0-9_-]{5,32})(?=\s|\.|$)',
+              caseSensitive: false,
+            )
+            .allMatches(text)
+            .map((m) => m[1]!)
+            .where(
+              (v) => ![
+                'password',
+                'loading',
+                'updated',
+                'hidden',
+                'please',
+                'image',
+                'click',
+                'show',
+                'reveal',
+                'vpnbook',
+              ].contains(v.toLowerCase()),
+            )
+            .toSet();
+    if (found.length != 1) {
+      throw const VpnFailure('öffentliche Zugangsdaten nicht eindeutig');
+    }
+    return found.single;
+  }
+
+  static List<DeServer> parse(String json, String password) {
+    final rows = jsonDecode(json);
+    if (rows is! List || rows.length > 8) {
+      throw const VpnFailure('Profilformat unbekannt');
+    }
+    final result = <String, DeServer>{};
+    for (final item in rows) {
+      if (item is! Map) continue;
+      final host = item['host'], port = item['port'], raw = item['text'];
+      if (host is! String ||
+          !hosts.contains(host) ||
+          port is! int ||
+          ![443, 25000].contains(port) ||
+          raw is! String ||
+          raw.length > 131072)
+        continue;
+      final profile = _clean(raw, host, port);
+      if (profile == null) continue;
+      final id = '${host.split(".").first.toUpperCase()} / $port';
+      result[id] = DeServer('VPNBook', id, profile, password: password);
+    }
+    final values = result.values.toList();
+    values.sort((a, b) {
+      final order = (a.label.endsWith('/ 443') ? 0 : 1).compareTo(
+        b.label.endsWith('/ 443') ? 0 : 1,
+      );
+      return order != 0 ? order : a.label.compareTo(b.label);
+    });
+    return values;
+  }
+
+  // Rebuild a minimal profile, never executing arbitrary downloaded directives.
+  static String? _clean(String raw, String host, int port) {
+    final lines = const LineSplitter()
+        .convert(raw)
+        .map((line) => line.trim())
+        .where(
+          (line) =>
+              line.isNotEmpty && !line.startsWith('#') && !line.startsWith(';'),
+        )
+        .toList();
+    List<String> options(String name) => lines
+        .where((line) => line.split(RegExp(r'\s+')).first == name)
+        .toList();
+    final remotes = options('remote');
+    if (remotes.isEmpty) return null;
+    final tcp = port == 443;
+    final expected = tcp
+        ? ['tcp', 'tcp-client', 'tcp4', 'tcp4-client']
+        : ['udp', 'udp4'];
+    final proto = options('proto');
+    if (proto.length > 1) return null;
+    final common = proto.isEmpty ? '' : proto.first.split(RegExp(r'\s+')).last;
+    var valid = false;
+    for (final entry in remotes) {
+      final fields = entry.split(RegExp(r'\s+'));
+      if (fields.length < 3 || fields[2] != '$port') continue;
+      if (fields[1].toLowerCase() != host && !Gate.publicIp(fields[1]))
+        continue;
+      final protocol =
+          fields.length > 3 &&
+              !fields[3].startsWith('#') &&
+              !fields[3].startsWith(';')
+          ? fields[3]
+          : common;
+      if (expected.contains(protocol)) valid = true;
+    }
+    if (!valid || options('auth-user-pass').isEmpty) return null;
+    final buf = StringBuffer()
+      ..writeln('client')
+      ..writeln('dev tun')
+      ..writeln('proto ${tcp ? "tcp-client" : "udp"}')
+      ..writeln('remote $host $port')
+      ..writeln('nobind')
+      ..writeln('auth-user-pass')
+      ..writeln('remote-cert-tls server')
+      ..writeln('redirect-gateway def1')
+      ..writeln('resolv-retry 6')
+      ..writeln('connect-retry-max 1')
+      ..writeln('verb 3');
+    final safeOptions = [
+      RegExp(r'^auth SHA(1|256|384|512)$'),
+      RegExp(r'^key-direction [01]$'),
+      RegExp(r'^verify-x509-name [a-zA-Z0-9._-]{1,120} (name|name-prefix)$'),
+      RegExp(r'^tls-version-min 1\.[23]$'),
+      RegExp(r'^tun-mtu [0-9]{3,4}$'),
+      RegExp(r'^mssfix [0-9]{3,4}$'),
+    ];
+    for (final line in lines) {
+      if (safeOptions.any((r) => r.hasMatch(line))) buf.writeln(line);
+    }
+    // Preserve certificate constraints or skip an unsupported profile.
+    for (final key in [
+      'verify-x509-name',
+      'tls-version-min',
+      'auth',
+      'key-direction',
+    ]) {
+      if (options(key).any((line) => !safeOptions.any((r) => r.hasMatch(line))))
+        return null;
+    }
+    if (options('peer-fingerprint').isNotEmpty ||
+        options('tls-verify').isNotEmpty)
+      return null;
+    bool cert = false, key = false;
+    for (final tag in ['ca', 'cert', 'key', 'tls-auth', 'tls-crypt']) {
+      final start = lines.indexOf('<$tag>');
+      final end = lines.indexOf('</$tag>');
+      if (start < 0 && end < 0 && tag != 'ca') continue;
+      if (start < 0 || end <= start + 3) return null;
+      var block = lines.sublist(start + 1, end);
+      if (tag == 'cert' && block.first.startsWith('Certificate:')) {
+        final begin = block.indexOf('-----BEGIN CERTIFICATE-----');
+        if (begin < 1) return null;
+        block = block.sublist(begin);
+        if (block.length < 3) return null;
+      }
+      final kind = tag.startsWith('tls-')
+          ? 'OpenVPN Static key V1'
+          : tag == 'key'
+          ? (block.first.contains('RSA') ? 'RSA PRIVATE KEY' : 'PRIVATE KEY')
+          : 'CERTIFICATE';
+      if (block.first != '-----BEGIN $kind-----' ||
+          block.last != '-----END $kind-----' ||
+          block
+              .skip(1)
+              .take(block.length - 2)
+              .any((line) => !RegExp(r'^[A-Za-z0-9+/=]+$').hasMatch(line)))
+        return null;
+      if (tag == 'cert') cert = true;
+      if (tag == 'key') key = true;
+      buf
+        ..writeln('<$tag>')
+        ..writeln(block.join('\n'))
+        ..writeln('</$tag>');
+    }
+    if (cert != key) return null;
+    return buf.toString();
+  }
+}
+
+class DeCandidates {
+  DeCandidates({required this.profiles, required this.fetch});
+  final Future<String> Function() profiles;
+  final Future<String> Function(Uri) fetch;
+  String? _password;
+  DateTime? _until;
+  String bookStatus = '', gateStatus = '';
+  void expire() {
+    _password = null;
+    _until = null;
+  }
+
+  Future<List<DeServer>> book() async {
+    bookStatus = 'B01 · Profile fehlen';
+    try {
+      final raw = await profiles();
+      if (raw.length > 1024 * 1024 || raw.trim() == '[]') return [];
+      bookStatus = 'B02 · Profil ungültig';
+      if (VpnBook.parse(raw, '').isEmpty) return [];
+      bookStatus = 'B03 · VPNBook';
+      if (_password == null ||
+          _until == null ||
+          !DateTime.now().isBefore(_until!)) {
+        _password = VpnBook.publishedPassword(await fetch(VpnBook.page));
+        _until = DateTime.now().add(const Duration(minutes: 30));
+      }
+      final values = VpnBook.parse(raw, _password!);
+      bookStatus = 'VPNBook · ${values.length} Profile';
+      return values;
+    } catch (e) {
+      if (e is VpnFailure) bookStatus += ': ${e.detail}';
+      return [];
+    }
+  }
+
+  Future<List<DeServer>> gate() async {
+    gateStatus = 'G01 · VPN Gate';
+    try {
+      final data = await fetch(VpnNetwork.feed);
+      final report = Gate.inspect(data);
+      gateStatus = report.total == 0
+          ? 'G02 · Keine Serverdaten'
+          : report.german == 0
+          ? 'G03 · Kein DE-Server unter ${report.total} Einträgen'
+          : report.servers.isEmpty
+          ? 'G04 · Keine passenden Profile'
+          : 'VPN Gate · ${report.servers.length} DE-Server';
+      return [
+        for (final gate in report.servers.take(4))
+          DeServer(
+            'VPN Gate',
+            'DE #${report.servers.indexOf(gate) + 1}',
+            gate.config,
+          ),
+      ];
+    } catch (e) {
+      if (e is VpnFailure) gateStatus += ': ${e.detail}';
+      return [];
+    }
+  }
+
+  // A provider with zero or invalid candidates must never end the search.
+  Stream<List<DeServer>> groups() async* {
+    bookStatus = '';
+    gateStatus = '';
+    final primary = await book();
+    if (primary.isNotEmpty) yield primary;
+    final backup = await gate();
+    if (backup.isNotEmpty) yield backup;
+  }
+}

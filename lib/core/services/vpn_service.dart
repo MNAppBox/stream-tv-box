@@ -1,11 +1,10 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:openvpn_flutter/openvpn_flutter.dart';
 
-import 'gate.dart';
+import 'de_provider.dart';
 import 'vpn_network.dart';
 
 class VpnService {
@@ -19,7 +18,11 @@ class VpnService {
   bool _busy = false, _enabled = true, _initialized = false;
   Timer? _timer;
   String? _last;
-  int _offset = 0;
+  final _sources = DeCandidates(
+    profiles: () => rootBundle.loadString(VpnBook.asset),
+    fetch: VpnNetwork.fetch,
+  );
+  String connectedVia = '';
   bool _attempted = false;
 
   Future<void> verify() async {
@@ -84,6 +87,51 @@ class VpnService {
     if (code != 'DE') throw VpnFailure('Standort $code statt DE');
   }
 
+  Future<bool> _connect(DeServer server) async {
+    _attempted = true;
+    final started = await _vpn.connect(
+      server.profile,
+      'Stream Box TV DE',
+      username: server.user,
+      password: server.password,
+      allowedPackages: const ['com.example.stream_box_tv'],
+    );
+    if (!started) {
+      _enabled = false;
+      _attempted = false;
+      message.value =
+          'V04 · VPN-Freigabe abgelehnt. Zum Wiederholen OK drücken.';
+      return false;
+    }
+    for (var n = 0; n < 60; n++) {
+      final stage = _vpn.currentStage;
+      if (stage.isConnected) break;
+      if (n > 1 && ['auth_failed', 'error', 'denied'].contains(stage.name)) {
+        break;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+    if (!_vpn.currentStage.isConnected) {
+      final state = _vpn.currentStage.name;
+      if (state == 'auth_failed' && server.user != null) _sources.expire();
+      throw VpnFailure('V05 · $state');
+    }
+    message.value = '${server.source} · IPinfo prüft den Standort …';
+    try {
+      await _check();
+    } catch (e) {
+      throw VpnFailure('L01 · ${_reason(e)}');
+    }
+    if (!_vpn.currentStage.isConnected) {
+      throw const VpnFailure('V05 · Tunnel getrennt');
+    }
+    _last = server.label;
+    connectedVia = server.source;
+    message.value = 'DE · $connectedVia';
+    ready.value = true;
+    return true;
+  }
+
   Future<void> _run() async {
     if (_busy || !_enabled) return;
     _timer?.cancel();
@@ -92,93 +140,53 @@ class VpnService {
     const again = 'Neuer Versuch in 2 Minuten.';
     try {
       if (ready.value) {
-        step = 'L01 · IPinfo';
         try {
           await _check();
           if (ready.value) return;
-        } catch (e) {
+        } catch (error) {
           ready.value = false;
-          message.value = '$step: ${_reason(e)}';
+          message.value = 'L01 · ${_reason(error)}';
         }
       }
       if (_initialized) {
         step = 'V02 · Trennen';
         await _stop();
       }
-      step = 'G01 · VPN-Gate-Abruf';
-      message.value = 'VPN Gate: Serverliste wird geladen …';
-      final csv = await VpnNetwork.fetch(VpnNetwork.feed);
-      step = 'G02 · Serverliste';
-      final report = Gate.inspect(csv);
-      final list = report.servers;
-      if (report.total == 0) {
-        throw const VpnFailure('keine lesbaren Serverdaten');
-      }
-      if (report.german == 0) {
-        message.value =
-            'G03 · Kein DE-Server unter ${report.total} Einträgen.\n$again';
-        return;
-      }
-      if (list.isEmpty) {
-        message.value =
-            'G04 · DE-Einträge: ${report.german}, kein kompatibles Profil.\n$again';
-        return;
-      }
-      step = 'V01 · OpenVPN-Start';
-      message.value = 'OpenVPN wird gestartet …';
-      await _initialize();
-      step = 'V02 · Trennen';
-      await _stop();
-      final first = _offset % list.length;
-      final ordered = [...list.skip(first), ...list.take(first)];
-      if (ordered.length > 1 && ordered.first.ip == _last) {
-        ordered.add(ordered.removeAt(0));
-      }
-      final candidates = ordered.take(4).toList();
-      var lastFailure = '';
-      for (var i = 0; i < candidates.length; i++) {
-        final gate = candidates[i];
-        _offset = list.indexOf(gate) + 1;
-        step = 'V03 · OpenVPN';
-        message.value = 'Verbinde DE-Server ${i + 1}/${candidates.length} …';
-        try {
-          _attempted = true;
-          final started = await _vpn.connect(
-            gate.config,
-            'Stream Box TV DE',
-            allowedPackages: const ['com.example.stream_box_tv'],
-          );
-          if (!started) {
-            _enabled = false;
-            _attempted = false;
-            message.value =
-                'V04 · VPN-Freigabe abgelehnt. Zum Wiederholen OK drücken.';
-            return;
-          }
-          step = 'V05 · Tunnel';
-          for (var n = 0; n < 60 && !_vpn.currentStage.isConnected; n++) {
-            await Future<void>.delayed(const Duration(milliseconds: 500));
-          }
-          if (!_vpn.currentStage.isConnected) {
-            throw VpnFailure('Status ${_vpn.currentStage.name}');
-          }
-          step = 'L01 · IPinfo';
-          message.value = 'IPinfo: Standort wird geprüft …';
-          await _check();
-          if (!_vpn.currentStage.isConnected)
-            throw const VpnFailure('Tunnel getrennt');
-          _last = gate.ip;
-          message.value = 'DE · IPinfo';
-          ready.value = true;
-          return;
-        } catch (e) {
-          lastFailure = '$step: ${_reason(e)}';
-        }
+      connectedVia = '';
+      message.value = 'Deutsche VPN-Server werden gesucht …';
+      final failures = <String, String>{};
+      await for (final group in _sources.groups()) {
+        step = 'V01 · OpenVPN-Start';
+        await _initialize();
         step = 'V02 · Trennen';
         await _stop();
-        await Future<void>.delayed(const Duration(seconds: 1));
+        final ordered = [
+          ...group.where((e) => e.label != _last),
+          ...group.where((e) => e.label == _last),
+        ];
+        for (final server in ordered) {
+          step = 'V03 · ${server.source}';
+          message.value = '${server.source} · ${server.label} wird verbunden …';
+          var badLogin = false;
+          try {
+            if (await _connect(server) || !_enabled) return;
+          } catch (e) {
+            final why = e is VpnFailure ? e.detail : 'V03 · ${_reason(e)}';
+            failures[server.source] =
+                '${server.source} · ${server.label} · $why';
+            badLogin = server.user != null && why.contains('auth_failed');
+          }
+          step = 'V02 · Trennen';
+          await _stop();
+          await Future<void>.delayed(const Duration(milliseconds: 600));
+          // All VPNBook servers use the same public login.
+          if (badLogin) break;
+        }
+        message.value = 'Weitere DE-Server werden gesucht …';
       }
-      message.value = '$lastFailure\n$again';
+      final first = failures['VPNBook'] ?? _sources.bookStatus;
+      final second = failures['VPN Gate'] ?? _sources.gateStatus;
+      message.value = '$first\n$second\n$again';
     } catch (e) {
       ready.value = false;
       message.value = '$step: ${_reason(e)}\n$again';

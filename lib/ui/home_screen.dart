@@ -64,11 +64,14 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       List<Channel> items;
       try {
-        items = await _playlist.loadRemotePlaylist(VpnService.playlistUrl)
+        items = await _playlist
+            .loadRemotePlaylist(VpnService.playlistUrl)
             .timeout(const Duration(seconds: 20));
       } catch (_) {
         if (!mounted || id != _revision) return;
-        items = await _playlist.loadAssetPlaylist('assets/playlists/germany.m3u8');
+        items = await _playlist.loadAssetPlaylist(
+          'assets/playlists/germany.m3u8',
+        );
       }
       if (!mounted || id != _revision) return;
       _channels = items;
@@ -115,25 +118,47 @@ class _HomeScreenState extends State<HomeScreen> {
     final categories = {for (final c in _channels) ..._groups(c)}.toList()
       ..sort();
     final shown = _channels
-        .where((c) =>
-            (_category == _all || _groups(c).contains(_category)) &&
-            c.name.toLowerCase().contains(_query.toLowerCase()))
+        .where(
+          (c) =>
+              (_category == _all || _groups(c).contains(_category)) &&
+              c.name.toLowerCase().contains(_query.toLowerCase()),
+        )
         .toList();
 
     if (!_vpn.ready.value) {
       return Scaffold(
-        body: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const Icon(Icons.vpn_lock, size: 48),
-          const SizedBox(height: 16),
-          ValueListenableBuilder<String>(
-            valueListenable: _vpn.message,
-            builder: (_, msg, child) => Text(msg, textAlign: TextAlign.center),
+        body: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.vpn_lock, size: 44),
+                  const SizedBox(height: 14),
+                  ValueListenableBuilder<String>(
+                    valueListenable: _vpn.message,
+                    builder: (_, msg, child) =>
+                        Text(msg, textAlign: TextAlign.center),
+                  ),
+                  const SizedBox(height: 16),
+                  ElevatedButton(
+                    autofocus: true,
+                    onPressed: _vpn.retry,
+                    child: const Text('Erneut versuchen'),
+                  ),
+                  const SizedBox(height: 10),
+                  const Text(
+                    'VPNBook und VPN Gate protokollieren Verbindungen.\n'
+                    'Standortprüfung über IPinfo · Nur für private Nutzung',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 13),
+                  ),
+                ],
+              ),
+            ),
           ),
-          const SizedBox(height: 16),
-          ElevatedButton(autofocus: true, onPressed: _vpn.retry,
-              child: const Text('Erneut versuchen')),
-          const Text('VPN Gate · Freiwillige Server mit Verbindungsprotokollen'),
-        ])),
+        ),
       );
     }
     return Scaffold(
@@ -144,8 +169,11 @@ class _HomeScreenState extends State<HomeScreen> {
             icon: Icon(_query.isEmpty ? Icons.search : Icons.saved_search),
             onPressed: _search,
           ),
-          IconButton(icon: const Icon(Icons.refresh), onPressed: _loading ? null : _load),
-          const Center(child: Text('DE · IPinfo  ')),
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            onPressed: _loading ? null : _load,
+          ),
+          Center(child: Text('DE · ${_vpn.connectedVia}  ')),
         ],
       ),
       body: _loading
@@ -155,8 +183,10 @@ class _HomeScreenState extends State<HomeScreen> {
                 if (_error != null)
                   Padding(
                     padding: const EdgeInsets.all(8),
-                    child: Text(_error!,
-                        style: const TextStyle(color: Colors.redAccent)),
+                    child: Text(
+                      _error!,
+                      style: const TextStyle(color: Colors.redAccent),
+                    ),
                   ),
                 SizedBox(
                   height: 56,
@@ -169,8 +199,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           child: ChoiceChip(
                             label: Text(name),
                             selected: name == _category,
-                            onSelected: (_) =>
-                                setState(() => _category = name),
+                            onSelected: (_) => setState(() => _category = name),
                           ),
                         ),
                     ],
@@ -210,10 +239,12 @@ class _HomeScreenState extends State<HomeScreen> {
                 children: [
                   Expanded(child: _logo(channel.logoUrl)),
                   const SizedBox(height: 6),
-                  Text(channel.name,
-                      maxLines: 2,
-                      textAlign: TextAlign.center,
-                      overflow: TextOverflow.ellipsis),
+                  Text(
+                    channel.name,
+                    maxLines: 2,
+                    textAlign: TextAlign.center,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ],
               ),
             ),
@@ -226,7 +257,10 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _logo(String? url) {
     const fallback = Icon(Icons.tv, size: 48);
     if (url == null || url.isEmpty) return fallback;
-    return Image.network(url,
-        cacheWidth: 300, errorBuilder: (_, __, ___) => fallback);
+    return Image.network(
+      url,
+      cacheWidth: 300,
+      errorBuilder: (_, __, ___) => fallback,
+    );
   }
 }

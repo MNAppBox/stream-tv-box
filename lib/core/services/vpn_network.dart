@@ -47,10 +47,14 @@ class VpnNetwork {
 
   static Future<String> _once(Uri uri) async {
     final isFeed = uri == feed;
-    final limit = isFeed ? 16 * 1024 * 1024 : 32768;
+    final limit = isFeed
+        ? 16 * 1024 * 1024
+        : uri.host == 'www.vpnbook.com'
+        ? 2097152
+        : 32768;
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 10)
-      ..userAgent = 'StreamBoxTV/1.1 (Android)';
+      ..userAgent = 'StreamBoxTV/1.2 (Android)';
     try {
       return await (() async {
         var url = uri;
