@@ -31,6 +31,64 @@ String _row(String country) {
 }
 
 void main() {
+  test('HLS median ignores repeat notifications and short sessions', () {
+    final window = PlaybackWindow();
+    double? record(int ms, int count, double rate) =>
+        window.observe(ms, count, rate, 5, playing: true);
+    expect(record(0, 1, 6), null);
+    expect(record(5000, 2, 7), null);
+    expect(record(10000, 3, 80), null);
+    expect(record(15000, 4, 5), null);
+    expect(record(20000, 4, 5), null);
+    expect(record(21000, 5, 4), 6.0);
+    expect(record(30000, 5, 5), null);
+  });
+  test('pause or stall clears earlier observations', () {
+    final window = PlaybackWindow();
+    for (var n = 1; n <= 4; n++) {
+      window.observe(n * 6000, n, 8, 7, playing: true);
+    }
+    window.observe(26000, 4, 8, 0, playing: false);
+    expect(window.observe(30000, 5, 7, 4, playing: true), null);
+  });
+  test('verified playback expires and never stores a URL', () {
+    const a = 'DE20 / 25000', b = 'DE220 / 443';
+    final m = RouteMemory()..remember(a, 3, 0, renewed: true);
+    expect(m.recordLive(b, 7, 5), isTrue);
+    expect(m.recordLive(b, 8, 10), isFalse);
+    expect(m.recordLive('https://cdn.test/?token=secret', 7, 5), isFalse);
+    expect(m.recordLive(a, double.nan, 5), isFalse);
+    expect(m.encode(), isNot(contains('secret')));
+    final r = RouteMemory()..restore(m.encode());
+    expect(r.rank([a, b], null, 10).first, b);
+    expect(r.proven(b, 2.9, 10), isTrue);
+    expect(r.proven(b, 0.8, 10), isFalse);
+    expect(r.proven(b, null, 10), isFalse);
+    expect(r.live(b, 900005), null);
+    expect(r.rank([a, b], null, 900005).first, a);
+    r.fail(b, 15);
+    expect(r.live(b, 16), null);
+    expect(r.recordLive(b, 7, 20), isFalse);
+    expect(r.recordLive(b, 7, 600015), isTrue);
+  });
+  test('HLS affects ranking within bounds, raw probe stays unchanged', () {
+    const a = 'DE20 / 25000', b = 'DE220 / 443';
+    final m = RouteMemory()
+      ..recordLive(a, 1, 0)
+      ..recordLive(b, 20, 0);
+    expect(m.score(a, 10, 5), 7.0);
+    expect(m.score(b, 4, 5), 5.0);
+    expect(m.score(b, 4, 900000), 4.0);
+    expect(m.rank([a, b], b, 5).first, a);
+  });
+  test('try another host before repeating a weak cached host', () {
+    const a = 'DE20 / 443', b = 'DE20 / 25000', c = 'DE220 / 25000';
+    final m = RouteMemory()..remember(a, 2.9, 0, renewed: true);
+    expect(m.rank([a, b, c], null, 1), [a, c, b]);
+    m.fail(c, 2);
+    expect(m.rank([a, b, c], null, 3), [a, b, c]);
+  });
+
   test('three stalls of three seconds in a minute trigger one switch', () {
     final window = StallWindow()
       ..completed(4000, 3000)

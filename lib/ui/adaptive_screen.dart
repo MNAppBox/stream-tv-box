@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../core/models/channel.dart';
 import '../core/services/live_health.dart';
+import '../core/services/stream_speed.dart';
 import '../core/services/vpn_service.dart';
 import 'player_screen.dart';
 
@@ -29,6 +30,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   final _vpn = VpnService.instance;
   final _clock = Stopwatch()..start();
   final _stalls = StallWindow();
+  final _playback = PlaybackWindow();
   final _start = Stopwatch(), _stall = Stopwatch();
   late int _index = widget.index;
   Channel get _channel => widget.channels[_index];
@@ -122,6 +124,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     }
     if (!resume) _changed = false;
     _stalls.clear();
+    _playback.reset();
     _stall
       ..reset()
       ..start();
@@ -149,7 +152,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       final texture = await _bridge.invokeMethod<int>('open', {
         'id': id,
         'url': _channel.url,
-        'initial': LiveHealth.initialEstimate(_vpn.mbps),
+        'initial': LiveHealth.initialEstimate(_vpn.recentHls ?? _vpn.mbps),
       });
       if (!_current(id)) {
         await _command('stop', id);
@@ -210,6 +213,14 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     _height = data['height'] as int;
     _buffer = (data['buffer'] as num) / 1000;
     _rate = (data['rate'] as num).toDouble();
+    final observed = _playback.observe(
+      _clock.elapsedMilliseconds,
+      _segments,
+      _rate,
+      _buffer,
+      playing: _frame && !_waiting && !_paused,
+    );
+    if (observed != null) _vpn.recordPlayback(observed);
     if (redraw) setState(() {});
   }
 
@@ -305,6 +316,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       setState(() => _paused = !_paused);
       if (_paused) {
         _stalls.clear();
+        _playback.reset(_segments);
         _stall.stop();
       } else if (_waiting) {
         _stall
@@ -355,8 +367,12 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     final transfer = _segments > 0 ? '${_rate.toStringAsFixed(1)} Mbit/s' : '–';
     final size = _height > 0 ? ' · ${_height}p' : '';
     final elapsed = _elapsed.isEmpty ? '' : ' · $_elapsed';
+    final known = _vpn.recentHls;
+    final history = known == null
+        ? ''
+        : '\nHLS-Verlauf · ${known.toStringAsFixed(1)} Mbit/s';
     return 'VPN-Test · ${_vpn.route}\nHLS · $transfer · $_segments Seg.$size\n'
-        'Puffer ${_buffer.toStringAsFixed(1)} s$elapsed';
+        'Puffer ${_buffer.toStringAsFixed(1)} s$elapsed$history';
   }
 
   @override

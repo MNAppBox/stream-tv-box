@@ -36,6 +36,16 @@ class VpnService {
   String get route =>
       '${_last ?? connectedVia} · ${mbps?.toStringAsFixed(1) ?? "–"} Mbit/s';
   bool canChange = false;
+  double? get recentHls => _memory.live(_last ?? '', _now);
+
+  void recordPlayback(double speed) {
+    if (ready.value &&
+        !_busy &&
+        _last != null &&
+        _memory.recordLive(_last!, speed, _now)) {
+      unawaited(_save());
+    }
+  }
 
   Future<void> changeRoute() => _switch(recovery: false, stalled: false);
 
@@ -233,7 +243,10 @@ class VpnService {
             if (!await _connect(server, seconds: seconds)) return;
             attempts++;
             final speed = mbps;
-            if (speed != null) trial.rates[server.label] = speed;
+            final quality = speed == null
+                ? null
+                : _memory.score(server.label, speed, _now);
+            if (quality != null) trial.rates[server.label] = quality;
             final stable =
                 speed != null && _memory.stable(server.label, speed, _now);
             if (!clock.isRunning) clock.start();
@@ -244,9 +257,12 @@ class VpnService {
                 (_last != null && !compareAlternates) ||
                 pending.isEmpty ||
                 (compareAlternates && pending.first.label == _last) ||
+                _memory.recentFailure(pending.first.label, _now) ||
+                _memory.proven(server.label, speed, _now) ||
                 !LiveHealth.compare(
-                  speed: speed,
-                  stable: stable,
+                  speed: quality,
+                  stable:
+                      stable && (_memory.live(server.label, _now) ?? 4) >= 4,
                   attempts: attempts,
                   elapsedMs: clock.elapsedMilliseconds,
                   recovering: compareAlternates,
@@ -286,6 +302,7 @@ class VpnService {
                 trial.best != null &&
                 (pending.isEmpty ||
                     (compareAlternates && pending.first.label == _last) ||
+                    _memory.recentFailure(pending.first.label, _now) ||
                     clock.elapsedMilliseconds >= 12000)) {
               returning = true;
               for (final label in trial.rates.keys) {

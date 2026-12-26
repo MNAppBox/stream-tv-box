@@ -71,6 +71,51 @@ class RouteMemory {
   int saved = 0;
   final failures = <String, int>{};
 
+  // No channel names, URLs or access tokens are stored.
+  final _live = <String, ({int at, double mbps})>{};
+
+  bool recordLive(String label, double speed, int now) {
+    if (!_valid(label) ||
+        !speed.isFinite ||
+        speed <= 0 ||
+        recentFailure(label, now))
+      return false;
+    final old = _live[label];
+    if (old != null && _fresh(now, old.at, 1)) return false;
+    _live[label] = (at: now, mbps: speed.clamp(0.1, 100.0).toDouble());
+    return true;
+  }
+
+  double? live(String label, int now) {
+    final sample = _live[label];
+    if (sample == null ||
+        !_fresh(now, sample.at, 15) ||
+        recentFailure(label, now))
+      return null;
+    return sample.mbps;
+  }
+
+  bool recentFailure(String id, int now) =>
+      failures.containsKey(id) && _fresh(now, failures[id]!, 10);
+
+  // History can adjust a fresh probe by at most 30% down or 25% up.
+  double score(String label, double probe, int now) {
+    final hls = live(label, now);
+    if (hls == null || probe <= 0) return probe;
+    return (probe * 0.4 + hls * 0.6)
+        .clamp(probe * 0.70, probe * 1.25)
+        .toDouble();
+  }
+
+  bool proven(String label, double? probe, int now) {
+    final hls = live(label, now);
+    return hls != null &&
+        hls >= 5 &&
+        probe != null &&
+        probe >= 2.5 &&
+        probe >= hls * 0.35;
+  }
+
   static bool _valid(String s) =>
       RegExp(r'^DE(20|220) / (443|25000)$').hasMatch(s);
   bool _fresh(int now, int at, int minutes) =>
@@ -80,6 +125,19 @@ class RouteMemory {
     if (value == null) return;
     for (final record in value.split(';')) {
       final parts = record.split('|');
+      if (parts.length == 4 && parts.first == 'hls' && _valid(parts[1])) {
+        final time = int.tryParse(parts[2]);
+        final speed = double.tryParse(parts[3]);
+        if (time != null &&
+            time >= 0 &&
+            speed != null &&
+            speed.isFinite &&
+            speed > 0 &&
+            speed <= 100) {
+          _live[parts[1]] = (at: time, mbps: speed);
+        }
+        continue;
+      }
       if (parts.length != 3 || !_valid(parts.first)) continue;
       final time = int.tryParse(parts[1]);
       final speed = double.tryParse(parts[2]);
@@ -97,11 +155,14 @@ class RouteMemory {
   String encode() => [
     if (winner != null) '$winner|$saved|$rate',
     for (final item in failures.entries) '${item.key}|${item.value}|-1',
+    for (final item in _live.entries)
+      'hls|${item.key}|${item.value.at}|${item.value.mbps}',
   ].join(';');
 
   void fail(String label, int now) {
     if (!_valid(label)) return;
     if (winner == label) winner = null;
+    _live.remove(label);
     failures[label] = now;
   }
 
@@ -124,10 +185,44 @@ class RouteMemory {
         list.remove(winner)) {
       list.insert(0, winner!);
     }
-    bool recent(String id) =>
-        failures.containsKey(id) && _fresh(now, failures[id]!, 10);
+    final original = List<String>.of(list);
+    int priority(String label) {
+      final hls = live(label, now);
+      if (hls == null) return 1;
+      if (hls >= 5) return 0;
+      return hls < 2 ? 2 : 1;
+    }
+
+    list.sort((a, b) {
+      final cmp = priority(a).compareTo(priority(b));
+      if (cmp != 0) return cmp;
+      if (priority(a) == 0) {
+        final bySpeed = live(b, now)!.compareTo(live(a, now)!);
+        if (bySpeed != 0) return bySpeed;
+      }
+      return original.indexOf(a).compareTo(original.indexOf(b));
+    });
+    bool recent(String id) => recentFailure(id, now);
     final order = [...list.where((v) => !recent(v)), ...list.where(recent)];
     if (last != null && order.remove(last)) order.add(last);
+    // Compare different physical host names first when the cached path is slow.
+    if (last == null &&
+        order.length > 2 &&
+        order.first == winner &&
+        rate < 4 &&
+        (live(order.first, now) ?? 0) < 5) {
+      final host = order.first.split(' / ').first;
+      final other = order.indexWhere(
+        (v) =>
+            !recent(v) &&
+            v.split(' / ').first != host &&
+            priority(v) <= priority(order[1]),
+      );
+      if (other > 1) {
+        final next = order.removeAt(other);
+        order.insert(1, next);
+      }
+    }
     return order;
   }
 
@@ -146,4 +241,41 @@ class SpeedTrial {
   bool enough(double? rate) => rate == null || rate >= 6.0 || rates.length >= 3;
   bool keep(String current) =>
       best == null || (rates[current] ?? 0) >= rates[best!]! * 0.90;
+}
+
+// Use one observation per completed segment update. A one-second UI tick
+// must never count the same completed segment as another download.
+class PlaybackWindow {
+  int _last = 0;
+  int? _since;
+  final _rates = <double>[];
+
+  void reset([int segments = 0]) {
+    _last = segments;
+    _since = null;
+    _rates.clear();
+  }
+
+  double? observe(
+    int now,
+    int segments,
+    double rate,
+    double buffer, {
+    required bool playing,
+  }) {
+    if (!playing) {
+      reset(segments);
+      return null;
+    }
+    if (segments <= _last || !rate.isFinite || rate <= 0) return null;
+    _last = segments;
+    _since ??= now;
+    _rates.add(rate);
+    if (_rates.length > 9) _rates.removeAt(0);
+    if (_rates.length < 5 || now - _since! < 20000 || buffer < 3) return null;
+    final sorted = _rates.toList()..sort();
+    final median = sorted[sorted.length ~/ 2];
+    reset(segments);
+    return median;
+  }
 }
