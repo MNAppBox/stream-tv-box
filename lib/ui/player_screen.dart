@@ -11,7 +11,16 @@ import '../core/services/vpn_service.dart';
 import '../core/services/stream_speed.dart';
 
 class PlayerScreen extends StatefulWidget {
-  const PlayerScreen({super.key, required this.channels, required this.index});
+  const PlayerScreen({
+    super.key,
+    required this.channels,
+    required this.index,
+    this.mediaStuck = false,
+    this.onAlternateStarted,
+  });
+  final bool mediaStuck;
+  final ValueChanged<String>? onAlternateStarted;
+  bool isStuckSource(int current) => mediaStuck && current == index;
 
   final List<Channel> channels;
   final int index;
@@ -92,6 +101,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if (mounted && !_switching && p > Duration.zero && _loading) {
         _failTimer?.cancel();
         _watch.stop();
+        if (widget.isStuckSource(_index)) widget.onAlternateStarted?.call(_key);
         _elapsed =
             'Start: ${(_watch.elapsedMilliseconds / 1000).toStringAsFixed(1)} s';
         if (_low && !_changed && _quality != 'Standardqualität') {
@@ -135,7 +145,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       ..reset()
       ..start();
     _elapsed = '';
-    _low = _fastStart.contains(_key);
+    _low = widget.isStuckSource(_index) || _fastStart.contains(_key);
     _changed = false;
     await _start();
   }
@@ -202,7 +212,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
       await _start();
       return;
     }
-    if (!blocked && !_changed && _vpn.canChange) {
+    if (!blocked &&
+        !_changed &&
+        !widget.isStuckSource(_index) &&
+        _vpn.canChange) {
       _changed = true;
       _low = true;
       _recovering = true;
@@ -320,12 +333,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
         if (!didPop) _closeList();
       },
       child: Scaffold(
-      backgroundColor: Colors.black,
-      body: Focus(
-        focusNode: _focus,
-        autofocus: true,
-        onKeyEvent: _onKey,
-        child: Stack(
+        backgroundColor: Colors.black,
+        body: Focus(
+          focusNode: _focus,
+          autofocus: true,
+          onKeyEvent: _onKey,
+          child: Stack(
             fit: StackFit.expand,
             children: [
               Video(
@@ -373,12 +386,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         ListTile(
                           focusNode: _itemFocus,
                           focusColor: Colors.blue.shade700,
-                          leading: Icon(Library.favorites.contains(_key)
-                              ? Icons.star
-                              : Icons.star_border),
-                          title: Text(Library.favorites.contains(_key)
-                              ? 'Aus Favoriten entfernen'
-                              : 'Zu Favoriten'),
+                          leading: Icon(
+                            Library.favorites.contains(_key)
+                                ? Icons.star
+                                : Icons.star_border,
+                          ),
+                          title: Text(
+                            Library.favorites.contains(_key)
+                                ? 'Aus Favoriten entfernen'
+                                : 'Zu Favoriten',
+                          ),
                           onTap: _favorite,
                         ),
                         ListTile(
@@ -419,7 +436,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 ),
             ],
           ),
-      ),
+        ),
       ),
     );
   }

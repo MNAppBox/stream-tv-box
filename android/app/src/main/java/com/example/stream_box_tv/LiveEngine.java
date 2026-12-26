@@ -25,6 +25,8 @@ import androidx.media3.exoplayer.hls.HlsMediaSource;
 import androidx.media3.exoplayer.source.LoadEventInfo;
 import androidx.media3.exoplayer.source.MediaLoadData;
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter;
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy;
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo;
 import io.flutter.embedding.engine.FlutterEngine;
 import io.flutter.plugin.common.MethodCall;
 import io.flutter.plugin.common.MethodChannel;
@@ -186,12 +188,31 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
             }
         });
         p.setMediaSource(new HlsMediaSource.Factory(http)
+                .setLoadErrorHandlingPolicy(new PlaylistPolicy())
                 .setAllowChunklessPreparation(true)
                 .createMediaSource(MediaItem.fromUri(url)));
         p.prepare();
         p.play();
         screen(true);
         handler.postDelayed(tick, 1000);
+    }
+
+    // Stop repeating a refused playlist. Preserve Media3 fallback for individual chunks.
+    private static final class PlaylistPolicy extends DefaultLoadErrorHandlingPolicy {
+        @Override public long getRetryDelayMsFor(LoadErrorInfo info) {
+            if (info.mediaLoadData.dataType == C.DATA_TYPE_MANIFEST) {
+                for (Throwable cause = info.exception; cause != null; cause = cause.getCause()) {
+                    if (cause instanceof HttpDataSource.InvalidResponseCodeException) {
+                        int code = ((HttpDataSource.InvalidResponseCodeException) cause).responseCode;
+                        if (code == 401 || code == 403 || code == 410 || code == 429) {
+                            return C.TIME_UNSET;
+                        }
+                        break;
+                    }
+                }
+            }
+            return super.getRetryDelayMsFor(info);
+        }
     }
 
     private static String classify(PlaybackException e) {

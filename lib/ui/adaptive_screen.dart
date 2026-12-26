@@ -26,6 +26,8 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     with WidgetsBindingObserver {
   static const _bridge = MethodChannel('stream_box_tv/live15');
   static int _next = 0;
+  // Remember only successful alternate starts in this process and tunnel.
+  static final _alternate = <(int, String), int>{};
   static final _history = ChannelStart();
   static final _age = Stopwatch()..start();
   int get _keyId => _channel.url.hashCode;
@@ -44,6 +46,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   double _ratio = 16 / 9, _rate = 0, _buffer = 0;
   bool _frame = false, _waiting = true, _paused = false;
   bool _moving = false, _changed = false, _legacy = false;
+  bool _mediaStuck = false;
   bool _overlay = true, _background = false;
   String _error = '', _elapsed = '';
 
@@ -113,6 +116,16 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     if (!mounted || _legacy || _moving || _background || _owner != this) return;
     if (!_vpn.ready.value) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _leave());
+      return;
+    }
+    _mediaStuck = false;
+    final now = _age.elapsedMilliseconds;
+    _alternate.removeWhere(
+      (key, until) => key.$1 != _vpn.tunnelId || until <= now,
+    );
+    if (_alternate.containsKey((_vpn.tunnelId, _channel.url))) {
+      _mediaStuck = true;
+      await _compatibility();
       return;
     }
     if (!LiveHealth.handles(_channel.url)) {
@@ -251,6 +264,8 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       rendered: _frame,
       waitingMs: _stall.elapsedMilliseconds,
       segments: _segments,
+      bufferMs: (_buffer * 1000).round(),
+      sinceMediaMs: _media < 0 ? null : _stall.elapsedMilliseconds - _media,
       canSwitch: !_changed && _vpn.canChange,
       repeatedStalls: _stalls.repeated(
         _clock.elapsedMilliseconds,
@@ -259,6 +274,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     );
     if (action == LiveAction.wait) return;
     if (action == LiveAction.compatibility) {
+      _mediaStuck = !_frame && _segments > 0 && problem.isEmpty;
       await _compatibility();
       return;
     }
@@ -402,7 +418,20 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   @override
   Widget build(BuildContext context) {
     if (_legacy) {
-      return PlayerScreen(channels: widget.channels, index: _index);
+      return PlayerScreen(
+        channels: widget.channels,
+        index: _index,
+        mediaStuck: _mediaStuck,
+        onAlternateStarted: (url) {
+          if (!mounted ||
+              !_mediaStuck ||
+              url != _channel.url ||
+              !_vpn.ready.value)
+            return;
+          if (_alternate.length >= 24) _alternate.remove(_alternate.keys.first);
+          _alternate[(_vpn.tunnelId, url)] = _age.elapsedMilliseconds + 600000;
+        },
+      );
     }
     final pending = _moving || _waiting || _error.isNotEmpty;
     return Scaffold(
@@ -460,7 +489,11 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
                               )
                             else ...[
                               if (_error.isNotEmpty)
-                                Text('$_error · OK zum Wiederholen'),
+                                Text(
+                                  _error == 'HTTP 403'
+                                      ? 'HTTP 403 · Zugriff verweigert · OK zum Wiederholen'
+                                      : '$_error · OK zum Wiederholen',
+                                ),
                               if (_paused)
                                 const Text('Pause · OK zum Fortsetzen'),
                               Text(_metrics, textAlign: TextAlign.center),

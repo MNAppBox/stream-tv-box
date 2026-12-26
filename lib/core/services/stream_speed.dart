@@ -69,6 +69,12 @@ class RouteMemory {
   String? winner;
   double rate = 0;
   int saved = 0;
+  final _connect = <String, ({int at, int ms})>{};
+  void connectedIn(String label, int ms, int now) {
+    if (!_valid(label) || ms < 1 || ms > 60000 || now < 0) return;
+    _connect[label] = (at: now, ms: ms);
+  }
+
   final failures = <String, int>{};
 
   // No channel names, URLs or access tokens are stored.
@@ -143,6 +149,14 @@ class RouteMemory {
     if (value == null) return;
     for (final record in value.split(';')) {
       final parts = record.split('|');
+      if (parts.length == 4 && parts.first == 'open') {
+        connectedIn(
+          parts[1],
+          int.tryParse(parts[3]) ?? -1,
+          int.tryParse(parts[2]) ?? -1,
+        );
+        continue;
+      }
       if (parts.length == 4 && parts.first == 'hls' && _valid(parts[1])) {
         final time = int.tryParse(parts[2]);
         final speed = double.tryParse(parts[3]);
@@ -172,6 +186,8 @@ class RouteMemory {
 
   String encode() => [
     if (winner != null) '$winner|$saved|$rate',
+    for (final item in _connect.entries)
+      'open|${item.key}|${item.value.at}|${item.value.ms}',
     for (final item in failures.entries) '${item.key}|${item.value}|-1',
     for (final item in _live.entries)
       'hls|${item.key}|${item.value.at}|${item.value.mbps}',
@@ -181,6 +197,7 @@ class RouteMemory {
     if (!_valid(label)) return;
     if (winner == label) winner = null;
     _live.remove(label);
+    _connect.remove(label);
     failures[label] = now;
   }
 
@@ -223,6 +240,30 @@ class RouteMemory {
     bool recent(String id) => recentFailure(id, now);
     final order = [...list.where((v) => !recent(v)), ...list.where(recent)];
     if (last != null && order.remove(last)) order.add(last);
+    // Promote a measured faster handshake only within the same playback tier.
+    if (last == null && order.isNotEmpty && priority(order.first) == 1) {
+      final baseline = _connect[order.first];
+      if (baseline != null &&
+          _fresh(now, baseline.at, 30) &&
+          !recent(order.first)) {
+        var best = order.first;
+        var fastest = baseline.ms;
+        for (final label in order.skip(1)) {
+          final sample = _connect[label];
+          if (recent(label) ||
+              priority(label) != 1 ||
+              sample == null ||
+              !_fresh(now, sample.at, 30))
+            continue;
+          if (sample.ms < fastest && sample.ms + 1000 <= baseline.ms) {
+            best = label;
+            fastest = sample.ms;
+          }
+        }
+        order.remove(best);
+        order.insert(0, best);
+      }
+    }
     // Compare different physical host names first when the cached path is slow.
     if (last == null &&
         order.length > 2 &&

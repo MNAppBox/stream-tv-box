@@ -46,6 +46,8 @@ class LiveHealth {
     required int segments,
     required bool canSwitch,
     bool repeatedStalls = false,
+    int? bufferMs,
+    int? sinceMediaMs,
   }) {
     if (error.startsWith('HTTP 4') ||
         error.startsWith('HTTP 5') ||
@@ -61,6 +63,13 @@ class LiveHealth {
     if (error.isEmpty) {
       if (rendered && segments > 0 && repeatedStalls && canSwitch) {
         return LiveAction.switchRoute;
+      }
+      // Allow slow playlist setup. Count from the first media request.
+      if (!rendered &&
+          segments >= 3 &&
+          bufferMs == 0 &&
+          (sinceMediaMs ?? -1) >= 6000) {
+        return LiveAction.compatibility;
       }
       final limit = rendered ? 14000 : (segments > 0 ? 22000 : 16000);
       if (waitingMs < limit) return LiveAction.wait;

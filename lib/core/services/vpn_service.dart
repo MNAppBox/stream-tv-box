@@ -25,6 +25,14 @@ class VpnService {
   static const _memoryKey = 'de.speed.14';
   SharedPreferences? _prefs;
   int get _now => DateTime.now().millisecondsSinceEpoch;
+  Future<void> _restore() async {
+    if (_prefs != null) return;
+    try {
+      _prefs = await SharedPreferences.getInstance();
+      _memory.restore(_prefs?.getString(_memoryKey));
+    } catch (_) {}
+  }
+
   Future<void> _save() async {
     try {
       await _prefs?.setString(_memoryKey, _memory.encode());
@@ -136,6 +144,7 @@ class VpnService {
   }
 
   Future<bool> _connect(DeServer server, {required int seconds}) async {
+    final handshake = Stopwatch()..start();
     _attempts++;
     _attempted = true;
     final started = await _vpn.connect(
@@ -152,19 +161,20 @@ class VpnService {
           'V04 · VPN-Freigabe abgelehnt. Zum Wiederholen OK drücken.';
       return false;
     }
-    for (var n = 0; n < seconds * 5; n++) {
+    for (var n = 0; n < seconds * 10; n++) {
       final stage = _vpn.currentStage;
       if (stage.isConnected) break;
-      if (n >= 5 && ['auth_failed', 'error', 'denied'].contains(stage.name)) {
+      if (n >= 10 && ['auth_failed', 'error', 'denied'].contains(stage.name)) {
         break;
       }
-      await Future<void>.delayed(const Duration(milliseconds: 200));
+      await Future<void>.delayed(const Duration(milliseconds: 100));
     }
     if (!_vpn.currentStage.isConnected) {
       final state = _vpn.currentStage.name;
       if (state == 'auth_failed' && server.user != null) _sources.expire();
       throw VpnFailure('V05 · $state');
     }
+    handshake.stop();
     message.value = '${server.source} · IPinfo prüft den Standort …';
     final check = Stopwatch()..start();
     try {
@@ -177,6 +187,7 @@ class VpnService {
     if (!_vpn.currentStage.isConnected) {
       throw const VpnFailure('V05 · Tunnel getrennt');
     }
+    _memory.connectedIn(server.label, handshake.elapsedMilliseconds, _now);
     return true;
   }
 
@@ -221,6 +232,7 @@ class VpnService {
       message.value = 'Deutsche VPN-Server werden gesucht …';
       final failures = <String, String>{};
       // Fetch public profiles while Android initializes the VPN plugin.
+      final history = _restore();
       final init = _initialize().then<Object?>(
         (_) => null,
         onError: (Object e) => e,
@@ -232,12 +244,7 @@ class VpnService {
         step = 'V02 · Trennen';
         await _stop();
         canChange = group.length > 1;
-        if (_prefs == null) {
-          try {
-            _prefs = await SharedPreferences.getInstance();
-            _memory.restore(_prefs?.getString(_memoryKey));
-          } catch (_) {}
-        }
+        await history;
         final labels = _memory.rank(
           [for (final s in group) s.label],
           _last,
