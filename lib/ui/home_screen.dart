@@ -1,4 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../core/services/live_health.dart';
 
 import '../core/models/channel.dart';
 import '../core/services/playlist_service.dart';
@@ -12,7 +17,7 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   static const _all = 'Alle';
   var _playlist = PlaylistService();
   final _login = Stopwatch()..start();
@@ -25,10 +30,50 @@ class _HomeScreenState extends State<HomeScreen> {
   String? _error;
   bool _loading = true;
   int _revision = 0;
+  static const _bridge = MethodChannel('stream_box_tv/live15');
+  final _warm = WarmSelection();
+
+  Future<void> _native(String method, [Map<String, Object>? args]) async {
+    try {
+      await _bridge.invokeMethod<void>(method, args);
+    } catch (_) {
+      // Playback never depends on speculative connection setup.
+    }
+  }
+
+  void _cancelWarm() {
+    _warm.clear();
+    unawaited(_native('cancelWarm'));
+  }
+
+  void _prepare(Channel channel) {
+    if (!_vpn.ready.value || !LiveHealth.handles(channel.url)) return;
+    final tunnel = _vpn.tunnelId;
+    _warm.schedule(channel.url, (origin) async {
+      try {
+        await _vpn.verify();
+      } catch (_) {
+        return;
+      }
+      if (!mounted ||
+          !_vpn.ready.value ||
+          tunnel != _vpn.tunnelId ||
+          ModalRoute.of(context)?.isCurrent != true ||
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed)
+        return;
+      await _native('warm', {'origin': origin, 'tunnel': tunnel});
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) _cancelWarm();
+  }
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _vpn.ready.addListener(_changed);
     if (_vpn.ready.value) {
       _load();
@@ -45,6 +90,7 @@ class _HomeScreenState extends State<HomeScreen> {
         _load();
       }
     } else {
+      _cancelWarm();
       _revision++;
       _playlist.close();
       _playlist = PlaylistService();
@@ -58,6 +104,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _cancelWarm();
     _vpn.ready.removeListener(_changed);
     _playlist.close();
     super.dispose();
@@ -93,6 +141,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ' · Start ${(_login.elapsedMilliseconds / 1000).toStringAsFixed(1)} s';
       }
       _channels = items;
+      if (items.isNotEmpty && _query.isEmpty) _prepare(items.first);
       _category = _all;
     } catch (_) {
       if (mounted && id == _revision) _error = 'Senderliste nicht verfügbar.';
@@ -252,12 +301,18 @@ class _HomeScreenState extends State<HomeScreen> {
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             autofocus: i == 0,
+            onFocusChange: (focused) {
+              if (focused && mounted) _prepare(channel);
+            },
             focusColor: Colors.blue.shade700,
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => AdaptiveScreen(channels: shown, index: i),
-              ),
-            ),
+            onTap: () {
+              _cancelWarm();
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => AdaptiveScreen(channels: shown, index: i),
+                ),
+              );
+            },
             child: Padding(
               padding: const EdgeInsets.all(8),
               child: Column(

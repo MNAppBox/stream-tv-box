@@ -48,7 +48,19 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
     private Surface surface;
     private OkHttpClient client;
     private long session, tunnel, opened, manifestMs, mediaMs;
+    private final OriginWarmup warmup = new OriginWarmup();
+
+    private void ensureClient() {
+        // Keep connections for consecutive segments, never across VPN switches.
+        if (client == null) client = new OkHttpClient.Builder()
+                .connectionPool(new ConnectionPool(4, 30, TimeUnit.SECONDS))
+                .connectTimeout(7, TimeUnit.SECONDS)
+                .readTimeout(12, TimeUnit.SECONDS)
+                .build();
+    }
+
     private void clearPool() {
+        warmup.cancel();
         if (client != null) {
             client.dispatcher().cancelAll();
             client.connectionPool().evictAll();
@@ -69,6 +81,28 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
     }
 
     @Override public void onMethodCall(MethodCall call, MethodChannel.Result result) {
+        if ("warm".equals(call.method) || "cancelWarm".equals(call.method)) {
+            try {
+                if ("cancelWarm".equals(call.method)) {
+                    warmup.cancel();
+                } else if (player == null) {
+                    Number network = call.argument("tunnel");
+                    String origin = call.argument("origin");
+                    if (network != null && network.longValue() > 0 && origin != null) {
+                        if (tunnel != network.longValue()) {
+                            clearPool();
+                            tunnel = network.longValue();
+                        }
+                        ensureClient();
+                        warmup.start(client, origin);
+                    }
+                }
+            } catch (RuntimeException ignored) {
+                warmup.cancel();
+            }
+            result.success(null);
+            return;
+        }
         Number id = call.argument("id");
         if (id == null) {
             result.error("INPUT", "Sitzung fehlt", null);
@@ -119,12 +153,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         Context context = activity.getApplicationContext();
         texture = registry.createSurfaceTexture();
         surface = new Surface(texture.surfaceTexture());
-        // Keep connections for consecutive segments, never across VPN switches.
-        if (client == null) client = new OkHttpClient.Builder()
-                .connectionPool(new ConnectionPool(4, 30, TimeUnit.SECONDS))
-                .connectTimeout(7, TimeUnit.SECONDS)
-                .readTimeout(12, TimeUnit.SECONDS)
-                .build();
+        ensureClient();
         OkHttpDataSource.Factory http = new OkHttpDataSource.Factory(client)
                 .setUserAgent("StreamBoxTV/1.5 (Android)");
         DefaultBandwidthMeter meter = new DefaultBandwidthMeter.Builder(context)
@@ -270,6 +299,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         screen(false);
         ExoPlayer old = player;
         player = null;
+        warmup.cancel();
         if (client != null) client.dispatcher().cancelAll();
         try {
             if (old != null) old.release();

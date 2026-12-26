@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:io';
+
 enum LiveAction { wait, switchRoute, compatibility, stop }
 
 // Retain only the first failed host in memory. A successful start clears it.
@@ -123,5 +126,49 @@ class StallWindow {
         nowMs >= older &&
         nowMs - older <= 60000 &&
         durationMs >= 3000;
+  }
+}
+
+// A burst of remote key events must not start a request for every tile.
+class WarmSelection {
+  Timer? _timer;
+  final _clock = Stopwatch()..start();
+  final _recent = <String, int>{};
+
+  static String? originOf(String url) {
+    final uri = Uri.tryParse(url);
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        uri.userInfo.isNotEmpty ||
+        uri.port != 443 ||
+        !uri.host.contains('.') ||
+        uri.host.endsWith('.local') ||
+        uri.host.endsWith('.localhost') ||
+        InternetAddress.tryParse(uri.host) != null ||
+        !RegExp(r'^[a-z0-9.-]+\.[a-z]{2,}$').hasMatch(uri.host))
+      return null;
+    return uri.origin;
+  }
+
+  void schedule(
+    String url,
+    Future<void> Function(String) send, {
+    Duration delay = const Duration(milliseconds: 320),
+  }) {
+    _timer?.cancel();
+    final origin = originOf(url);
+    if (origin == null) return;
+    _timer = Timer(delay, () {
+      final now = _clock.elapsedMilliseconds;
+      _recent.removeWhere((_, at) => now - at >= 15000);
+      if (_recent.length >= 4 || _recent.containsKey(origin)) return;
+      _recent[origin] = now;
+      unawaited(send(origin));
+    });
+  }
+
+  void clear() {
+    _timer?.cancel();
+    _recent.clear();
   }
 }
