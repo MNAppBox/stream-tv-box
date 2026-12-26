@@ -12,6 +12,7 @@ import 'player_screen.dart';
 import 'player_widgets.dart';
 
 part 'adaptive_overlay.dart';
+part 'adaptive_recovery.dart';
 
 class AdaptiveScreen extends StatefulWidget {
   const AdaptiveScreen({
@@ -33,7 +34,8 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   static const _bridge = MethodChannel('stream_box_tv/live15');
   static int _next = 0;
   // Remember only successful alternate starts in this process and tunnel.
-  static final _alternate = <(int, String), int>{};
+  static final _alternate = ChannelModeMemory<AlternateMode>();
+  static final _trackHistory = ChannelModeMemory<bool>();
   static final _history = ChannelStart();
   static final _age = Stopwatch()..start();
   int get _keyId => _channel.url.hashCode;
@@ -42,13 +44,15 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   final _clock = Stopwatch()..start();
   final _stalls = StallWindow();
   final _retry = StartupRetry();
-  final _probe = TrackProbe();
+  final _probe = TrackProbe(_trackHistory);
+  int _probeTunnel = 0, _selectionRevision = 0;
   final _playback = PlaybackWindow();
   final _start = Stopwatch(), _stall = Stopwatch();
   final _attempt = Stopwatch();
   int _nativeSetup = -1;
-  int get _sinceMedia => _media < 0 ? -1 :
-      (_attempt.elapsedMilliseconds - _media).clamp(0, 1 << 30).toInt();
+  int get _sinceMedia => _media < 0
+      ? -1
+      : (_attempt.elapsedMilliseconds - _media).clamp(0, 1 << 30).toInt();
   late int _index = widget.index;
   final _sources = SourceFailover();
   Channel? _alternateSource;
@@ -61,7 +65,8 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   double _ratio = 16 / 9, _rate = 0, _buffer = 0;
   bool _frame = false, _waiting = true, _paused = false;
   bool _moving = false, _changed = false, _legacy = false;
-  bool _mediaStuck = false;
+  AlternateMode? _legacyMode;
+  int _legacyTunnel = 0;
   bool _overlay = true, _background = false;
   String _error = '', _elapsed = '';
 
@@ -83,7 +88,8 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     try {
       await _bridge.invokeMethod<void>(name, {'id': id});
     } catch (_) {
-      if (_current(id) && name != 'stop' && name != 'park') unawaited(_recover(id, 'Player'));
+      if (_current(id) && name != 'stop' && name != 'park')
+        unawaited(_recover(id, 'Player'));
     }
   }
 
@@ -102,10 +108,8 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     if (keepParked || park) return _command('stop', old);
     final parked = _parkedId;
     _parkedId = 0;
-    return Future.wait<void>([
-      _command('stop', old),
-      _command('stop', parked),
-    ]).then<void>((_) {});
+    return Future.wait<void>([_command('stop', old), _command('stop', parked)])
+        .then<void>((_) {});
   }
 
   void _leave() {
@@ -122,7 +126,12 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (_legacy || !mounted) return;
+    if (!mounted) return;
+    if (_legacy) {
+      if (state == AppLifecycleState.paused) _background = true;
+      if (state == AppLifecycleState.resumed) _background = false;
+      return;
+    }
     if (state == AppLifecycleState.paused) {
       _background = true;
       unawaited(_stop());
@@ -147,15 +156,18 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     if (!resume) {
       _sources.reset();
       _alternateSource = null;
+      _changed = false;
+      _retry.reset();
     }
-    _mediaStuck = false;
     final now = _age.elapsedMilliseconds;
-    _alternate.removeWhere(
-      (key, until) => key.$1 != _vpn.tunnelId || until <= now,
-    );
-    if (_alternate.containsKey((_vpn.tunnelId, _channel.url))) {
-      _mediaStuck = true;
-      await _compatibility();
+    final tunnel = _vpn.tunnelId;
+    if (!resume || _probeTunnel != tunnel) {
+      _probeTunnel = tunnel;
+      _probe.select(tunnel, _channel.url, now);
+    }
+    final mode = _alternate.read(tunnel, _channel.url, now);
+    if (mode != null) {
+      await _compatibility(remember: mode);
       return;
     }
     if (!LiveHealth.handles(_channel.url)) {
@@ -168,11 +180,6 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       _start
         ..reset()
         ..start();
-    }
-    if (!resume) {
-      _probe.select(_vpn.tunnelId, _channel.url, now);
-      _changed = false;
-      _retry.reset();
     }
     _stalls.clear();
     _playback.reset();
@@ -204,16 +211,15 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       _attempt
         ..reset()
         ..start();
+      final normal = LiveHealth.initialEstimate(_vpn.recentHls);
+      final initial = _history.seed(_keyId, _age.elapsedMilliseconds, normal);
       final texture = await _bridge.invokeMethod<int>('open', {
         'id': id,
         'url': _channel.url,
         'inspectTracks': _probe.active,
         'tunnel': _vpn.tunnelId,
-        'initial': _history.seed(
-          _keyId,
-          _age.elapsedMilliseconds,
-          LiveHealth.initialEstimate(_vpn.recentHls),
-        ),
+        'initial': initial,
+        'freshEstimate': initial < normal,
       });
       if (!_current(id)) {
         await _command('stop', id);
@@ -299,121 +305,56 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     if (redraw) setState(() {});
   }
 
-  Future<void> _recover(int id, String problem) async {
-    if (!_current(id) || _moving || _background) return;
-    if (_probe.start(
-      error: problem,
-      rendered: _frame,
-      segments: _segments,
-      sinceMediaMs: _sinceMedia,
-      buffer: _buffer,
-      busy: _changed || _retry.used || !_vpn.ready.value,
-    )) {
-      await _open(resume: true);
-      return;
-    }
-    var action = LiveHealth.decide(
-      awaitingManifest: _manifest < 0 && _media < 0,
-      error: problem,
-      rendered: _frame,
-      waitingMs: _stall.elapsedMilliseconds,
-      segments: _segments,
-      bufferMs: (_buffer * 1000).round(),
-      sinceMediaMs: _media < 0 ? null : _sinceMedia,
-      canSwitch: !_changed && _vpn.canChange,
-      repeatedStalls: _stalls.repeated(
-        _clock.elapsedMilliseconds,
-        _stall.elapsedMilliseconds,
-      ),
-    );
-    if (_probe.expired(_stall.elapsedMilliseconds, _buffer, _frame, problem)) {
-      action = LiveAction.compatibility;
-    }
-    if (action == LiveAction.wait) return;
-    if (_vpn.ready.value &&
-        !_probe.active &&
-        _retry.take(
-          error: problem,
-          rendered: _frame,
-          segments: _segments,
-          noPlaylist: _manifest < 0 && _media < 0,
-          waitingMs: _stall.elapsedMilliseconds,
-          changedRoute: _changed,
-        )) {
-      await _open(resume: true);
-      return;
-    }
-    final alternative = _vpn.ready.value
-        ? _sources.take(
-            selected: _channel,
-            catalog: widget.sourceCatalog ?? widget.channels,
-            action: action,
-            error: problem,
-            rendered: _frame,
-          )
-        : null;
-    if (alternative != null) {
-      _alternateSource = alternative;
-      _probe.select(_vpn.tunnelId, alternative.url, _age.elapsedMilliseconds);
-      await _open(resume: true);
-      return;
-    }
-    if (action == LiveAction.compatibility) {
-      _mediaStuck = !_frame && _segments > 0 && problem.isEmpty;
-      await _compatibility();
-      return;
-    }
-    if (action == LiveAction.switchRoute &&
-        !_frame &&
-        !_vpn.confirmSourceFailure(_channel.url)) {
-      action = LiveAction.stop;
-    }
-    if (action == LiveAction.stop) {
-      unawaited(_stop());
-      setState(() {
-        _waiting = false;
-        _error = problem.isNotEmpty
-            ? problem
-            : (_frame
-                  ? 'Wiedergabe unterbrochen'
-                  : _manifest < 0
-                  ? 'Senderliste nicht erreichbar'
-                  : 'Kein Videosegment');
-      });
-      return;
-    }
-    _moving = _changed = true;
-    final stalled = _frame && _segments > 0 && problem.isEmpty;
-    final stopped = _stop();
-    setState(() {});
-    try {
-      await stopped;
-      if (!mounted || _owner != this || _background) return;
-      await _vpn.recoverPlayback(stalled: stalled);
-    } finally {
-      _moving = false;
-      if (mounted && _owner == this) {
-        if (!_vpn.ready.value) {
-          _leave();
-        } else if (!_background) {
-          unawaited(_open(resume: true));
-        }
-      }
-    }
-  }
+  void _redraw(VoidCallback callback) => setState(callback);
 
-  Future<void> _compatibility() async {
+  Future<void> _compatibility({AlternateMode? remember}) async {
     if (_legacy || _moving || _background || !mounted) return;
     final index = _index;
+    final revision = _selectionRevision;
+    final tunnel = _vpn.tunnelId;
     await _stop();
     if (mounted &&
         _owner == this &&
+        !_legacy &&
         _index == index &&
+        revision == _selectionRevision &&
         _id == 0 &&
         !_background &&
-        _vpn.ready.value) {
-      setState(() => _legacy = true);
+        _vpn.ready.value &&
+        tunnel == _vpn.tunnelId) {
+      setState(() {
+        _legacyMode = remember;
+        _legacyTunnel = tunnel;
+        _legacy = true;
+      });
     }
+  }
+
+  void _fromLegacy(int index) {
+    if (!mounted || !_legacy || !_vpn.ready.value) return;
+    _selectionRevision++;
+    _probeTunnel = 0;
+    _sources.reset();
+    _retry.reset();
+    _changed = false;
+    _start
+      ..reset()
+      ..start();
+    setState(() {
+      _legacy = false;
+      _legacyMode = null;
+      _index = index;
+      _alternateSource = null;
+      _frame = _paused = false;
+      _waiting = _overlay = true;
+      _error = _elapsed = '';
+      _segments = _height = 0;
+      _manifest = _media = _nativeSetup = -1;
+      _rate = _buffer = 0;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_legacy && _index == index) unawaited(_open());
+    });
   }
 
   void _info() {
@@ -425,7 +366,8 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   }
 
   void _zap(int delta) {
-    if (_moving || _legacy) return;
+    if (_moving || _legacy || widget.channels.length < 2) return;
+    _selectionRevision++;
     unawaited(_stop(park: true));
     setState(() {
       _index = (_index + delta) % widget.channels.length;
@@ -498,53 +440,5 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (_legacy) {
-      return PlayerScreen(
-        channels: [
-          for (var i = 0; i < widget.channels.length; i++)
-            if (i == _index) _channel else widget.channels[i],
-        ],
-        index: _index,
-        mediaStuck: _mediaStuck,
-        onAlternateStarted: (url) {
-          if (!mounted ||
-              !_mediaStuck ||
-              url != _channel.url ||
-              !_vpn.ready.value)
-            return;
-          if (_alternate.length >= 24) _alternate.remove(_alternate.keys.first);
-          _alternate[(_vpn.tunnelId, url)] = _age.elapsedMilliseconds + 600000;
-        },
-      );
-    }
-    final pending = _moving || _waiting || _error.isNotEmpty;
-    return Scaffold(
-      backgroundColor: Colors.black,
-      body: Focus(
-        autofocus: true,
-        onKeyEvent: _key,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: _error.isEmpty ? _info : _select,
-          onDoubleTap: _select,
-          onLongPress: _compatibility,
-          onVerticalDragEnd: (d) => _zap((d.primaryVelocity ?? 0) < 0 ? 1 : -1),
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              if (_texture != null)
-                Center(
-                  child: AspectRatio(
-                    aspectRatio: _ratio,
-                    child: Texture(textureId: _texture!),
-                  ),
-                ),
-              if (pending || _overlay || _paused) _details(pending),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => _buildView(context);
 }

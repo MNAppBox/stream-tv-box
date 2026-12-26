@@ -88,7 +88,13 @@ class RouteMemory {
       return false;
     final old = _live[label];
     if (old != null && _fresh(now, old.at, 1)) return false;
-    _live[label] = (at: now, mbps: speed.clamp(0.1, 100.0).toDouble());
+    final sample = speed.clamp(0.1, 100.0).toDouble();
+    var estimate = sample;
+    if (old != null && _fresh(now, old.at, 15)) {
+      final weight = sample < old.mbps ? 0.65 : 0.35;
+      estimate = old.mbps * (1 - weight) + sample * weight;
+    }
+    _live[label] = (at: now, mbps: estimate);
     return true;
   }
 

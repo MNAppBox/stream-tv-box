@@ -126,7 +126,9 @@ class VpnService {
     }, onError: (Object _) => _lost());
   }
 
+  int _connectionGeneration = 0;
   void _lost() {
+    _connectionGeneration++;
     if (!ready.value) return;
     ready.value = false;
     message.value = 'VPN unterbrochen …';
@@ -150,12 +152,13 @@ class VpnService {
 
   String _provider = '';
   Future<void> _check() async {
+    final generation = _connectionGeneration;
     if (!_vpn.currentStage.isConnected)
       throw const VpnFailure('Tunnel getrennt');
     final code = await VpnNetwork.locate(
       onProvider: (name) => _provider = name,
     );
-    if (!_vpn.currentStage.isConnected)
+    if (!_vpn.currentStage.isConnected || generation != _connectionGeneration)
       throw const VpnFailure('Tunnel getrennt');
     if (code != 'DE') throw VpnFailure('Standort $code statt DE');
   }
@@ -264,7 +267,16 @@ class VpnService {
     try {
       if (ready.value) {
         try {
-          await _check();
+          final generation = _connectionGeneration;
+          final tunnel = _tunnelId;
+          await GeoRecheck.run(
+            _check,
+            stillCurrent: () =>
+                ready.value &&
+                _vpn.currentStage.isConnected &&
+                generation == _connectionGeneration &&
+                tunnel == _tunnelId,
+          );
           if (ready.value) return;
         } catch (error) {
           ready.value = false;

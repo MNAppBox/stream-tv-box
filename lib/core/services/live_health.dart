@@ -47,18 +47,47 @@ class StartupRetry {
   }
 }
 
+enum AlternateMode { normal, low }
+
+class ChannelModeMemory<T> {
+  final _entries = <(int, String), ({int at, T mode})>{};
+
+  void _prune(int tunnel, int now) {
+    _entries.removeWhere(
+      (key, entry) =>
+          key.$1 != tunnel || now < entry.at || now - entry.at >= 600000,
+    );
+  }
+
+  T? read(int tunnel, String url, int now) {
+    _prune(tunnel, now);
+    return _entries[(tunnel, url)]?.mode;
+  }
+
+  void remove(int tunnel, String url) => _entries.remove((tunnel, url));
+
+  void write(int tunnel, String url, int now, T mode) {
+    _prune(tunnel, now);
+    final key = (tunnel, url);
+    _entries.remove(key);
+    if (_entries.length >= 24) _entries.remove(_entries.keys.first);
+    _entries[key] = (at: now, mode: mode);
+  }
+}
+
 // Inspect tracks from media samples only after a stalled fast preparation.
 // A successful first frame is required before reusing this mode.
 class TrackProbe {
-  final _success = <(int, String), int>{};
+  TrackProbe([ChannelModeMemory<bool>? history])
+    : _success = history ?? ChannelModeMemory<bool>();
+  final ChannelModeMemory<bool> _success;
   bool active = false;
   bool recovering = false;
   bool expired(int ms, double buffer, bool rendered, String error) =>
       recovering && !rendered && buffer == 0 && error.isEmpty && ms >= 6000;
   void select(int tunnel, String url, int now) {
-    _success.removeWhere((k, until) => k.$1 != tunnel || until <= now);
     recovering = false;
-    active = _success.containsKey((tunnel, url));
+    active = _success.read(tunnel, url, now) == true;
   }
 
   bool start({
@@ -84,9 +113,7 @@ class TrackProbe {
   void remember(int tunnel, String url, int now) {
     if (!active) return;
     recovering = false;
-    _success.remove((tunnel, url));
-    if (_success.length >= 24) _success.remove(_success.keys.first);
-    _success[(tunnel, url)] = now + 600000;
+    _success.write(tunnel, url, now, true);
   }
 }
 

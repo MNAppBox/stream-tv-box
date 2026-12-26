@@ -9,6 +9,39 @@ class VpnFailure implements Exception {
   final bool transient;
 }
 
+class GeoRecheck {
+  static bool temporary(Object error) =>
+      error is TimeoutException ||
+      error is FormatException ||
+      error is VpnFailure &&
+          (error.transient ||
+              error.detail == 'HTTP 429' ||
+              error.detail == 'keine Länderkennung' ||
+              error.detail == 'ungültige Antwort');
+
+  static Future<void> run(
+    Future<void> Function() check, {
+    required bool Function() stillCurrent,
+    Duration delay = const Duration(milliseconds: 750),
+  }) async {
+    void guard() {
+      if (!stillCurrent()) throw const VpnFailure('Tunnel getrennt');
+    }
+
+    guard();
+    try {
+      await check();
+    } catch (error) {
+      guard();
+      if (!temporary(error)) rethrow;
+      await Future<void>.delayed(delay);
+      guard();
+      await check();
+    }
+    guard();
+  }
+}
+
 class VpnNetwork {
   static final feed = Uri.https('www.vpngate.net', '/api/iphone/');
   static final location = Uri.https('ipinfo.io', '/json');

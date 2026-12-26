@@ -95,8 +95,8 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Test German server selection
-        run: flutter test test/gate_test.dart test/de_provider_test.dart
+      - name: Test VPN and playback policies
+        run: flutter test
 
       - name: Restore signing key
         env:

@@ -47,6 +47,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
     private Player.Listener playbackListener;
     private AnalyticsListener analyticsListener;
     private boolean parked;
+    private long playerSeed;
     private final Runnable expirePark = this::release;
     private TextureRegistry.SurfaceTextureEntry texture;
     private Surface surface;
@@ -121,7 +122,9 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
                     result.error("INPUT", "Quelle fehlt", null);
                     return;
                 }
-                if (!parked || tunnel != network.longValue()) release();
+                if (!parked || tunnel != network.longValue()
+                        || initial.longValue() < playerSeed
+                        || Boolean.TRUE.equals(call.argument("freshEstimate"))) release();
                 if (tunnel != network.longValue()) {
                     clearPool();
                     tunnel = network.longValue();
@@ -166,15 +169,18 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         ensureClient();
         OkHttpDataSource.Factory http = new OkHttpDataSource.Factory(client)
                 .setUserAgent("StreamBoxTV/1.5 (Android)");
-        DefaultBandwidthMeter meter = new DefaultBandwidthMeter.Builder(context)
-                .setInitialBitrateEstimate(initial).build();
-        DefaultLoadControl buffers = new DefaultLoadControl.Builder()
-                .setBufferDurationsMs(12000, 30000, 450, 3000)
-                .setTargetBufferBytes(24 * 1024 * 1024).build();
-        ExoPlayer p = player != null ? player : new ExoPlayer.Builder(context, new DefaultRenderersFactory(context)
-                .setEnableDecoderFallback(true))
-                .setLoadControl(buffers).setBandwidthMeter(meter).build();
-        player = p;
+        if (player == null) {
+            DefaultBandwidthMeter meter = new DefaultBandwidthMeter.Builder(context)
+                    .setInitialBitrateEstimate(initial).build();
+            DefaultLoadControl buffers = new DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(12000, 30000, 450, 3000)
+                    .setTargetBufferBytes(24 * 1024 * 1024).build();
+            player = new ExoPlayer.Builder(context, new DefaultRenderersFactory(context)
+                    .setEnableDecoderFallback(true))
+                    .setLoadControl(buffers).setBandwidthMeter(meter).build();
+            playerSeed = initial;
+        }
+        final ExoPlayer p = player;
         p.setVideoSurface(surface);
         p.setAudioAttributes(AudioAttributes.DEFAULT, true);
         playbackListener = new Player.Listener() {
@@ -333,6 +339,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         screen(false);
         ExoPlayer old = player;
         player = null;
+        playerSeed = 0;
         warmup.cancel();
         if (client != null) client.dispatcher().cancelAll();
         try {

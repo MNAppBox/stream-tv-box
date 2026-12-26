@@ -11,6 +11,8 @@ import '../core/services/vpn_service.dart';
 import '../core/services/stream_speed.dart';
 import 'player_widgets.dart';
 
+part 'player_view.dart';
+
 class PlayerScreen extends StatefulWidget {
   const PlayerScreen({
     super.key,
@@ -18,9 +20,13 @@ class PlayerScreen extends StatefulWidget {
     required this.index,
     this.mediaStuck = false,
     this.onAlternateStarted,
+    this.onAlternateFailed,
+    this.onChannelSelected,
   });
   final bool mediaStuck;
   final ValueChanged<String>? onAlternateStarted;
+  final ValueChanged<String>? onAlternateFailed;
+  final ValueChanged<int>? onChannelSelected;
   bool isStuckSource(int current) => mediaStuck && current == index;
 
   final List<Channel> channels;
@@ -51,7 +57,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   final _watch = Stopwatch();
   final _fastStart = <String>{};
   String _elapsed = '';
-  bool _opened = false;
+  bool _opened = false, _returning = false;
   String get _key => widget.channels[_index].url;
 
   static const _fits = [BoxFit.contain, BoxFit.cover, BoxFit.fill];
@@ -103,7 +109,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
         _failTimer?.cancel();
         _watch.stop();
         _vpn.playbackStarted();
-        if (widget.isStuckSource(_index)) widget.onAlternateStarted?.call(_key);
+        if (_index == widget.index && !_changed) {
+          widget.onAlternateStarted?.call(_key);
+        }
         _elapsed =
             'Start: ${(_watch.elapsedMilliseconds / 1000).toStringAsFixed(1)} s';
         if (_low && !_changed && _quality != 'Standardqualität') {
@@ -141,7 +149,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   Future<void> _open() async {
-    if (_recovering || !_vpn.ready.value) return;
+    if (_recovering || _returning || !_vpn.ready.value) return;
     Library.watched(_key);
     _watch
       ..reset()
@@ -241,6 +249,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
       await _start();
       return;
     }
+    if (_index == widget.index && !_changed) {
+      widget.onAlternateFailed?.call(_key);
+    }
     setState(() {
       _loading = false;
       _failed = true;
@@ -259,18 +270,51 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _zap(int step) {
-    if (_recovering) return;
+    if (_recovering || _returning) return;
+    final next = (_index + step) % widget.channels.length;
+    if (next == _index) return;
     _zapTimer?.cancel();
-    _generation++;
+    final id = ++_generation;
     _switching = true;
     _failTimer?.cancel();
-    _index = (_index + step) % widget.channels.length;
+    final select = widget.onChannelSelected;
+    if (select != null) {
+      _returning = true;
+      unawaited(_handoff(next, id, select));
+      return;
+    }
+    _index = next;
     _info();
     _zapTimer = Timer(const Duration(milliseconds: 95), _open);
   }
 
+  Future<void> _handoff(int next, int id, ValueChanged<int> select) async {
+    setState(() {
+      _loading = true;
+      _failed = false;
+      _status = 'Senderwechsel …';
+    });
+    var handedOff = false;
+    try {
+      await _player.stop();
+      if (!mounted || id != _generation || !_vpn.ready.value) return;
+      select(next);
+      handedOff = true;
+    } catch (_) {
+      if (mounted && id == _generation) {
+        setState(() {
+          _loading = false;
+          _failed = true;
+          _status = 'Senderwechsel fehlgeschlagen · OK zum Wiederholen';
+        });
+      }
+    } finally {
+      if (!handedOff) _returning = false;
+    }
+  }
+
   void _select() {
-    if (_loading || _recovering) return;
+    if (_loading || _recovering || _returning) return;
     if (_failed) {
       _open();
     } else {
@@ -329,130 +373,5 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    return PopScope(
-      canPop: !_listOpen && !_menuOpen,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _closeList();
-      },
-      child: Scaffold(
-        backgroundColor: Colors.black,
-        body: Focus(
-          focusNode: _focus,
-          autofocus: true,
-          onKeyEvent: _onKey,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              Video(
-                key: ValueKey(_fit),
-                controller: _controller,
-                controls: NoVideoControls,
-                fit: _fits[_fit],
-              ),
-              if (_loading || _failed)
-                Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (_loading) const CircularProgressIndicator(),
-                      const SizedBox(height: 12),
-                      Text(_status, textAlign: TextAlign.center),
-                    ],
-                  ),
-                ),
-              if (_showInfo)
-                Positioned(
-                  left: 24,
-                  bottom: 24,
-                  child: Container(
-                    color: Colors.black87,
-                    padding: const EdgeInsets.all(12),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                      '${_index + 1}/${widget.channels.length}  '
-                      '${Library.favorites.contains(_key) ? '★ ' : ''}'
-                      '${widget.channels[_index].name}\n${_vpn.route} · $_elapsed',
-                      style: const TextStyle(fontSize: 20),
-                        ),
-                        NowNext(widget.channels[_index]),
-                        PlayerControls(buttons: [
-                          (Icons.skip_previous, 'Zurück', () => _zap(-1)),
-                          (Icons.play_arrow, 'Play / Pause', _select),
-                          (Icons.skip_next, 'Weiter', () => _zap(1)),
-                          (Icons.list, 'Senderliste', _openList),
-                        ]),
-                      ],
-                    ),
-                  ),
-                ),
-              if (_menuOpen)
-                Positioned(
-                  right: 48,
-                  top: 48,
-                  width: 320,
-                  child: Material(
-                    color: Colors.black87,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        ListTile(
-                          focusNode: _itemFocus,
-                          focusColor: Colors.blue.shade700,
-                          leading: Icon(
-                            Library.favorites.contains(_key)
-                                ? Icons.star
-                                : Icons.star_border,
-                          ),
-                          title: Text(
-                            Library.favorites.contains(_key)
-                                ? 'Aus Favoriten entfernen'
-                                : 'Zu Favoriten',
-                          ),
-                          onTap: _favorite,
-                        ),
-                        ListTile(
-                          focusColor: Colors.blue.shade700,
-                          leading: const Icon(Icons.aspect_ratio),
-                          title: const Text('Bildformat'),
-                          onTap: _resize,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              if (_listOpen)
-                Positioned(
-                  left: 0,
-                  top: 0,
-                  bottom: 0,
-                  width: 320,
-                  child: Material(
-                    color: Colors.black87,
-                    child: ListView.builder(
-                      controller: _scroll,
-                      itemExtent: 56,
-                      itemCount: widget.channels.length,
-                      itemBuilder: (_, i) => ListTile(
-                        focusNode: i == _index ? _itemFocus : null,
-                        selected: i == _index,
-                        focusColor: Colors.blue.shade700,
-                        title: Text(
-                          '${i + 1}  ${widget.channels[i].name}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        onTap: () => _choose(i),
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => _buildView(context);
 }

@@ -35,13 +35,25 @@ extension _AdaptiveOverlay on _AdaptiveScreenState {
               ),
               const SizedBox(height: 8),
               NowNext(_channel),
-              PlayerControls(buttons: [
-                (Icons.skip_previous, 'Zurück', () => _zap(-1)),
-                (_paused ? Icons.play_arrow : Icons.pause, 'Play / Pause', _select),
-                (Icons.skip_next, 'Weiter', () => _zap(1)),
-                (Icons.list, 'Senderliste', _leave),
-                (Icons.swap_horiz, 'Alternativer Player', () { unawaited(_compatibility()); }),
-              ]),
+              PlayerControls(
+                buttons: [
+                  (Icons.skip_previous, 'Zurück', () => _zap(-1)),
+                  (
+                    _paused ? Icons.play_arrow : Icons.pause,
+                    'Play / Pause',
+                    _select,
+                  ),
+                  (Icons.skip_next, 'Weiter', () => _zap(1)),
+                  (Icons.list, 'Senderliste', _leave),
+                  (
+                    Icons.swap_horiz,
+                    'Alternativer Player',
+                    () {
+                      unawaited(_compatibility());
+                    },
+                  ),
+                ],
+              ),
               if (pending && _error.isEmpty && !_paused)
                 const Padding(
                   padding: EdgeInsets.all(8),
@@ -78,4 +90,69 @@ extension _AdaptiveOverlay on _AdaptiveScreenState {
       ),
     ),
   );
+}
+
+extension _AdaptiveView on _AdaptiveScreenState {
+  Widget _buildView(BuildContext context) {
+    if (_legacy) {
+      return PlayerScreen(
+        channels: [
+          for (var i = 0; i < widget.channels.length; i++)
+            if (i == _index) _channel else widget.channels[i],
+        ],
+        index: _index,
+        mediaStuck: _legacyMode == AlternateMode.low,
+        onChannelSelected: _fromLegacy,
+        onAlternateFailed: (url) {
+          if (mounted && _legacy && _legacyTunnel == _vpn.tunnelId) {
+            _AdaptiveScreenState._alternate.remove(_legacyTunnel, url);
+          }
+        },
+        onAlternateStarted: (url) {
+          final mode = _legacyMode;
+          if (!mounted ||
+              !_legacy ||
+              mode == null ||
+              url != _channel.url ||
+              !_vpn.ready.value ||
+              _legacyTunnel != _vpn.tunnelId)
+            return;
+          _AdaptiveScreenState._alternate.write(
+            _legacyTunnel,
+            url,
+            _AdaptiveScreenState._age.elapsedMilliseconds,
+            mode,
+          );
+        },
+      );
+    }
+    final pending = _moving || _waiting || _error.isNotEmpty;
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: Focus(
+        autofocus: true,
+        onKeyEvent: _key,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: _error.isEmpty ? _info : _select,
+          onDoubleTap: _select,
+          onLongPress: _compatibility,
+          onVerticalDragEnd: (d) => _zap((d.primaryVelocity ?? 0) < 0 ? 1 : -1),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (_texture != null && _frame)
+                Center(
+                  child: AspectRatio(
+                    aspectRatio: _ratio,
+                    child: Texture(textureId: _texture!),
+                  ),
+                ),
+              if (pending || _overlay || _paused) _details(pending),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
