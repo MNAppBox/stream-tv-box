@@ -12,7 +12,7 @@ extension _AdaptiveOverlay on _AdaptiveScreenState {
     String stamp(int ms) =>
         ms < 0 ? '–' : '${(ms / 1000).toStringAsFixed(2)} s';
     final vpn = '${_vpn.route} · ${_vpn.timings}';
-    return '$vpn\nListe ${stamp(_manifest)} · Abruf ${stamp(_media)}\nHLS · $transfer · $_segments Seg.$size\n'
+    return '$vpn\nPlayer ${stamp(_nativeSetup)} · Liste ${stamp(_manifest)} · Abruf ${stamp(_media)}\nHLS · $transfer · $_segments Seg.$size\n'
         'Puffer ${_buffer.toStringAsFixed(1)} s$elapsed$history';
   }
 
@@ -71,4 +71,3 @@ extension _AdaptiveOverlay on _AdaptiveScreenState {
     ),
   );
 }
-

@@ -44,6 +44,10 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   final _probe = TrackProbe();
   final _playback = PlaybackWindow();
   final _start = Stopwatch(), _stall = Stopwatch();
+  final _attempt = Stopwatch();
+  int _nativeSetup = -1;
+  int get _sinceMedia => _media < 0 ? -1 :
+      (_attempt.elapsedMilliseconds - _media).clamp(0, 1 << 30).toInt();
   late int _index = widget.index;
   final _sources = SourceFailover();
   Channel? _alternateSource;
@@ -88,6 +92,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     final old = _id;
     _id = 0;
     _texture = null;
+    _attempt.stop();
     return _command('stop', old);
   }
 
@@ -167,7 +172,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       _waiting = _overlay = true;
       _error = _elapsed = '';
       _height = _segments = 0;
-      _manifest = _media = -1;
+      _manifest = _media = _nativeSetup = -1;
       _rate = _buffer = 0;
       _ratio = 16 / 9;
     });
@@ -184,6 +189,9 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       }
     });
     try {
+      _attempt
+        ..reset()
+        ..start();
       final texture = await _bridge.invokeMethod<int>('open', {
         'id': id,
         'url': _channel.url,
@@ -260,6 +268,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       if (waiting && !_paused) _stall.start();
     }
     if (ratio.isFinite && ratio > 0) _ratio = ratio;
+    _nativeSetup = data['setup'] as int? ?? -1;
     _manifest = data['manifest'] as int? ?? -1;
     _media = data['media'] as int? ?? -1;
     _segments = data['segments'] as int;
@@ -283,7 +292,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       error: problem,
       rendered: _frame,
       segments: _segments,
-      sinceMediaMs: _media < 0 ? -1 : _stall.elapsedMilliseconds - _media,
+      sinceMediaMs: _sinceMedia,
       buffer: _buffer,
       busy: _changed || _retry.used || !_vpn.ready.value,
     )) {
@@ -297,7 +306,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       waitingMs: _stall.elapsedMilliseconds,
       segments: _segments,
       bufferMs: (_buffer * 1000).round(),
-      sinceMediaMs: _media < 0 ? null : _stall.elapsedMilliseconds - _media,
+      sinceMediaMs: _media < 0 ? null : _sinceMedia,
       canSwitch: !_changed && _vpn.canChange,
       repeatedStalls: _stalls.repeated(
         _clock.elapsedMilliseconds,
@@ -413,11 +422,11 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       _frame = _paused = false;
       _elapsed = _error = '';
       _segments = _height = 0;
-      _manifest = _media = -1;
+      _manifest = _media = _nativeSetup = -1;
       _rate = _buffer = 0;
     });
     _retry.reset();
-    _zapTimer = Timer(const Duration(milliseconds: 100), _open);
+    _zapTimer = Timer(const Duration(milliseconds: 60), _open);
   }
 
   void _select() {
@@ -526,4 +535,3 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     );
   }
 }
-

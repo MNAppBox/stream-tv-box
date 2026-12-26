@@ -47,7 +47,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
     private TextureRegistry.SurfaceTextureEntry texture;
     private Surface surface;
     private OkHttpClient client;
-    private long session, tunnel, opened, manifestMs, mediaMs;
+    private long session, tunnel, opened, manifestMs, mediaMs, setupMs;
     private final OriginWarmup warmup = new OriginWarmup();
 
     private void ensureClient() {
@@ -145,7 +145,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
     private void open(long id, String url, long initial, boolean inspectTracks) {
         session = id;
         opened = SystemClock.elapsedRealtime();
-        manifestMs = mediaMs = -1;
+        manifestMs = mediaMs = setupMs = -1;
         frame = false;
         segments = height = 0;
         ratio = 16.0 / 9;
@@ -221,6 +221,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
                 .setLoadErrorHandlingPolicy(new PlaylistPolicy())
                 .setAllowChunklessPreparation(!inspectTracks)
                 .createMediaSource(MediaItem.fromUri(url)));
+        setupMs = SystemClock.elapsedRealtime() - opened;
         p.prepare();
         p.play();
         screen(true);
@@ -271,6 +272,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         if (player == null) return;
         Map<String, Object> status = new HashMap<>();
         status.put("id", session);
+        status.put("setup", setupMs);
         status.put("manifest", manifestMs);
         status.put("media", mediaMs);
         status.put("frame", frame);
