@@ -129,6 +129,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   ({List<Channel> items, int index})? _pending;
   bool _previewing = false;
+  bool _holdLogos = false;
+
+  void _resumeLogos() {
+    if (mounted && _holdLogos) setState(() => _holdLogos = false);
+  }
 
   Future<void> _preview() async {
     final id = _revision;
@@ -147,13 +152,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (_previewing) setState(() => _pending = (items: items, index: index));
       return;
     }
-    if (ModalRoute.of(context)?.isCurrent != true) return;
+    if (ModalRoute.of(context)?.isCurrent != true) {
+      _resumeLogos();
+      return;
+    }
     _cancelWarm();
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => AdaptiveScreen(channels: items, index: index),
-      ),
-    );
+    Navigator.of(context)
+        .push(
+          MaterialPageRoute<void>(
+            builder: (_) => AdaptiveScreen(channels: items, index: index),
+          ),
+        )
+        .whenComplete(_resumeLogos);
   }
 
   void _markEntry() {
@@ -169,6 +179,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _markEntry();
         final pending = _pending;
         setState(() {
+          _holdLogos = pending != null;
           _previewing = false;
           _pending = null;
         });
@@ -179,6 +190,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 WidgetsBinding.instance.lifecycleState ==
                     AppLifecycleState.resumed) {
               _select(pending.items, pending.index);
+            } else {
+              _resumeLogos();
             }
           });
         }
@@ -458,7 +471,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Widget _logo(String? url) {
     const fallback = Icon(Icons.tv, size: 48);
-    if (!_vpn.ready.value || url == null || url.isEmpty) return fallback;
+    if (_holdLogos || !_vpn.ready.value || url == null || url.isEmpty)
+      return fallback;
     return Image.network(
       url,
       cacheWidth: 160,

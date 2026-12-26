@@ -47,6 +47,49 @@ class StartupRetry {
   }
 }
 
+// Inspect tracks from media samples only after a stalled fast preparation.
+// A successful first frame is required before reusing this mode.
+class TrackProbe {
+  final _success = <(int, String), int>{};
+  bool active = false;
+  bool recovering = false;
+  bool expired(int ms, double buffer, bool rendered, String error) =>
+      recovering && !rendered && buffer == 0 && error.isEmpty && ms >= 6000;
+  void select(int tunnel, String url, int now) {
+    _success.removeWhere((k, until) => k.$1 != tunnel || until <= now);
+    recovering = false;
+    active = _success.containsKey((tunnel, url));
+  }
+
+  bool start({
+    required String error,
+    required bool rendered,
+    required int segments,
+    required int sinceMediaMs,
+    required double buffer,
+    required bool busy,
+  }) {
+    if (active ||
+        busy ||
+        error.isNotEmpty ||
+        rendered ||
+        segments < 3 ||
+        sinceMediaMs < 4000 ||
+        buffer != 0)
+      return false;
+    active = recovering = true;
+    return true;
+  }
+
+  void remember(int tunnel, String url, int now) {
+    if (!active) return;
+    recovering = false;
+    _success.remove((tunnel, url));
+    if (_success.length >= 24) _success.remove(_success.keys.first);
+    _success[(tunnel, url)] = now + 600000;
+  }
+}
+
 class LiveHealth {
   static bool handles(String url) {
     try {

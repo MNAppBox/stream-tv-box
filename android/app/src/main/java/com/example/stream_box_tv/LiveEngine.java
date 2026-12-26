@@ -122,7 +122,8 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
                     clearPool();
                     tunnel = network.longValue();
                 }
-                open(id.longValue(), url, initial.longValue());
+                open(id.longValue(), url, initial.longValue(),
+                        Boolean.TRUE.equals(call.argument("inspectTracks")));
                 result.success(texture.id());
                 return;
             }
@@ -141,7 +142,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         }
     }
 
-    private void open(long id, String url, long initial) {
+    private void open(long id, String url, long initial, boolean inspectTracks) {
         session = id;
         opened = SystemClock.elapsedRealtime();
         manifestMs = mediaMs = -1;
@@ -218,7 +219,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         });
         p.setMediaSource(new HlsMediaSource.Factory(http)
                 .setLoadErrorHandlingPolicy(new PlaylistPolicy())
-                .setAllowChunklessPreparation(true)
+                .setAllowChunklessPreparation(!inspectTracks)
                 .createMediaSource(MediaItem.fromUri(url)));
         p.prepare();
         p.play();

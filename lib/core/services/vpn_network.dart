@@ -56,7 +56,7 @@ class VpnNetwork {
     Future<String> Function() request, {
     Future<String> Function()? fallback,
     void Function(String)? onProvider,
-    Duration delay = const Duration(milliseconds: 600),
+    Duration delay = const Duration(milliseconds: 180),
     Duration deadline = const Duration(milliseconds: 3800),
   }) async {
     final result = Completer<String>();

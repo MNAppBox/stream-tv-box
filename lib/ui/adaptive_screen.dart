@@ -38,6 +38,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   final _clock = Stopwatch()..start();
   final _stalls = StallWindow();
   final _retry = StartupRetry();
+  final _probe = TrackProbe();
   final _playback = PlaybackWindow();
   final _start = Stopwatch(), _stall = Stopwatch();
   late int _index = widget.index;
@@ -143,6 +144,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
         ..start();
     }
     if (!resume) {
+      _probe.select(_vpn.tunnelId, _channel.url, now);
       _changed = false;
       _retry.reset();
     }
@@ -176,6 +178,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       final texture = await _bridge.invokeMethod<int>('open', {
         'id': id,
         'url': _channel.url,
+        'inspectTracks': _probe.active,
         'tunnel': _vpn.tunnelId,
         'initial': _history.seed(
           _keyId,
@@ -220,8 +223,9 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     if (first) {
       _frame = true;
       _vpn.playbackStarted();
+      _probe.remember(_vpn.tunnelId, _channel.url, _age.elapsedMilliseconds);
       _start.stop();
-      if (!_changed && !_retry.used) {
+      if (!_changed && !_retry.used && !_probe.active) {
         _history.record(
           _keyId,
           _age.elapsedMilliseconds,
@@ -266,6 +270,17 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
 
   Future<void> _recover(int id, String problem) async {
     if (!_current(id) || _moving || _background) return;
+    if (_probe.start(
+      error: problem,
+      rendered: _frame,
+      segments: _segments,
+      sinceMediaMs: _media < 0 ? -1 : _stall.elapsedMilliseconds - _media,
+      buffer: _buffer,
+      busy: _changed || _retry.used || !_vpn.ready.value,
+    )) {
+      await _open(resume: true);
+      return;
+    }
     var action = LiveHealth.decide(
       awaitingManifest: _manifest < 0 && _media < 0,
       error: problem,
@@ -280,8 +295,12 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
         _stall.elapsedMilliseconds,
       ),
     );
+    if (_probe.expired(_stall.elapsedMilliseconds, _buffer, _frame, problem)) {
+      action = LiveAction.compatibility;
+    }
     if (action == LiveAction.wait) return;
     if (_vpn.ready.value &&
+        !_probe.active &&
         _retry.take(
           error: problem,
           rendered: _frame,
@@ -290,8 +309,6 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
           waitingMs: _stall.elapsedMilliseconds,
           changedRoute: _changed,
         )) {
-      // _open invalidates the old session synchronously, then rechecks VPN.
-      // Keep total time to first frame across both attempts.
       await _open(resume: true);
       return;
     }
