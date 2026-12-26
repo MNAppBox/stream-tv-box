@@ -23,6 +23,14 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Cache downloaded Gradle dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: gradle-deps-v1-${{ runner.os }}-flutter-3.27.4-${{ hashFiles('android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties', 'pubspec.yaml', 'pubspec.lock') }}
+          restore-keys: |
+            gradle-deps-v1-${{ runner.os }}-flutter-3.27.4-
+
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
@@ -98,7 +106,27 @@ jobs:
       - name: Build Release APK
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-        run: flutter build apk --release
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp "$RUNNER_TEMP/gradle-release.XXXXXX")"
+          trap 'rm -f "$log"' EXIT
+          for wait_seconds in 0 60 180; do
+            if (( wait_seconds > 0 )); then
+              echo "::warning::Maven Central HTTP 429. Retrying in $wait_seconds seconds."
+              sleep "$wait_seconds"
+            fi
+            if flutter build apk --release 2>&1 | tee "$log"; then
+              exit 0
+            else
+              status=$?
+            fi
+            if ! grep -Eq 'repo[.]maven[.]apache[.]org/maven2/.*Received status code 429([^0-9]|$)' "$log"; then
+              exit "$status"
+            fi
+          done
+          echo "::error::Maven Central is still limiting downloads. Retry this job later."
+          exit "$status"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
