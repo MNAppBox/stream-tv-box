@@ -160,7 +160,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     Navigator.of(context)
         .push(
           MaterialPageRoute<void>(
-            builder: (_) => AdaptiveScreen(channels: items, index: index),
+            builder: (_) => AdaptiveScreen(
+              channels: items, index: index, sourceCatalog: _channels,
+            ),
           ),
         )
         .whenComplete(_resumeLogos);
@@ -480,3 +482,4 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 }
+

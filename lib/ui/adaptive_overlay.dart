@@ -53,6 +53,7 @@ extension _AdaptiveOverlay on _AdaptiveScreenState {
                         : '$_error · OK zum Wiederholen',
                   ),
                 if (_paused) const Text('Pause · OK zum Fortsetzen'),
+                if (_sources.used) const Text('Alternative Senderquelle · 2/2'),
                 if (_probe.active) const Text('HLS · Spurprüfung'),
                 if (_retry.used) const Text('Automatischer Neuversuch · 2/2'),
                 Text(_metrics, textAlign: TextAlign.center),
@@ -70,3 +71,4 @@ extension _AdaptiveOverlay on _AdaptiveScreenState {
     ),
   );
 }
+

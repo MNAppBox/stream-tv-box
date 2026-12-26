@@ -5,6 +5,7 @@ class Channel {
     required this.url,
     this.group = 'General',
     this.logoUrl,
+    this.tvgId,
   });
 
   final String id;
@@ -12,6 +13,7 @@ class Channel {
   final String url;
   final String group;
   final String? logoUrl;
+  final String? tvgId;
 
   factory Channel.fromJson(Map<String, dynamic> json) {
     return Channel(
@@ -20,6 +22,7 @@ class Channel {
       url: json['url'] as String? ?? '',
       group: json['group'] as String? ?? 'General',
       logoUrl: json['logoUrl'] as String?,
+      tvgId: json['tvgId'] as String?,
     );
   }
 
@@ -30,6 +33,8 @@ class Channel {
       'url': url,
       'group': group,
       'logoUrl': logoUrl,
+      'tvgId': tvgId,
     };
   }
 }
+

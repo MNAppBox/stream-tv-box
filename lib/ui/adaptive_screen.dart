@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../core/models/channel.dart';
 import '../core/services/live_health.dart';
+import '../core/services/source_failover.dart';
 import '../core/services/stream_speed.dart';
 import '../core/services/vpn_service.dart';
 import 'player_screen.dart';
@@ -16,9 +17,11 @@ class AdaptiveScreen extends StatefulWidget {
     super.key,
     required this.channels,
     required this.index,
+    this.sourceCatalog,
   });
   final List<Channel> channels;
   final int index;
+  final List<Channel>? sourceCatalog;
 
   @override
   State<AdaptiveScreen> createState() => _AdaptiveScreenState();
@@ -42,7 +45,9 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   final _playback = PlaybackWindow();
   final _start = Stopwatch(), _stall = Stopwatch();
   late int _index = widget.index;
-  Channel get _channel => widget.channels[_index];
+  final _sources = SourceFailover();
+  Channel? _alternateSource;
+  Channel get _channel => _alternateSource ?? widget.channels[_index];
   Timer? _infoTimer, _zapTimer, _deadline;
   int _id = 0, _segments = 0, _height = 0;
   int? _texture;
@@ -121,6 +126,10 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     if (!_vpn.ready.value) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _leave());
       return;
+    }
+    if (!resume) {
+      _sources.reset();
+      _alternateSource = null;
     }
     _mediaStuck = false;
     final now = _age.elapsedMilliseconds;
@@ -312,6 +321,21 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       await _open(resume: true);
       return;
     }
+    final alternative = _vpn.ready.value
+        ? _sources.take(
+            selected: _channel,
+            catalog: widget.sourceCatalog ?? widget.channels,
+            action: action,
+            error: problem,
+            rendered: _frame,
+          )
+        : null;
+    if (alternative != null) {
+      _alternateSource = alternative;
+      _probe.select(_vpn.tunnelId, alternative.url, _age.elapsedMilliseconds);
+      await _open(resume: true);
+      return;
+    }
     if (action == LiveAction.compatibility) {
       _mediaStuck = !_frame && _segments > 0 && problem.isEmpty;
       await _compatibility();
@@ -383,6 +407,8 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     unawaited(_stop());
     setState(() {
       _index = (_index + delta) % widget.channels.length;
+      _alternateSource = null;
+      _sources.reset();
       _overlay = _waiting = true;
       _frame = _paused = false;
       _elapsed = _error = '';
@@ -453,7 +479,10 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   Widget build(BuildContext context) {
     if (_legacy) {
       return PlayerScreen(
-        channels: widget.channels,
+        channels: [
+          for (var i = 0; i < widget.channels.length; i++)
+            if (i == _index) _channel else widget.channels[i],
+        ],
         index: _index,
         mediaStuck: _mediaStuck,
         onAlternateStarted: (url) {
@@ -497,3 +526,4 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     );
   }
 }
+

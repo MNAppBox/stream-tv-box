@@ -95,6 +95,7 @@ class PlaylistService {
     String? pendingName;
     String? pendingGroup;
     String? pendingLogo;
+    String? pendingTvgId;
 
     for (final rawLine in lines) {
       final line = rawLine.trim();
@@ -105,6 +106,7 @@ class PlaylistService {
       if (line.startsWith('#EXTINF:')) {
         pendingGroup = _extractAttribute(line, 'group-title') ?? 'General';
         pendingLogo = _extractAttribute(line, 'tvg-logo');
+        pendingTvgId = _extractAttribute(line, 'tvg-id');
         final commaIndex = line.lastIndexOf(',');
         pendingName = commaIndex != -1
             ? line.substring(commaIndex + 1).trim()
@@ -124,12 +126,14 @@ class PlaylistService {
           url: line,
           group: pendingGroup ?? 'General',
           logoUrl: pendingLogo,
+          tvgId: pendingTvgId,
         ),
       );
 
       pendingName = null;
       pendingGroup = null;
       pendingLogo = null;
+      pendingTvgId = null;
     }
 
     return channels;
@@ -140,3 +144,4 @@ class PlaylistService {
     return match?.group(1);
   }
 }
+
