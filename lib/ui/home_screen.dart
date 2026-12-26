@@ -1,4 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../core/services/live_health.dart';
 
 import '../core/models/channel.dart';
 import '../core/services/playlist_service.dart';
@@ -13,7 +18,90 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+  static const _bridge = MethodChannel('stream_box_tv/live15');
+  final _warm = WarmSelection();
+  Channel? _highlighted;
+  bool _primed = false;
+  int _lastNavigation = -10000;
+  final _navigationClock = Stopwatch()..start();
+
+  // Ignore autofocus, scrolling and touch. Only explicit D-pad navigation
+  // may prepare a connection to a highlighted channel.
+  KeyEventResult _navigation(FocusNode node, KeyEvent event) {
+    if (event is! KeyUpEvent &&
+        const [
+          LogicalKeyboardKey.arrowDown,
+          LogicalKeyboardKey.arrowUp,
+          LogicalKeyboardKey.arrowLeft,
+          LogicalKeyboardKey.arrowRight,
+        ].contains(event.logicalKey)) {
+      _lastNavigation = _navigationClock.elapsedMilliseconds;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  void _highlight(Channel channel, bool focused) {
+    if (!focused) {
+      if (_highlighted == channel) _cancelWarm(keepNavigation: true);
+      return;
+    }
+    _cancelWarm(keepNavigation: true);
+    _highlighted = channel;
+    if (!_vpn.ready.value ||
+        !_canWarm() ||
+        _navigationClock.elapsedMilliseconds - _lastNavigation > 450 ||
+        !LiveHealth.handles(channel.url))
+      return;
+    final tunnel = _vpn.tunnelId;
+    _warm.schedule(channel.url, (origin) async {
+      try {
+        await _vpn.verify();
+        if (_highlighted != channel ||
+            !_canWarm() ||
+            !_vpn.ready.value ||
+            tunnel != _vpn.tunnelId)
+          return;
+        _primed = true;
+        await _bridge.invokeMethod<void>('warm', {
+          'origin': origin,
+          'tunnel': tunnel,
+        });
+      } catch (_) {
+        // Preparing a connection is optional.
+      }
+    });
+  }
+
+  bool _canWarm() =>
+      mounted &&
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
+      ModalRoute.of(context)?.isCurrent == true;
+
+  void _cancelWarm({bool reset = false, bool keepNavigation = false}) {
+    _highlighted = null;
+    if (!keepNavigation) _lastNavigation = -10000;
+    if (reset) {
+      _warm.clear();
+    } else {
+      _warm.cancelPending();
+    }
+    if (!_primed) return;
+    _primed = false;
+    unawaited(_cancelNative());
+  }
+
+  Future<void> _cancelNative() async {
+    try {
+      await _bridge.invokeMethod<void>('cancelWarm');
+    } catch (_) {}
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) _cancelWarm();
+  }
+
   static const _all = 'Alle';
   var _playlist = PlaylistService();
   final _login = Stopwatch()..start();
@@ -29,6 +117,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _vpn.ready.addListener(_changed);
     if (_vpn.ready.value) {
       _load();
@@ -59,6 +148,7 @@ class _HomeScreenState extends State<HomeScreen> {
       return;
     }
     if (ModalRoute.of(context)?.isCurrent != true) return;
+    _cancelWarm();
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => AdaptiveScreen(channels: items, index: index),
@@ -96,6 +186,7 @@ class _HomeScreenState extends State<HomeScreen> {
         _load();
       }
     } else {
+      _cancelWarm(reset: true);
       _revision++;
       _playlist.close();
       _playlist = PlaylistService();
@@ -109,6 +200,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _cancelWarm(reset: true);
     _vpn.ready.removeListener(_changed);
     _playlist.close();
     super.dispose();
@@ -320,41 +413,46 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _grid(List<Channel> shown) {
     if (shown.isEmpty) return const Center(child: Text('Keine Sender'));
-    return GridView.builder(
-      padding: const EdgeInsets.all(12),
-      cacheExtent: 0,
-      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: 180,
-        mainAxisSpacing: 10,
-        crossAxisSpacing: 10,
-      ),
-      itemCount: shown.length,
-      itemBuilder: (context, i) {
-        final channel = shown[i];
-        return Card(
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            autofocus: i == 0,
-            focusColor: Colors.blue.shade700,
-            onTap: () => _select(shown, i),
-            child: Padding(
-              padding: const EdgeInsets.all(8),
-              child: Column(
-                children: [
-                  Expanded(child: _logo(channel.logoUrl)),
-                  const SizedBox(height: 6),
-                  Text(
-                    channel.name,
-                    maxLines: 2,
-                    textAlign: TextAlign.center,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
+    return Focus(
+      canRequestFocus: false,
+      onKeyEvent: _navigation,
+      child: GridView.builder(
+        padding: const EdgeInsets.all(12),
+        cacheExtent: 0,
+        gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+          maxCrossAxisExtent: 180,
+          mainAxisSpacing: 10,
+          crossAxisSpacing: 10,
+        ),
+        itemCount: shown.length,
+        itemBuilder: (context, i) {
+          final channel = shown[i];
+          return Card(
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              autofocus: i == 0,
+              onFocusChange: (focused) => _highlight(channel, focused),
+              focusColor: Colors.blue.shade700,
+              onTap: () => _select(shown, i),
+              child: Padding(
+                padding: const EdgeInsets.all(8),
+                child: Column(
+                  children: [
+                    Expanded(child: _logo(channel.logoUrl)),
+                    const SizedBox(height: 6),
+                    Text(
+                      channel.name,
+                      maxLines: 2,
+                      textAlign: TextAlign.center,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
-        );
-      },
+          );
+        },
+      ),
     );
   }
 

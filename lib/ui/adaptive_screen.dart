@@ -9,6 +9,8 @@ import '../core/services/stream_speed.dart';
 import '../core/services/vpn_service.dart';
 import 'player_screen.dart';
 
+part 'adaptive_overlay.dart';
+
 class AdaptiveScreen extends StatefulWidget {
   const AdaptiveScreen({
     super.key,
@@ -35,6 +37,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   final _vpn = VpnService.instance;
   final _clock = Stopwatch()..start();
   final _stalls = StallWindow();
+  final _retry = StartupRetry();
   final _playback = PlaybackWindow();
   final _start = Stopwatch(), _stall = Stopwatch();
   late int _index = widget.index;
@@ -139,7 +142,10 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
         ..reset()
         ..start();
     }
-    if (!resume) _changed = false;
+    if (!resume) {
+      _changed = false;
+      _retry.reset();
+    }
     _stalls.clear();
     _playback.reset();
     _stall
@@ -215,7 +221,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       _frame = true;
       _vpn.playbackStarted();
       _start.stop();
-      if (!_changed) {
+      if (!_changed && !_retry.used) {
         _history.record(
           _keyId,
           _age.elapsedMilliseconds,
@@ -275,6 +281,20 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       ),
     );
     if (action == LiveAction.wait) return;
+    if (_vpn.ready.value &&
+        _retry.take(
+          error: problem,
+          rendered: _frame,
+          segments: _segments,
+          noPlaylist: _manifest < 0 && _media < 0,
+          waitingMs: _stall.elapsedMilliseconds,
+          changedRoute: _changed,
+        )) {
+      // _open invalidates the old session synchronously, then rechecks VPN.
+      // Keep total time to first frame across both attempts.
+      await _open(resume: true);
+      return;
+    }
     if (action == LiveAction.compatibility) {
       _mediaStuck = !_frame && _segments > 0 && problem.isEmpty;
       await _compatibility();
@@ -353,6 +373,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       _manifest = _media = -1;
       _rate = _buffer = 0;
     });
+    _retry.reset();
     _zapTimer = Timer(const Duration(milliseconds: 100), _open);
   }
 
@@ -411,21 +432,6 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     super.dispose();
   }
 
-  String get _metrics {
-    final transfer = _segments > 0 ? '${_rate.toStringAsFixed(1)} Mbit/s' : '–';
-    final size = _height > 0 ? ' · ${_height}p' : '';
-    final elapsed = _elapsed.isEmpty ? '' : ' · $_elapsed';
-    final known = _vpn.recentHls;
-    final history = known == null
-        ? ''
-        : '\nHLS-Verlauf · ${known.toStringAsFixed(1)} Mbit/s';
-    String stamp(int ms) =>
-        ms < 0 ? '–' : '${(ms / 1000).toStringAsFixed(2)} s';
-    final vpn = '${_vpn.route} · ${_vpn.timings}';
-    return '$vpn\nListe ${stamp(_manifest)} · Abruf ${stamp(_media)}\nHLS · $transfer · $_segments Seg.$size\n'
-        'Puffer ${_buffer.toStringAsFixed(1)} s$elapsed$history';
-  }
-
   @override
   Widget build(BuildContext context) {
     if (_legacy) {
@@ -466,61 +472,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
                     child: Texture(textureId: _texture!),
                   ),
                 ),
-              if (pending || _overlay || _paused)
-                SafeArea(
-                  child: Align(
-                    alignment: pending
-                        ? Alignment.center
-                        : Alignment.bottomLeft,
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(14),
-                      child: Container(
-                        color: Colors.black87,
-                        padding: const EdgeInsets.all(14),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              '${_index + 1}/${widget.channels.length}  ${_channel.name}',
-                              textAlign: TextAlign.center,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            const SizedBox(height: 8),
-                            if (pending && _error.isEmpty && !_paused)
-                              const Padding(
-                                padding: EdgeInsets.all(8),
-                                child: CircularProgressIndicator(),
-                              ),
-                            if (_moving)
-                              ValueListenableBuilder<String>(
-                                valueListenable: _vpn.message,
-                                builder: (_, msg, child) =>
-                                    Text(msg, textAlign: TextAlign.center),
-                              )
-                            else ...[
-                              if (_error.isNotEmpty)
-                                Text(
-                                  _error == 'HTTP 403'
-                                      ? 'HTTP 403 · Zugriff verweigert · OK zum Wiederholen'
-                                      : '$_error · OK zum Wiederholen',
-                                ),
-                              if (_paused)
-                                const Text('Pause · OK zum Fortsetzen'),
-                              Text(_metrics, textAlign: TextAlign.center),
-                              if (pending)
-                                const Text(
-                                  '← / lange drücken · Alternativer Player',
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(fontSize: 12),
-                                ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
+              if (pending || _overlay || _paused) _details(pending),
             ],
           ),
         ),

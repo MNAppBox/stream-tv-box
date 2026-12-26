@@ -24,6 +24,29 @@ class SourceFailures {
   }
 }
 
+// A local retry is scoped to one explicit channel selection. A resume,
+// late event or VPN change does not create an extra attempt.
+class StartupRetry {
+  bool _used = false;
+  bool get used => _used;
+  void reset() => _used = false;
+
+  bool take({
+    required String error,
+    required bool rendered,
+    required int segments,
+    required bool noPlaylist,
+    required int waitingMs,
+    required bool changedRoute,
+  }) {
+    if (_used || rendered || segments != 0 || changedRoute) return false;
+    final timeout = error.isEmpty && noPlaylist && waitingMs >= 8000;
+    if (!timeout && error != 'Netzwerk') return false;
+    _used = true;
+    return true;
+  }
+}
+
 class LiveHealth {
   static bool handles(String url) {
     try {
@@ -167,8 +190,10 @@ class WarmSelection {
     });
   }
 
+  void cancelPending() => _timer?.cancel();
+
   void clear() {
-    _timer?.cancel();
+    cancelPending();
     _recent.clear();
   }
 }
