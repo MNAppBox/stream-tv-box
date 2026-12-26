@@ -101,6 +101,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if (mounted && !_switching && p > Duration.zero && _loading) {
         _failTimer?.cancel();
         _watch.stop();
+        _vpn.playbackStarted();
         if (widget.isStuckSource(_index)) widget.onAlternateStarted?.call(_key);
         _elapsed =
             'Start: ${(_watch.elapsedMilliseconds / 1000).toStringAsFixed(1)} s';
@@ -206,7 +207,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _failTimer?.cancel();
     ++_generation;
     _switching = true;
-    final blocked = _error.startsWith('HTTP 4') || _error == 'Decoderfehler';
+    final blocked = _error.startsWith('HTTP ') || _error == 'Decoderfehler';
     if (!blocked && !_low && _quality.startsWith('HLS-Ziel')) {
       _low = true;
       await _start();
@@ -215,7 +216,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (!blocked &&
         !_changed &&
         !widget.isStuckSource(_index) &&
-        _vpn.canChange) {
+        _vpn.canChange &&
+        _vpn.confirmSourceFailure(_key)) {
       _changed = true;
       _low = true;
       _recovering = true;

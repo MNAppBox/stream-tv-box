@@ -213,6 +213,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
         _paused;
     if (first) {
       _frame = true;
+      _vpn.playbackStarted();
       _start.stop();
       if (!_changed) {
         _history.record(
@@ -259,7 +260,8 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
 
   Future<void> _recover(int id, String problem) async {
     if (!_current(id) || _moving || _background) return;
-    final action = LiveHealth.decide(
+    var action = LiveHealth.decide(
+      awaitingManifest: _manifest < 0 && _media < 0,
       error: problem,
       rendered: _frame,
       waitingMs: _stall.elapsedMilliseconds,
@@ -278,13 +280,22 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       await _compatibility();
       return;
     }
+    if (action == LiveAction.switchRoute &&
+        !_frame &&
+        !_vpn.confirmSourceFailure(_channel.url)) {
+      action = LiveAction.stop;
+    }
     if (action == LiveAction.stop) {
       unawaited(_stop());
       setState(() {
         _waiting = false;
         _error = problem.isNotEmpty
             ? problem
-            : (_frame ? 'Wiedergabe unterbrochen' : 'Kein Videosegment');
+            : (_frame
+                  ? 'Wiedergabe unterbrochen'
+                  : _manifest < 0
+                  ? 'Senderliste nicht erreichbar'
+                  : 'Kein Videosegment');
       });
       return;
     }

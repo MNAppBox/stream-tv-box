@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:openvpn_flutter/openvpn_flutter.dart';
 
 import 'de_provider.dart';
+import 'live_health.dart';
 import 'stream_speed.dart';
 import 'vpn_network.dart';
 
@@ -16,6 +17,13 @@ class VpnService {
   VpnService._();
 
   final _vpn = OpenVPN();
+  final _failures = SourceFailures();
+  final _clock = Stopwatch()..start();
+  void playbackStarted() => _failures.clear();
+  bool confirmSourceFailure(String url) =>
+      ready.value &&
+      !_busy &&
+      _failures.confirm(url, _clock.elapsedMilliseconds);
   final ready = ValueNotifier(false);
   final message = ValueNotifier('VPN wird vorbereitet …');
   bool _busy = false, _enabled = true, _initialized = false;
@@ -135,9 +143,7 @@ class VpnService {
   Future<void> _check() async {
     if (!_vpn.currentStage.isConnected)
       throw const VpnFailure('Tunnel getrennt');
-    final code = VpnNetwork.country(
-      await VpnNetwork.fetch(VpnNetwork.location),
-    );
+    final code = await VpnNetwork.locate();
     if (!_vpn.currentStage.isConnected)
       throw const VpnFailure('Tunnel getrennt');
     if (code != 'DE') throw VpnFailure('Standort $code statt DE');
@@ -192,6 +198,7 @@ class VpnService {
   }
 
   void _accept(DeServer server) {
+    _failures.clear();
     _tunnelId = DateTime.now().microsecondsSinceEpoch;
     _elapsed.stop();
     vpnTime = '${_seconds(_elapsed.elapsedMilliseconds)} s';

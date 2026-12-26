@@ -1,5 +1,26 @@
 enum LiveAction { wait, switchRoute, compatibility, stop }
 
+// Retain only the first failed host in memory. A successful start clears it.
+class SourceFailures {
+  String? _host;
+  int _when = 0;
+  void clear() => _host = null;
+
+  bool confirm(String url, int nowMs) {
+    final host = Uri.tryParse(url)?.host.toLowerCase();
+    if (host == null || host.isEmpty) return false;
+    final age = nowMs - _when;
+    if (_host == null || age < 0 || age > 60000) {
+      _host = host;
+      _when = nowMs;
+      return false;
+    }
+    if (_host == host) return false;
+    clear();
+    return true;
+  }
+}
+
 class LiveHealth {
   static bool handles(String url) {
     try {
@@ -48,6 +69,7 @@ class LiveHealth {
     bool repeatedStalls = false,
     int? bufferMs,
     int? sinceMediaMs,
+    bool awaitingManifest = false,
   }) {
     if (error.startsWith('HTTP 4') ||
         error.startsWith('HTTP 5') ||
@@ -70,6 +92,9 @@ class LiveHealth {
           bufferMs == 0 &&
           (sinceMediaMs ?? -1) >= 6000) {
         return LiveAction.compatibility;
+      }
+      if (!rendered && awaitingManifest && segments == 0 && waitingMs >= 8000) {
+        return canSwitch ? LiveAction.switchRoute : LiveAction.stop;
       }
       final limit = rendered ? 14000 : (segments > 0 ? 22000 : 16000);
       if (waitingMs < limit) return LiveAction.wait;

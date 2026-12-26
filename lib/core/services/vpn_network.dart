@@ -34,6 +34,52 @@ class VpnNetwork {
     return code;
   }
 
+  // Only a delayed or transient request gets one additional connection.
+  static Future<String> locate() async {
+    final active = <HttpClient>[];
+    try {
+      return await firstCountry(() => _once(location, active: active));
+    } finally {
+      for (final client in active) {
+        client.close(force: true);
+      }
+    }
+  }
+
+  static Future<String> firstCountry(
+    Future<String> Function() request, {
+    Duration delay = const Duration(milliseconds: 1250),
+  }) async {
+    final result = Completer<String>();
+    Timer? timer;
+    var launched = 0, failed = 0;
+    Future<void> start() async {
+      if (result.isCompleted || launched >= 2) return;
+      launched++;
+      try {
+        final body = await request();
+        if (!result.isCompleted) result.complete(country(body));
+      } catch (e, trace) {
+        if (result.isCompleted) return;
+        failed++;
+        if (e is! VpnFailure || !e.transient || failed == 2) {
+          result.completeError(e, trace);
+        } else if (launched == 1) {
+          timer?.cancel();
+          timer = Timer(const Duration(milliseconds: 200), start);
+        }
+      }
+    }
+
+    timer = Timer(delay, start);
+    unawaited(start());
+    try {
+      return await result.future;
+    } finally {
+      timer?.cancel();
+    }
+  }
+
   static Future<String> fetch(Uri uri) async {
     for (var n = 0; ; n++) {
       try {
@@ -47,7 +93,7 @@ class VpnNetwork {
     }
   }
 
-  static Future<String> _once(Uri uri) async {
+  static Future<String> _once(Uri uri, {List<HttpClient>? active}) async {
     final isFeed = uri == feed;
     final limit = isFeed
         ? 16 * 1024 * 1024
@@ -57,6 +103,7 @@ class VpnNetwork {
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 10)
       ..userAgent = 'StreamBoxTV/1.2 (Android)';
+    active?.add(client);
     try {
       return await (() async {
         var url = uri;
@@ -108,6 +155,7 @@ class VpnNetwork {
     } on FormatException {
       throw const VpnFailure('ungültige Antwort');
     } finally {
+      active?.remove(client);
       client.close(force: true);
     }
   }
