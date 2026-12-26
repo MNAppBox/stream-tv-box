@@ -19,8 +19,12 @@ extension _AdaptiveOverlay on _AdaptiveScreenState {
       frame: _nativeFrame,
       total: _start.elapsedMilliseconds,
     );
+    final profile = _initialSeed <= 0
+        ? ''
+        : '\nABR-Vorgabe ${(_initialSeed / 1000000).toStringAsFixed(2)} Mbit/s'
+              '${_resilient ? " · Stabiler Puffer" : ""}';
     return '$vpn\nPlayer ${stamp(_nativeSetup)} · Liste ${stamp(_manifest)} · Abruf ${stamp(_media)}\nHLS · $transfer · $_segments Seg.$size\n'
-        'Puffer ${_buffer.toStringAsFixed(1)} s$elapsed$history\n$phase';
+        'Puffer ${_buffer.toStringAsFixed(1)} s$elapsed$history$profile\n$phase';
   }
 
   Widget _details(bool pending) => SafeArea(

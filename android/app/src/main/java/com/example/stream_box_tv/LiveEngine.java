@@ -46,7 +46,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
     private ExoPlayer player;
     private Player.Listener playbackListener;
     private AnalyticsListener analyticsListener;
-    private boolean parked;
+    private boolean parked, playerResilient;
     private long playerSeed;
     private final Runnable expirePark = this::release;
     private TextureRegistry.SurfaceTextureEntry texture;
@@ -122,7 +122,9 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
                     result.error("INPUT", "Quelle fehlt", null);
                     return;
                 }
+                boolean resilient = Boolean.TRUE.equals(call.argument("resilient"));
                 if (!parked || tunnel != network.longValue()
+                        || resilient != playerResilient
                         || initial.longValue() < playerSeed
                         || Boolean.TRUE.equals(call.argument("freshEstimate"))) release();
                 if (tunnel != network.longValue()) {
@@ -130,7 +132,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
                     tunnel = network.longValue();
                 }
                 open(id.longValue(), url, initial.longValue(),
-                        Boolean.TRUE.equals(call.argument("inspectTracks")));
+                        Boolean.TRUE.equals(call.argument("inspectTracks")), resilient);
                 result.success(texture.id());
                 return;
             }
@@ -150,7 +152,8 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         }
     }
 
-    private void open(long id, String url, long initial, boolean inspectTracks) {
+    private void open(long id, String url, long initial, boolean inspectTracks,
+                      boolean resilient) {
         session = id;
         opened = SystemClock.elapsedRealtime();
         manifestMs = mediaMs = setupMs = frameMs = -1;
@@ -173,12 +176,14 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
             DefaultBandwidthMeter meter = new DefaultBandwidthMeter.Builder(context)
                     .setInitialBitrateEstimate(initial).build();
             DefaultLoadControl buffers = new DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(12000, 30000, 450, 3000)
+                    .setBufferDurationsMs(resilient ? 16000 : 12000, 30000, 450,
+                            resilient ? 4500 : 3000)
                     .setTargetBufferBytes(24 * 1024 * 1024).build();
             player = new ExoPlayer.Builder(context, new DefaultRenderersFactory(context)
                     .setEnableDecoderFallback(true))
                     .setLoadControl(buffers).setBandwidthMeter(meter).build();
             playerSeed = initial;
+            playerResilient = resilient;
         }
         final ExoPlayer p = player;
         p.setVideoSurface(surface);
@@ -344,6 +349,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         ExoPlayer old = player;
         player = null;
         playerSeed = 0;
+        playerResilient = false;
         warmup.cancel();
         if (client != null) client.dispatcher().cancelAll();
         try {

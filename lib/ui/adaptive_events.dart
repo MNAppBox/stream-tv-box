@@ -87,7 +87,25 @@ extension _AdaptiveEvents on _AdaptiveScreenState {
       _buffer,
       playing: _frame && !_waiting && !_paused && data['playing'] == true,
     );
-    if (observed != null) _vpn.recordPlayback(observed);
+    if (observed != null && _vpn.ready.value) {
+      _vpn.recordPlayback(observed);
+      _AdaptiveScreenState._channelPlayback.stable(
+        _vpn.tunnelId,
+        _channel.url,
+        _AdaptiveScreenState._age.elapsedMilliseconds,
+        observed,
+      );
+    }
+    if (_firstFrame.observe(
+      now: _clock.elapsedMilliseconds,
+      rendered: _frame,
+      active: _vpn.ready.value && !_paused,
+      segments: _segments,
+      bufferMs: (_buffer * 1000).round(),
+    )) {
+      await _recover(id, 'Bildstart');
+      return;
+    }
     final fault = _progress.observe(
       nowMs: _clock.elapsedMilliseconds,
       positionMs: data['positionMs'] as int?,

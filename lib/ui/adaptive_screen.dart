@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/models/channel.dart';
+import '../core/services/channel_playback.dart';
 import '../core/services/live_health.dart';
 import '../core/services/playback_recovery.dart';
 import '../core/services/source_failover.dart';
@@ -55,6 +56,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   static final _alternate = ChannelModeMemory<AlternateMode>();
   static final _trackHistory = ChannelModeMemory<bool>();
   static final _history = ChannelStart();
+  static final _channelPlayback = ChannelPlayback();
   static final _sourceHistory = SourceHistory();
   static final _age = Stopwatch()..start();
   int get _keyId => _channel.url.hashCode;
@@ -67,6 +69,9 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   int _probeTunnel = 0, _selectionRevision = 0;
   final _playback = PlaybackWindow();
   final _progress = PlaybackWatch();
+  final _firstFrame = FirstFrameWatch();
+  int _initialSeed = 0;
+  bool _resilient = false;
   final _runtime = PlaybackRecovery();
   final _reconnect = TunnelResume();
   bool _networkStopping = false;
@@ -121,6 +126,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
 
   Future<void> _stop({bool park = false, bool keepParked = false}) {
     _progress.reset();
+    _firstFrame.reset();
     _deadline?.cancel();
     _zapTimer?.cancel();
     _infoTimer?.cancel();
@@ -237,7 +243,8 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       _frame = _paused = false;
       _waiting = _overlay = true;
       _error = _elapsed = '';
-      _height = _segments = 0;
+      _height = _segments = _initialSeed = 0;
+      _resilient = false;
       _manifest = _media = _nativeSetup = _nativeFrame = -1;
       _rate = _buffer = 0;
       _ratio = 16 / 9;
@@ -265,14 +272,23 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
         ..reset()
         ..start();
       final normal = LiveHealth.initialEstimate(_vpn.recentHls);
-      final seed = _history.seed(_keyId, _age.elapsedMilliseconds, normal);
-      final initial = _runtime.estimate(seed);
+      final age = _age.elapsedMilliseconds;
+      final plan = _channelPlayback.plan(
+        _vpn.tunnelId,
+        _channel.url,
+        age,
+        normal,
+      );
+      final seed = _history.seed(_keyId, age, plan.seed);
+      final initial = _initialSeed = _runtime.estimate(seed);
+      _resilient = plan.resilient;
       final texture = await _bridge.invokeMethod<int>('open', {
         'id': id,
         'url': _channel.url,
         'inspectTracks': _probe.active,
         'tunnel': _vpn.tunnelId,
         'initial': initial,
+        'resilient': _resilient,
         'freshEstimate': initial < normal || _runtime.retried,
       });
       if (!_current(id)) {
@@ -339,7 +355,8 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       _frame = _paused = false;
       _waiting = _overlay = true;
       _error = _elapsed = '';
-      _segments = _height = 0;
+      _segments = _height = _initialSeed = 0;
+      _resilient = false;
       _manifest = _media = _nativeSetup = _nativeFrame = -1;
       _rate = _buffer = 0;
     });
@@ -371,7 +388,8 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       _overlay = _waiting = true;
       _frame = _paused = false;
       _elapsed = _error = '';
-      _segments = _height = 0;
+      _segments = _height = _initialSeed = 0;
+      _resilient = false;
       _manifest = _media = _nativeSetup = _nativeFrame = -1;
       _rate = _buffer = 0;
     });

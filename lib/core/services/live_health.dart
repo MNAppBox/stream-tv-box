@@ -175,6 +175,9 @@ class LiveHealth {
         error == 'VPN') {
       return LiveAction.stop;
     }
+    if (error == 'Bildstart') {
+      return rendered ? LiveAction.wait : LiveAction.compatibility;
+    }
     if (error == 'Decoder' || error == 'Format' || error == 'Player') {
       return LiveAction.compatibility;
     }

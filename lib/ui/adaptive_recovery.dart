@@ -15,8 +15,20 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
             (cause.isEmpty &&
                 _waiting &&
                 (repeated || _stall.elapsedMilliseconds >= 14000)));
+    final bufferTrouble =
+        runtimeFault && (problem == 'Puffer' || problem.isEmpty);
+    void rememberBuffering() {
+      if (!bufferTrouble || _paused || !_vpn.ready.value) return;
+      _AdaptiveScreenState._channelPlayback.buffering(
+        _vpn.tunnelId,
+        _channel.url,
+        _AdaptiveScreenState._age.elapsedMilliseconds,
+      );
+    }
+
     if (!_paused &&
         _runtime.take(transient: runtimeFault, connected: _vpn.ready.value)) {
+      rememberBuffering();
       _AdaptiveScreenState._sourceHistory.failed(
         _vpn.tunnelId,
         _primary,
@@ -53,6 +65,7 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
       action = LiveAction.compatibility;
     }
     if (action == LiveAction.wait) return;
+    rememberBuffering();
     if (_paused) action = LiveAction.stop;
     if (!_paused &&
         !_runtime.rendered &&
@@ -118,7 +131,10 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
       final mode =
           !_frame && (_segments > 0 || _probe.recovering) && problem.isEmpty
           ? AlternateMode.low
-          : !_frame && (problem == 'Decoder' || problem == 'Format')
+          : !_frame &&
+                (problem == 'Decoder' ||
+                    problem == 'Format' ||
+                    problem == 'Bildstart')
           ? AlternateMode.normal
           : null;
       await _compatibility(remember: mode);
