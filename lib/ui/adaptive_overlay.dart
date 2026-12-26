@@ -61,12 +61,23 @@ extension _AdaptiveOverlay on _AdaptiveScreenState {
                   ),
                 ],
               ),
-              if (pending && _error.isEmpty && !_paused)
+              if (pending && _error.isEmpty && (!_paused || _reconnect.pending))
                 const Padding(
                   padding: EdgeInsets.all(8),
                   child: CircularProgressIndicator(),
                 ),
-              if (_moving)
+              if (_reconnect.pending) ...[
+                const Text('VPN unterbrochen · Sender bleibt gewählt'),
+                ValueListenableBuilder<String>(
+                  valueListenable: _vpn.message,
+                  builder: (_, msg, child) =>
+                      Text(msg, textAlign: TextAlign.center),
+                ),
+                TextButton(
+                  onPressed: _retryConnection,
+                  child: const Text('Erneut versuchen'),
+                ),
+              ] else if (_moving)
                 ValueListenableBuilder<String>(
                   valueListenable: _vpn.message,
                   builder: (_, msg, child) =>
@@ -136,7 +147,8 @@ extension _AdaptiveView on _AdaptiveScreenState {
         },
       );
     }
-    final pending = _moving || _waiting || _error.isNotEmpty;
+    final pending =
+        _reconnect.pending || _moving || _waiting || _error.isNotEmpty;
     return Scaffold(
       backgroundColor: Colors.black,
       body: Focus(
@@ -144,7 +156,7 @@ extension _AdaptiveView on _AdaptiveScreenState {
         onKeyEvent: _key,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: _error.isEmpty ? _info : _select,
+          onTap: _error.isEmpty && !_reconnect.pending ? _info : _select,
           onDoubleTap: _select,
           onLongPress: _compatibility,
           onVerticalDragEnd: (d) => _zap((d.primaryVelocity ?? 0) < 0 ? 1 : -1),

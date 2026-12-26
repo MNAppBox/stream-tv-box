@@ -22,6 +22,8 @@ extension _PlayerView on _PlayerScreenState {
                 controls: NoVideoControls,
                 fit: _PlayerScreenState._fits[_fit],
               ),
+              if (_reconnect.pending || (_failed && !_opened))
+                const ColoredBox(color: Colors.black),
               if (_loading || _failed)
                 Center(
                   child: Column(
@@ -30,6 +32,17 @@ extension _PlayerView on _PlayerScreenState {
                       if (_loading) const CircularProgressIndicator(),
                       const SizedBox(height: 12),
                       Text(_status, textAlign: TextAlign.center),
+                      if (_reconnect.pending) ...[
+                        ValueListenableBuilder<String>(
+                          valueListenable: _vpn.message,
+                          builder: (_, msg, child) =>
+                              Text(msg, textAlign: TextAlign.center),
+                        ),
+                        TextButton(
+                          onPressed: _retryConnection,
+                          child: const Text('Erneut versuchen'),
+                        ),
+                      ],
                     ],
                   ),
                 ),

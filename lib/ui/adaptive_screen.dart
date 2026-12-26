@@ -8,6 +8,7 @@ import '../core/services/live_health.dart';
 import '../core/services/playback_recovery.dart';
 import '../core/services/source_failover.dart';
 import '../core/services/start_diagnostics.dart';
+import '../core/services/tunnel_resume.dart';
 import '../core/services/stream_speed.dart';
 import '../core/services/vpn_service.dart';
 import 'player_screen.dart';
@@ -16,6 +17,7 @@ import 'player_widgets.dart';
 part 'adaptive_overlay.dart';
 part 'adaptive_recovery.dart';
 part 'adaptive_events.dart';
+part 'adaptive_connection.dart';
 
 class AdaptiveScreen extends StatefulWidget {
   const AdaptiveScreen({
@@ -66,6 +68,8 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   final _playback = PlaybackWindow();
   final _progress = PlaybackWatch();
   final _runtime = PlaybackRecovery();
+  final _reconnect = TunnelResume();
+  bool _networkStopping = false;
   final _start = Stopwatch(), _stall = Stopwatch();
   final _attempt = Stopwatch(), _sourceStart = Stopwatch();
   int _nativeSetup = -1, _nativeFrame = -1;
@@ -141,12 +145,6 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     }
   }
 
-  void _connection() {
-    if (_legacy || _vpn.ready.value || !mounted) return;
-    unawaited(_stop());
-    if (!_moving) _leave();
-  }
-
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (!mounted) return;
@@ -161,9 +159,14 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       _sourceStart.stop();
       unawaited(_stop());
       setState(() {});
-    } else if (state == AppLifecycleState.resumed && _background) {
+    } else if (state == AppLifecycleState.resumed) {
+      final wasBackground = _background;
       _background = false;
-      if (_moving || _error.isNotEmpty) return;
+      if (_reconnect.pending) {
+        _resumeConnection();
+        return;
+      }
+      if (!wasBackground || _moving || _error.isNotEmpty) return;
       if (_paused) {
         setState(() {});
       } else {
@@ -173,9 +176,16 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   }
 
   Future<void> _open({bool resume = false}) async {
-    if (!mounted || _legacy || _moving || _background || _owner != this) return;
+    if (!mounted ||
+        _legacy ||
+        _moving ||
+        _background ||
+        _owner != this ||
+        _networkStopping ||
+        _reconnect.pending)
+      return;
     if (!_vpn.ready.value) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _leave());
+      _connection();
       return;
     }
     if (!resume) {
@@ -235,7 +245,13 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     try {
       await _vpn.verify();
     } catch (_) {
-      if (_current(id)) await _recover(id, 'VPN');
+      if (_current(id)) {
+        if (!_vpn.ready.value) {
+          _connection();
+        } else {
+          await _recover(id, 'VPN');
+        }
+      }
       return;
     }
     if (!_current(id) || !_vpn.ready.value) return;
@@ -277,7 +293,13 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   void _redraw(VoidCallback callback) => setState(callback);
 
   Future<void> _compatibility({AlternateMode? remember}) async {
-    if (_legacy || _moving || _background || !mounted) return;
+    if (_legacy ||
+        _moving ||
+        _background ||
+        !mounted ||
+        _reconnect.pending ||
+        !_vpn.ready.value)
+      return;
     final index = _index;
     final revision = _selectionRevision;
     final tunnel = _vpn.tunnelId;
@@ -335,7 +357,8 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   }
 
   void _zap(int delta) {
-    if (_moving || _legacy || widget.channels.length < 2) return;
+    if (_moving || _legacy || _reconnect.pending || widget.channels.length < 2)
+      return;
     _selectionRevision++;
     _start
       ..reset()
@@ -357,7 +380,12 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   }
 
   void _select() {
-    if (_moving || _legacy) return;
+    if (_legacy) return;
+    if (_reconnect.pending) {
+      _retryConnection();
+      return;
+    }
+    if (_moving) return;
     if (_error.isNotEmpty || (_paused && _id == 0)) {
       _start
         ..reset()

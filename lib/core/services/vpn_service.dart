@@ -94,6 +94,14 @@ class VpnService {
 
   Future<void> verify() async {
     if (!ready.value || !_vpn.currentStage.isConnected) {
+      // A caller may observe the disconnected stage before the plugin's
+      // stage event arrives. Invalidate the verified state immediately.
+      if (ready.value) {
+        // verify can be called from a widget's initState. Defer the
+        // notification until the current synchronous build has finished.
+        await Future<void>.value();
+        if (ready.value && !_vpn.currentStage.isConnected) _lost();
+      }
       throw 'VPN nicht verfügbar.';
     }
   }
@@ -210,7 +218,14 @@ class VpnService {
     message.value = '${server.label} · Standortprüfung …';
     final check = Stopwatch()..start();
     try {
-      await _check();
+      final generation = _connectionGeneration;
+      await GeoRecheck.run(
+        _check,
+        stillCurrent: () =>
+            _vpn.currentStage.isConnected &&
+            generation == _connectionGeneration,
+        delay: const Duration(milliseconds: 350),
+      );
     } catch (e) {
       throw VpnFailure('L01 · ${_reason(e)}');
     } finally {

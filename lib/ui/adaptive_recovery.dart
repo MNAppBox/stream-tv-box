@@ -160,9 +160,10 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
     } finally {
       _moving = false;
       if (mounted && _AdaptiveScreenState._owner == this) {
-        if (!_vpn.ready.value) {
-          _leave();
-        } else if (!_background) {
+        if (!_vpn.ready.value) _connection();
+        if (_reconnect.pending) {
+          _resumeConnection();
+        } else if (!_background && _vpn.ready.value) {
           unawaited(_open(resume: true));
         }
       }

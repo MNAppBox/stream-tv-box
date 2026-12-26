@@ -8,12 +8,14 @@ import 'package:media_kit_video/media_kit_video.dart';
 import '../core/models/channel.dart';
 import '../core/services/library.dart';
 import '../core/services/playback_recovery.dart';
+import '../core/services/tunnel_resume.dart';
 import '../core/services/vpn_service.dart';
 import '../core/services/stream_speed.dart';
 import 'player_widgets.dart';
 
 part 'player_view.dart';
 part 'player_runtime.dart';
+part 'player_connection.dart';
 
 class PlayerScreen extends StatefulWidget {
   const PlayerScreen({
@@ -50,6 +52,9 @@ class _PlayerScreenState extends State<PlayerScreen>
   final _runtimeClock = Stopwatch()..start();
   final _progress = PlaybackWatch();
   final _runtime = PlaybackRecovery();
+  final _reconnect = TunnelResume();
+  bool _networkStopping = false;
+  String _holdStatus = '';
   bool _foreground = true, _userPaused = false;
   int _lastIssueAt = -1;
   bool _showInfo = true;
@@ -116,7 +121,11 @@ class _PlayerScreenState extends State<PlayerScreen>
     _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
     _controller = VideoController(_player);
     _position = _player.stream.position.listen((p) {
-      if (mounted && !_switching && p > Duration.zero && _loading) {
+      if (mounted &&
+          !_switching &&
+          _vpn.ready.value &&
+          p > Duration.zero &&
+          _loading) {
         _failTimer?.cancel();
         _watch.stop();
         _vpn.playbackStarted();
@@ -172,23 +181,16 @@ class _PlayerScreenState extends State<PlayerScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _foreground = state == AppLifecycleState.resumed;
     _progress.reset();
-  }
-
-  void _connection() {
-    if (!mounted || _vpn.ready.value) return;
-    _generation++;
-    _progress.reset();
-    _switching = true;
-    _zapTimer?.cancel();
-    _failTimer?.cancel();
-    unawaited(_player.stop());
-    if (!_recovering && ModalRoute.of(context)?.isCurrent == true) {
-      Navigator.of(context).pop();
-    }
+    if (_foreground && _reconnect.pending) _resumeConnection();
   }
 
   Future<void> _open() async {
-    if (_recovering || _returning || !_vpn.ready.value) return;
+    if (!mounted ||
+        _recovering ||
+        _returning ||
+        _networkStopping ||
+        _reconnect.pending)
+      return;
     Library.watched(_key);
     _watch
       ..reset()
@@ -201,6 +203,11 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   Future<void> _start() async {
+    if (!mounted || _networkStopping || _reconnect.pending) return;
+    if (!_vpn.ready.value) {
+      _connection();
+      return;
+    }
     final id = ++_generation;
     _failTimer?.cancel();
     _switching = true;
@@ -220,7 +227,11 @@ class _PlayerScreenState extends State<PlayerScreen>
     });
     _info();
     try {
-      if (_opened) await _player.stop();
+      if (_opened) {
+        await _player.stop();
+        if (!mounted || id != _generation) return;
+        _opened = false;
+      }
       if (!mounted || id != _generation) return;
       // Preserve the master playlist, redirects and separate audio tracks.
       try {
@@ -277,6 +288,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       setState(() => _status = 'Anderer DE-Server wird geprüft …');
       try {
         await _player.stop();
+        _opened = false;
         if (!mounted) return;
         await _vpn.changeRoute();
       } catch (_) {
@@ -285,9 +297,9 @@ class _PlayerScreenState extends State<PlayerScreen>
         _recovering = false;
       }
       if (!mounted) return;
-      if (!_vpn.ready.value) {
-        if (ModalRoute.of(context)?.isCurrent == true)
-          Navigator.of(context).pop();
+      if (!_vpn.ready.value) _connection();
+      if (_reconnect.pending) {
+        _resumeConnection();
         return;
       }
       await _start();
@@ -307,7 +319,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   void _zap(int step) {
-    if (_recovering || _returning) return;
+    if (_recovering || _returning || _reconnect.pending) return;
     final next = (_index + step) % widget.channels.length;
     if (next == _index) return;
     _zapTimer?.cancel();
@@ -346,11 +358,18 @@ class _PlayerScreenState extends State<PlayerScreen>
         });
       }
     } finally {
-      if (!handedOff) _returning = false;
+      if (!handedOff) {
+        _returning = false;
+        if (mounted && _reconnect.pending) _resumeConnection();
+      }
     }
   }
 
   void _select() {
+    if (_reconnect.pending) {
+      _retryConnection();
+      return;
+    }
     if (_loading || _recovering || _returning) return;
     if (_failed) {
       _open();
