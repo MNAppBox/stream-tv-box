@@ -13,65 +13,71 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  static const _all = 'All';
+  static const _all = 'Alle';
   final _playlist = PlaylistService();
-  final _vpn = VpnService();
+  final _vpn = VpnService.instance;
 
   List<Channel> _channels = const [];
   String _category = _all;
   String _query = '';
   String? _error;
   bool _loading = true;
-  bool _vpnOn = false;
+  int _revision = 0;
 
   @override
   void initState() {
     super.initState();
-    _load();
+    _vpn.ready.addListener(_changed);
+    if (_vpn.ready.value) {
+      _load();
+    } else {
+      _vpn.retry();
+    }
+  }
+
+  void _changed() {
+    if (_vpn.ready.value) {
+      _load();
+    } else {
+      _revision++;
+      setState(() {
+        _channels = const [];
+        _loading = false;
+        _error = null;
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _vpn.ready.removeListener(_changed);
+    super.dispose();
   }
 
   Future<void> _load() async {
+    if (!_vpn.ready.value) return;
+    final id = ++_revision;
     setState(() {
       _loading = true;
       _error = null;
     });
-    List<Channel> channels = const [];
     try {
-      channels = await _playlist
-          .loadRemotePlaylist(VpnService.playlistUrl)
-          .timeout(const Duration(seconds: 20));
-    } catch (e) {
-      _error = 'Playlist error: $e';
-      channels = await _playlist
-          .loadAssetPlaylist('assets/playlists/germany.m3u8');
-    }
-    if (!mounted) return;
-    setState(() {
-      _channels = channels;
-      _category = _all;
-      _loading = false;
-    });
-  }
-
-  Future<void> _toggleVpn(bool value) async {
-    setState(() => _loading = true);
-    var on = _vpnOn;
-    String? error;
-    try {
-      if (value) {
-        on = await _vpn.start();
-        if (!on) error = 'VPN permission denied';
-      } else {
-        await _vpn.stop();
-        on = false;
+      List<Channel> items;
+      try {
+        items = await _playlist.loadRemotePlaylist(VpnService.playlistUrl)
+            .timeout(const Duration(seconds: 20));
+      } catch (_) {
+        if (!mounted || id != _revision) return;
+        items = await _playlist.loadAssetPlaylist('assets/playlists/germany.m3u8');
       }
-    } catch (e) {
-      error = 'VPN error: $e';
+      if (!mounted || id != _revision) return;
+      _channels = items;
+      _category = _all;
+    } catch (_) {
+      if (mounted && id == _revision) _error = 'Senderliste nicht verfügbar.';
+    } finally {
+      if (mounted && id == _revision) setState(() => _loading = false);
     }
-    if (!mounted) return;
-    _vpnOn = on;
-    await _load();
-    if (mounted && error != null) setState(() => _error = error);
   }
 
   Future<void> _search() async {
@@ -79,7 +85,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final result = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Search'),
+        title: const Text('Suche'),
         content: TextFormField(
           initialValue: _query,
           autofocus: true,
@@ -90,7 +96,7 @@ class _HomeScreenState extends State<HomeScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, ''),
-            child: const Text('Clear'),
+            child: const Text('Löschen'),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, text),
@@ -114,6 +120,22 @@ class _HomeScreenState extends State<HomeScreen> {
             c.name.toLowerCase().contains(_query.toLowerCase()))
         .toList();
 
+    if (!_vpn.ready.value) {
+      return Scaffold(
+        body: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Icon(Icons.vpn_lock, size: 48),
+          const SizedBox(height: 16),
+          ValueListenableBuilder<String>(
+            valueListenable: _vpn.message,
+            builder: (_, msg, child) => Text(msg, textAlign: TextAlign.center),
+          ),
+          const SizedBox(height: 16),
+          ElevatedButton(autofocus: true, onPressed: _vpn.retry,
+              child: const Text('Erneut versuchen')),
+          const Text('VPN Gate · Freiwillige Server mit Verbindungsprotokollen'),
+        ])),
+      );
+    }
     return Scaffold(
       appBar: AppBar(
         title: Text('Stream Box TV (${shown.length})'),
@@ -122,9 +144,8 @@ class _HomeScreenState extends State<HomeScreen> {
             icon: Icon(_query.isEmpty ? Icons.search : Icons.saved_search),
             onPressed: _search,
           ),
-          IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
-          const Text('VPN'),
-          Switch(value: _vpnOn, onChanged: _loading ? null : _toggleVpn),
+          IconButton(icon: const Icon(Icons.refresh), onPressed: _loading ? null : _load),
+          const Center(child: Text('DE · IPinfo  ')),
         ],
       ),
       body: _loading
@@ -162,7 +183,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _grid(List<Channel> shown) {
-    if (shown.isEmpty) return const Center(child: Text('No channels'));
+    if (shown.isEmpty) return const Center(child: Text('Keine Sender'));
     return GridView.builder(
       padding: const EdgeInsets.all(12),
       gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(

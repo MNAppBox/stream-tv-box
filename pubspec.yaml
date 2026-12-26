@@ -1,5 +1,5 @@
 name: stream_box_tv
-description: Stream Box TV - Android TV Flutter app for German IPTV channels with WARP/WireGuard support.
+description: Stream Box TV - Android TV Flutter app for German IPTV channels with OpenVPN support.
 publish_to: "none"
 version: 1.0.0+1
 
@@ -7,6 +7,7 @@ environment:
   sdk: ">=3.3.0 <4.0.0"
 
 dependencies:
+  openvpn_flutter: 2.0.2
   flutter:
     sdk: flutter
   http: ^1.2.2
@@ -24,4 +25,3 @@ flutter:
   uses-material-design: true
   assets:
     - assets/playlists/germany.m3u8
-    - assets/wg/vpn.conf

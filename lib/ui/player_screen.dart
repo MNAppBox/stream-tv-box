@@ -6,6 +6,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import '../core/models/channel.dart';
+import '../core/services/vpn_service.dart';
 
 class PlayerScreen extends StatefulWidget {
   const PlayerScreen({super.key, required this.channels, required this.index});
@@ -32,6 +33,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   @override
   void initState() {
     super.initState();
+    VpnService.instance.ready.addListener(_connection);
     _controller = VideoController(_player);
     _position = _player.stream.position.listen((p) {
       if (!_switching && p > Duration.zero && (_loading || _failed)) {
@@ -42,7 +44,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _open();
   }
 
+  void _connection() {
+    if (!mounted || VpnService.instance.ready.value) return;
+    _generation++;
+    unawaited(_player.stop());
+    if (ModalRoute.of(context)?.isCurrent == true) Navigator.of(context).pop();
+  }
+
+  int _generation = 0;
+
   Future<void> _open() async {
+    final generation = ++_generation;
     _failTimer?.cancel();
     _switching = true;
     setState(() {
@@ -56,10 +68,24 @@ class _PlayerScreenState extends State<PlayerScreen> {
         _failed = true;
       });
     });
-    await _player.stop();
-    if (!mounted) return;
-    _switching = false;
-    await _player.open(Media(widget.channels[_index].url));
+    try {
+      await _player.stop();
+      if (!mounted || generation != _generation) return;
+      await VpnService.instance.verify();
+      if (!mounted || generation != _generation) return;
+      _switching = false;
+      await _player.open(Media(widget.channels[_index].url));
+    } catch (e) {
+      if (!mounted || generation != _generation) return;
+      _failTimer?.cancel();
+      setState(() {
+        _loading = false;
+        _failed = true;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e is String ? e : 'VPN oder Stream prüfen.')),
+      );
+    }
   }
 
   void _info() {
@@ -107,6 +133,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void dispose() {
     _infoTimer?.cancel();
     _failTimer?.cancel();
+    VpnService.instance.ready.removeListener(_connection);
     _position.cancel();
     _player.dispose();
     super.dispose();
@@ -132,7 +159,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               if (_loading) const Center(child: CircularProgressIndicator()),
               if (_failed)
                 const Center(
-                  child: Text('Channel not available. Press OK to retry.'),
+                  child: Text('Sender nicht verfügbar. OK zum Wiederholen.'),
                 ),
               if (_showInfo)
                 Positioned(
