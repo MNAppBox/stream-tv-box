@@ -6,6 +6,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import '../core/models/channel.dart';
+import '../core/services/library.dart';
 import '../core/services/vpn_service.dart';
 import '../core/services/stream_speed.dart';
 
@@ -43,9 +44,48 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool _opened = false;
   String get _key => widget.channels[_index].url;
 
+  static const _fits = [BoxFit.contain, BoxFit.cover, BoxFit.fill];
+  int _fit = 0;
+  bool _listOpen = false, _menuOpen = false;
+  final _focus = FocusNode();
+  final _itemFocus = FocusNode();
+  ScrollController? _scroll;
+
+  void _openList() {
+    _scroll?.dispose();
+    _scroll = ScrollController(initialScrollOffset: _index * 56.0);
+    setState(() => _listOpen = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _itemFocus.requestFocus();
+    });
+  }
+
+  void _openMenu() => setState(() => _menuOpen = true);
+
+  void _closeList() {
+    setState(() => _listOpen = _menuOpen = false);
+    _focus.requestFocus();
+  }
+
+  void _choose(int i) {
+    _closeList();
+    if (i != _index) _zap(i - _index);
+  }
+
+  void _favorite() {
+    Library.toggle(_key);
+    _info();
+  }
+
+  void _resize() {
+    setState(() => _fit = (_fit + 1) % _fits.length);
+    _info();
+  }
+
   @override
   void initState() {
     super.initState();
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     _vpn.ready.addListener(_connection);
     _controller = VideoController(_player);
     _position = _player.stream.position.listen((p) {
@@ -90,6 +130,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Future<void> _open() async {
     if (_recovering || !_vpn.ready.value) return;
+    Library.watched(_key);
     _watch
       ..reset()
       ..start();
@@ -225,6 +266,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
+    // While the list is open, arrows and OK belong to the list.
+    if (_listOpen || _menuOpen) return KeyEventResult.ignored;
+    if (key == LogicalKeyboardKey.arrowLeft) {
+      _openList();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowRight) {
+      _openMenu();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _itemFocus.requestFocus();
+      });
+      return KeyEventResult.handled;
+    }
     if (key == LogicalKeyboardKey.arrowUp ||
         key == LogicalKeyboardKey.channelUp) {
       _zap(1);
@@ -251,25 +305,35 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _errors.cancel();
     _position.cancel();
     _player.dispose();
+    _focus.dispose();
+    _itemFocus.dispose();
+    _scroll?.dispose();
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return PopScope(
+      canPop: !_listOpen && !_menuOpen,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _closeList();
+      },
+      child: Scaffold(
       backgroundColor: Colors.black,
       body: Focus(
+        focusNode: _focus,
         autofocus: true,
         onKeyEvent: _onKey,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: _failed ? _open : _info,
-          onDoubleTap: _select,
-          onVerticalDragEnd: (d) => _zap((d.primaryVelocity ?? 0) < 0 ? 1 : -1),
-          child: Stack(
+        child: Stack(
             fit: StackFit.expand,
             children: [
-              Video(controller: _controller, controls: NoVideoControls),
+              Video(
+                key: ValueKey(_fit),
+                controller: _controller,
+                controls: NoVideoControls,
+                fit: _fits[_fit],
+              ),
               if (_loading || _failed)
                 Center(
                   child: Column(
@@ -290,14 +354,72 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     padding: const EdgeInsets.all(12),
                     child: Text(
                       '${_index + 1}/${widget.channels.length}  '
+                      '${Library.favorites.contains(_key) ? '★ ' : ''}'
                       '${widget.channels[_index].name}\n${_vpn.route} · $_elapsed',
                       style: const TextStyle(fontSize: 20),
                     ),
                   ),
                 ),
+              if (_menuOpen)
+                Positioned(
+                  right: 48,
+                  top: 48,
+                  width: 320,
+                  child: Material(
+                    color: Colors.black87,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        ListTile(
+                          focusNode: _itemFocus,
+                          focusColor: Colors.blue.shade700,
+                          leading: Icon(Library.favorites.contains(_key)
+                              ? Icons.star
+                              : Icons.star_border),
+                          title: Text(Library.favorites.contains(_key)
+                              ? 'Aus Favoriten entfernen'
+                              : 'Zu Favoriten'),
+                          onTap: _favorite,
+                        ),
+                        ListTile(
+                          focusColor: Colors.blue.shade700,
+                          leading: const Icon(Icons.aspect_ratio),
+                          title: const Text('Bildformat'),
+                          onTap: _resize,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              if (_listOpen)
+                Positioned(
+                  left: 0,
+                  top: 0,
+                  bottom: 0,
+                  width: 320,
+                  child: Material(
+                    color: Colors.black87,
+                    child: ListView.builder(
+                      controller: _scroll,
+                      itemExtent: 56,
+                      itemCount: widget.channels.length,
+                      itemBuilder: (_, i) => ListTile(
+                        focusNode: i == _index ? _itemFocus : null,
+                        selected: i == _index,
+                        focusColor: Colors.blue.shade700,
+                        title: Text(
+                          '${i + 1}  ${widget.channels[i].name}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        onTap: () => _choose(i),
+                      ),
+                    ),
+                  ),
+                ),
             ],
           ),
-        ),
+      ),
       ),
     );
   }
