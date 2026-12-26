@@ -88,11 +88,20 @@ jobs:
       - name: Test German server selection
         run: flutter test test/gate_test.dart test/de_provider_test.dart
 
-      - name: Build Debug APK
-        run: flutter build apk --debug
+      - name: Restore signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then echo "::error::Missing KEYSTORE_BASE64 secret"; exit 1; fi
+          echo "$KEYSTORE_BASE64" | base64 -d > android/app/release.p12
+
+      - name: Build Release APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: flutter build apk --release
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: stream-box-tv-debug-apk
-          path: build/app/outputs/flutter-apk/app-debug.apk
+          name: stream-box-tv-release-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
