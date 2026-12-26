@@ -37,6 +37,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   Timer? _infoTimer, _zapTimer, _deadline;
   int _id = 0, _segments = 0, _height = 0;
   int? _texture;
+  int _manifest = -1, _media = -1;
   double _ratio = 16 / 9, _rate = 0, _buffer = 0;
   bool _frame = false, _waiting = true, _paused = false;
   bool _moving = false, _changed = false, _legacy = false;
@@ -133,6 +134,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       _waiting = _overlay = true;
       _error = _elapsed = '';
       _height = _segments = 0;
+      _manifest = _media = -1;
       _rate = _buffer = 0;
       _ratio = 16 / 9;
     });
@@ -152,6 +154,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       final texture = await _bridge.invokeMethod<int>('open', {
         'id': id,
         'url': _channel.url,
+        'tunnel': _vpn.tunnelId,
         'initial': LiveHealth.initialEstimate(_vpn.recentHls ?? _vpn.mbps),
       });
       if (!_current(id)) {
@@ -209,6 +212,8 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       if (waiting && !_paused) _stall.start();
     }
     if (ratio.isFinite && ratio > 0) _ratio = ratio;
+    _manifest = data['manifest'] as int? ?? -1;
+    _media = data['media'] as int? ?? -1;
     _segments = data['segments'] as int;
     _height = data['height'] as int;
     _buffer = (data['buffer'] as num) / 1000;
@@ -303,6 +308,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       _frame = _paused = false;
       _elapsed = _error = '';
       _segments = _height = 0;
+      _manifest = _media = -1;
       _rate = _buffer = 0;
     });
     _zapTimer = Timer(const Duration(milliseconds: 100), _open);
@@ -371,7 +377,12 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     final history = known == null
         ? ''
         : '\nHLS-Verlauf · ${known.toStringAsFixed(1)} Mbit/s';
-    return 'VPN-Test · ${_vpn.route}\nHLS · $transfer · $_segments Seg.$size\n'
+    String stamp(int ms) =>
+        ms < 0 ? '–' : '${(ms / 1000).toStringAsFixed(2)} s';
+    final vpn = _vpn.reused
+        ? 'Schnellstart · ${_vpn.route.split(" · ").first}'
+        : 'VPN-Test · ${_vpn.route}';
+    return '$vpn\nListe ${stamp(_manifest)} · Abruf ${stamp(_media)}\nHLS · $transfer · $_segments Seg.$size\n'
         'Puffer ${_buffer.toStringAsFixed(1)} s$elapsed$history';
   }
 

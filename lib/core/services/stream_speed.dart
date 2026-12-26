@@ -95,6 +95,15 @@ class RouteMemory {
     return sample.mbps;
   }
 
+  bool quickStart(String label, int now) {
+    final sample = _live[label];
+    return winner == label &&
+        sample != null &&
+        _fresh(now, sample.at, 5) &&
+        _fresh(now, saved, 15) &&
+        proven(label, rate, now);
+  }
+
   bool recentFailure(String id, int now) =>
       failures.containsKey(id) && _fresh(now, failures[id]!, 10);
 

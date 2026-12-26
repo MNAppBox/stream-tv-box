@@ -1,3 +1,7 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:http/http.dart' as http;
 
@@ -13,12 +17,60 @@ class PlaylistService {
     return parseM3u8(content);
   }
 
-  Future<List<Channel>> loadRemotePlaylist(String url) async {
+  static const _cacheKey = 'public.de.list.17';
+  static const _public = 'https://iptv-org.github.io/iptv/countries/de.m3u';
+  int _request = 0;
+
+  void close() {
+    _request++;
+    _client.close();
+  }
+
+  Future<void> _save(SharedPreferences prefs, String body) async {
+    try {
+      await prefs.setString(
+        _cacheKey,
+        '${DateTime.now().millisecondsSinceEpoch}\n$body',
+      );
+    } catch (_) {}
+  }
+
+  Future<List<Channel>> loadRemotePlaylist(
+    String url, {
+    bool refresh = false,
+  }) async {
+    final id = ++_request;
+    SharedPreferences? prefs;
+    if (url == _public) {
+      try {
+        prefs = await SharedPreferences.getInstance();
+        final raw = refresh ? null : prefs.getString(_cacheKey);
+        if (raw != null && raw.length <= 1500030) {
+          final split = raw.indexOf('\n');
+          final at = split > 0 ? int.tryParse(raw.substring(0, split)) : null;
+          final age = DateTime.now().millisecondsSinceEpoch - (at ?? 0);
+          if (age >= 0 && age < 3600000) {
+            final cached = parseM3u8(raw.substring(split + 1));
+            if (cached.isNotEmpty) return cached;
+          }
+        }
+      } catch (_) {}
+    }
+    if (id != _request) throw StateError('Abgebrochen');
     final response = await _client.get(Uri.parse(url));
     if (response.statusCode != 200) {
       throw Exception('Failed to load playlist: HTTP ${response.statusCode}');
     }
-    return parseM3u8(response.body);
+    final body = utf8.decode(response.bodyBytes, allowMalformed: true);
+    if (url == _public && !body.trimLeft().startsWith('#EXTM3U')) {
+      throw const FormatException('Keine Senderliste');
+    }
+    final items = parseM3u8(body);
+    if (items.isEmpty) throw const FormatException('Leere Liste');
+    if (prefs != null && id == _request && body.length <= 1500000) {
+      unawaited(_save(prefs, body));
+    }
+    return items;
   }
 
   List<Channel> parseM3u8(String content) {

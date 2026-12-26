@@ -32,6 +32,9 @@ class VpnService {
     } catch (_) {}
   }
 
+  int _tunnelId = 0;
+  int get tunnelId => _tunnelId;
+  bool reused = false;
   double? mbps;
   String get route =>
       '${_last ?? connectedVia} · ${mbps?.toStringAsFixed(1) ?? "–"} Mbit/s';
@@ -131,7 +134,11 @@ class VpnService {
     if (code != 'DE') throw VpnFailure('Standort $code statt DE');
   }
 
-  Future<bool> _connect(DeServer server, {required int seconds}) async {
+  Future<bool> _connect(
+    DeServer server, {
+    required int seconds,
+    required bool quick,
+  }) async {
     _attempted = true;
     final started = await _vpn.connect(
       server.profile,
@@ -169,6 +176,12 @@ class VpnService {
     if (!_vpn.currentStage.isConnected) {
       throw const VpnFailure('V05 · Tunnel getrennt');
     }
+    // A cached result never replaces the country or connection checks.
+    reused = quick && _memory.quickStart(server.label, _now);
+    if (reused) {
+      mbps = null;
+      return true;
+    }
     message.value = 'DE · ${server.label} · Durchsatz wird gemessen …';
     mbps = await StreamSpeed.sample();
     if (!_vpn.currentStage.isConnected)
@@ -177,6 +190,7 @@ class VpnService {
   }
 
   void _accept(DeServer server) {
+    _tunnelId = DateTime.now().microsecondsSinceEpoch;
     _last = server.label;
     connectedVia = server.source;
     message.value = 'DE · $connectedVia';
@@ -240,7 +254,16 @@ class VpnService {
                 : trial.best == null
                 ? 12
                 : 7;
-            if (!await _connect(server, seconds: seconds)) return;
+            final quick =
+                _last == null &&
+                !returning &&
+                attempts == 0 &&
+                !compareAlternates;
+            if (!await _connect(server, seconds: seconds, quick: quick)) return;
+            if (reused) {
+              _accept(server);
+              return;
+            }
             attempts++;
             final speed = mbps;
             final quality = speed == null

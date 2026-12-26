@@ -31,6 +31,29 @@ String _row(String country) {
 }
 
 void main() {
+  test('quick start requires recent playback on the same measured route', () {
+    const id = 'DE20 / 25000';
+    final m = RouteMemory()..remember(id, 4.5, 0, renewed: true);
+    expect(m.quickStart(id, 100), isFalse);
+    m.recordLive(id, 7.4, 1000);
+    final r = RouteMemory()..restore(m.encode());
+    expect(r.quickStart(id, 1001), isTrue);
+    expect(r.quickStart('DE220 / 443', 1001), isFalse);
+    expect(r.quickStart(id, 301000), isFalse);
+    expect(r.quickStart(id, 999), isFalse);
+    r.fail(id, 2000);
+    expect(r.quickStart(id, 2001), isFalse);
+  });
+  test('weak or expired probes do not skip measurement', () {
+    const id = 'DE20 / 25000';
+    final m = RouteMemory()
+      ..remember(id, 1.1, 0, renewed: true)
+      ..recordLive(id, 7.4, 1);
+    expect(m.quickStart(id, 2), isFalse);
+    m.remember(id, 4.5, 100, renewed: true);
+    m.recordLive(id, 7.4, 900100);
+    expect(m.quickStart(id, 900101), isFalse);
+  });
   test('HLS median ignores repeat notifications and short sessions', () {
     final window = PlaybackWindow();
     double? record(int ms, int count, double rate) =>

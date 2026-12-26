@@ -14,7 +14,9 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   static const _all = 'Alle';
-  final _playlist = PlaylistService();
+  var _playlist = PlaylistService();
+  final _login = Stopwatch()..start();
+  String _entry = "";
   final _vpn = VpnService.instance;
 
   List<Channel> _channels = const [];
@@ -44,6 +46,8 @@ class _HomeScreenState extends State<HomeScreen> {
       }
     } else {
       _revision++;
+      _playlist.close();
+      _playlist = PlaylistService();
       setState(() {
         // Preserve the playlist and selection while changing tunnels.
         _loading = false;
@@ -55,10 +59,11 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     _vpn.ready.removeListener(_changed);
+    _playlist.close();
     super.dispose();
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool refresh = false}) async {
     if (!_vpn.ready.value) return;
     final id = ++_revision;
     setState(() {
@@ -69,15 +74,24 @@ class _HomeScreenState extends State<HomeScreen> {
       List<Channel> items;
       try {
         items = await _playlist
-            .loadRemotePlaylist(VpnService.playlistUrl)
+            .loadRemotePlaylist(VpnService.playlistUrl, refresh: refresh)
             .timeout(const Duration(seconds: 20));
       } catch (_) {
         if (!mounted || id != _revision) return;
+        if (_channels.isNotEmpty) {
+          _error = 'Aktualisierung fehlgeschlagen';
+          return;
+        }
         items = await _playlist.loadAssetPlaylist(
           'assets/playlists/germany.m3u8',
         );
       }
       if (!mounted || id != _revision) return;
+      if (_login.isRunning) {
+        _login.stop();
+        _entry =
+            ' · ${(_login.elapsedMilliseconds / 1000).toStringAsFixed(1)} s';
+      }
       _channels = items;
       _category = _all;
     } catch (_) {
@@ -175,11 +189,16 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           IconButton(
             icon: const Icon(Icons.refresh),
-            onPressed: _loading ? null : _load,
+            onPressed: _loading ? null : () => _load(refresh: true),
           ),
           TextButton(
             onPressed: _vpn.canChange ? _vpn.changeRoute : null,
-            child: Text('DE · ${_vpn.mbps?.toStringAsFixed(1) ?? "–"} Mbit/s'),
+            child: Text(
+              _vpn.reused
+                  ? 'DE · Schnellstart$_entry'
+                  : 'DE · ${_vpn.mbps?.toStringAsFixed(1) ?? "–"} Mbit/s$_entry',
+              style: const TextStyle(fontSize: 12),
+            ),
           ),
         ],
       ),

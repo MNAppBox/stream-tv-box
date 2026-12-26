@@ -3,6 +3,8 @@ package com.example.stream_box_tv;
 import android.app.Activity;
 import android.content.Context;
 import android.os.Handler;
+import android.os.SystemClock;
+import okhttp3.ConnectionPool;
 import android.os.Looper;
 import android.view.Surface;
 import android.view.WindowManager;
@@ -43,7 +45,14 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
     private TextureRegistry.SurfaceTextureEntry texture;
     private Surface surface;
     private OkHttpClient client;
-    private long session;
+    private long session, tunnel, opened, manifestMs, mediaMs;
+    private void clearPool() {
+        if (client != null) {
+            client.dispatcher().cancelAll();
+            client.connectionPool().evictAll();
+            client = null;
+        }
+    }
     private boolean frame, addedScreenFlag;
     private int height, segments;
     private double ratio, rate;
@@ -67,11 +76,16 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
             if ("open".equals(call.method)) {
                 String url = call.argument("url");
                 Number initial = call.argument("initial");
-                if (url == null || initial == null) {
+                Number network = call.argument("tunnel");
+                if (url == null || initial == null || network == null) {
                     result.error("INPUT", "Quelle fehlt", null);
                     return;
                 }
                 release();
+                if (tunnel != network.longValue()) {
+                    clearPool();
+                    tunnel = network.longValue();
+                }
                 open(id.longValue(), url, initial.longValue());
                 result.success(texture.id());
                 return;
@@ -93,6 +107,8 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
 
     private void open(long id, String url, long initial) {
         session = id;
+        opened = SystemClock.elapsedRealtime();
+        manifestMs = mediaMs = -1;
         frame = false;
         segments = height = 0;
         ratio = 16.0 / 9;
@@ -102,7 +118,8 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         texture = registry.createSurfaceTexture();
         surface = new Surface(texture.surfaceTexture());
         // Keep connections for consecutive segments, never across VPN switches.
-        client = new OkHttpClient.Builder()
+        if (client == null) client = new OkHttpClient.Builder()
+                .connectionPool(new ConnectionPool(4, 30, TimeUnit.SECONDS))
                 .connectTimeout(7, TimeUnit.SECONDS)
                 .readTimeout(12, TimeUnit.SECONDS)
                 .build();
@@ -111,7 +128,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         DefaultBandwidthMeter meter = new DefaultBandwidthMeter.Builder(context)
                 .setInitialBitrateEstimate(initial).build();
         DefaultLoadControl buffers = new DefaultLoadControl.Builder()
-                .setBufferDurationsMs(12000, 30000, 1000, 3000)
+                .setBufferDurationsMs(12000, 30000, 450, 3000)
                 .setTargetBufferBytes(24 * 1024 * 1024).build();
         ExoPlayer p = new ExoPlayer.Builder(context, new DefaultRenderersFactory(context)
                 .setEnableDecoderFallback(true))
@@ -144,8 +161,22 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
             }
         });
         p.addAnalyticsListener(new AnalyticsListener() {
+            @Override public void onLoadStarted(EventTime time, LoadEventInfo info,
+                                                 MediaLoadData data) {
+                if (p == player && mediaMs < 0 && data.dataType == C.DATA_TYPE_MEDIA
+                        && data.trackType != C.TRACK_TYPE_AUDIO
+                        && data.trackType != C.TRACK_TYPE_TEXT) {
+                    mediaMs = SystemClock.elapsedRealtime() - opened;
+                    emit();
+                }
+            }
+
             @Override public void onLoadCompleted(EventTime time, LoadEventInfo info,
                                                    MediaLoadData data) {
+                if (p == player && manifestMs < 0 && data.dataType == C.DATA_TYPE_MANIFEST) {
+                    manifestMs = SystemClock.elapsedRealtime() - opened;
+                    emit();
+                }
                 if (p != player || data.dataType != C.DATA_TYPE_MEDIA ||
                         data.trackType == C.TRACK_TYPE_AUDIO ||
                         data.trackType == C.TRACK_TYPE_TEXT ||
@@ -189,6 +220,8 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         if (player == null) return;
         Map<String, Object> status = new HashMap<>();
         status.put("id", session);
+        status.put("manifest", manifestMs);
+        status.put("media", mediaMs);
         status.put("frame", frame);
         status.put("waiting", !frame || player.getPlaybackState() == Player.STATE_BUFFERING);
         status.put("segments", segments);
@@ -222,15 +255,14 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         } finally {
             if (surface != null) surface.release();
             if (texture != null) texture.release();
-            if (client != null) client.connectionPool().evictAll();
+
             surface = null;
             texture = null;
-            client = null;
         }
     }
 
     public void dispose() {
         channel.setMethodCallHandler(null);
-        release();
+        try { release(); } finally { clearPool(); }
     }
 }
