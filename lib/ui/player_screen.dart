@@ -37,6 +37,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool _low = false, _changed = false, _recovering = false;
   String _status = '', _error = '', _quality = '';
   Timer? _zapTimer;
+  final _watch = Stopwatch();
+  final _fastStart = <String>{};
+  String _elapsed = '';
+  bool _opened = false;
+  String get _key => widget.channels[_index].url;
 
   @override
   void initState() {
@@ -46,6 +51,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _position = _player.stream.position.listen((p) {
       if (mounted && !_switching && p > Duration.zero && _loading) {
         _failTimer?.cancel();
+        _watch.stop();
+        _elapsed =
+            'Start: ${(_watch.elapsedMilliseconds / 1000).toStringAsFixed(1)} s';
+        if (_low && !_changed && _quality != 'Standardqualität') {
+          if (_fastStart.length >= 24) _fastStart.remove(_fastStart.first);
+          _fastStart.add(_key);
+        }
         setState(() => _loading = false);
         _info();
       }
@@ -78,7 +90,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Future<void> _open() async {
     if (_recovering || !_vpn.ready.value) return;
-    _low = false;
+    _watch
+      ..reset()
+      ..start();
+    _elapsed = '';
+    _low = _fastStart.contains(_key);
     _changed = false;
     await _start();
   }
@@ -99,7 +115,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     });
     _info();
     try {
-      await _player.stop();
+      if (_opened) await _player.stop();
       if (!mounted || id != _generation) return;
       // Preserve the master playlist, redirects and separate audio tracks.
       try {
@@ -114,7 +130,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
       await _vpn.verify();
       if (!mounted || id != _generation) return;
       _switching = false;
-      _failTimer = Timer(const Duration(seconds: 13), () => _recover(id));
+      _opened = true;
+      _failTimer = Timer(const Duration(seconds: 8), () {
+        if (!mounted || id != _generation || !_loading) return;
+        if (_player.state.buffer > Duration.zero ||
+            _low ||
+            _quality == 'Standardqualität') {
+          _failTimer = Timer(const Duration(seconds: 5), () => _recover(id));
+        } else {
+          unawaited(_recover(id));
+        }
+      });
       await _player.open(Media(widget.channels[_index].url));
     } catch (_) {
       if (mounted && id == _generation && _loading) {
@@ -183,7 +209,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _failTimer?.cancel();
     _index = (_index + step) % widget.channels.length;
     _info();
-    _zapTimer = Timer(const Duration(milliseconds: 180), _open);
+    _zapTimer = Timer(const Duration(milliseconds: 95), _open);
   }
 
   void _select() {
@@ -264,7 +290,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     padding: const EdgeInsets.all(12),
                     child: Text(
                       '${_index + 1}/${widget.channels.length}  '
-                      '${widget.channels[_index].name}\n${_vpn.route}',
+                      '${widget.channels[_index].name}\n${_vpn.route} · $_elapsed',
                       style: const TextStyle(fontSize: 20),
                     ),
                   ),

@@ -30,6 +30,36 @@ String _row(String country) {
 }
 
 void main() {
+  test(
+    '2.7 Mbit/s triggers comparison, strong links or three samples stop',
+    () {
+      final trial = SpeedTrial();
+      trial.rates['first'] = 2.7;
+      expect(trial.enough(2.7), isFalse);
+      trial.rates['next'] = 5;
+      expect(trial.keep('first'), isFalse);
+      expect(trial.keep('next'), isTrue);
+      expect(trial.enough(6), isTrue);
+      trial.rates['other'] = 4.9;
+      expect(trial.enough(4.9), isTrue);
+      expect(trial.keep('other'), isTrue);
+    },
+  );
+
+  test('preferred route expires and failures move to the end', () {
+    const a = 'DE20 / 25000', b = 'DE220 / 443';
+    final memory = RouteMemory()..remember(b, 4, 0, renewed: true);
+    final restored = RouteMemory()..restore(memory.encode());
+    expect(restored.rank([a, b], null, 100).first, b);
+    expect(restored.stable(b, 3, 100), isTrue);
+    expect(restored.stable(b, 2, 100), isFalse);
+    expect(restored.stable(b, 4, 1200000), isFalse);
+    expect(restored.rank([a, b], null, 7200000).first, a);
+    restored.fail(a, 200);
+    expect(restored.rank([a, b], null, 300).first, b);
+    expect(restored.rank([a, b], b, 300).first, a);
+  });
+
   test('UDP first, alternate German server before the same route', () {
     const ids = ['DE20 / 443', 'DE220 / 443', 'DE20 / 25000', 'DE220 / 25000'];
     expect(StreamSpeed.order(ids, null).first, ids[2]);

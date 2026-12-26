@@ -63,3 +63,87 @@ class StreamSpeed {
     }
   }
 }
+
+// Keep only the route label, rate and timestamp. Never cache VPN credentials.
+class RouteMemory {
+  String? winner;
+  double rate = 0;
+  int saved = 0;
+  final failures = <String, int>{};
+
+  static bool _valid(String s) =>
+      RegExp(r'^DE(20|220) / (443|25000)$').hasMatch(s);
+  bool _fresh(int now, int at, int minutes) =>
+      now >= at && now - at < minutes * 60000;
+
+  void restore(String? value) {
+    if (value == null) return;
+    for (final record in value.split(';')) {
+      final parts = record.split('|');
+      if (parts.length != 3 || !_valid(parts.first)) continue;
+      final time = int.tryParse(parts[1]);
+      final speed = double.tryParse(parts[2]);
+      if (time == null || speed == null || !speed.isFinite) continue;
+      if (speed < 0) {
+        failures[parts.first] = time;
+      } else {
+        winner = parts.first;
+        rate = speed;
+        saved = time;
+      }
+    }
+  }
+
+  String encode() => [
+    if (winner != null) '$winner|$saved|$rate',
+    for (final item in failures.entries) '${item.key}|${item.value}|-1',
+  ].join(';');
+
+  void fail(String label, int now) {
+    if (!_valid(label)) return;
+    if (winner == label) winner = null;
+    failures[label] = now;
+  }
+
+  void remember(String label, double? speed, int now, {required bool renewed}) {
+    if (!_valid(label)) return;
+    failures.remove(label);
+    if (speed == null) return;
+    if (renewed || winner != label) {
+      saved = now;
+      rate = speed;
+    }
+    winner = label;
+  }
+
+  List<String> rank(List<String> labels, String? last, int now) {
+    final list = StreamSpeed.order(labels, last);
+    if (last == null &&
+        winner != null &&
+        _fresh(now, saved, 120) &&
+        list.remove(winner)) {
+      list.insert(0, winner!);
+    }
+    bool recent(String id) =>
+        failures.containsKey(id) && _fresh(now, failures[id]!, 10);
+    final order = [...list.where((v) => !recent(v)), ...list.where(recent)];
+    if (last != null && order.remove(last)) order.add(last);
+    return order;
+  }
+
+  bool stable(String label, double speed, int now) =>
+      label == winner &&
+      _fresh(now, saved, 20) &&
+      speed >= 1.5 &&
+      speed >= rate * 0.70;
+}
+
+class SpeedTrial {
+  final Map<String, double> rates = {};
+  String? get best => rates.isEmpty
+      ? null
+      : rates.keys.reduce((a, b) => rates[a]! >= rates[b]! ? a : b);
+  bool enough(double? rate) => rate == null || rate >= 6.0 || rates.length >= 3;
+  bool keep(String current) =>
+      best == null || (rates[current] ?? 0) >= rates[best!]! * 0.90;
+}

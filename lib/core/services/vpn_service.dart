@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:shared_preferences/shared_preferences.dart';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:openvpn_flutter/openvpn_flutter.dart';
@@ -19,6 +21,16 @@ class VpnService {
   bool _busy = false, _enabled = true, _initialized = false;
   Timer? _timer;
   String? _last;
+  final _memory = RouteMemory();
+  static const _memoryKey = 'de.speed.14';
+  SharedPreferences? _prefs;
+  int get _now => DateTime.now().millisecondsSinceEpoch;
+  Future<void> _save() async {
+    try {
+      await _prefs?.setString(_memoryKey, _memory.encode());
+    } catch (_) {}
+  }
+
   double? mbps;
   String get route =>
       '${_last ?? connectedVia} · ${mbps?.toStringAsFixed(1) ?? "–"} Mbit/s';
@@ -99,7 +111,7 @@ class VpnService {
     if (code != 'DE') throw VpnFailure('Standort $code statt DE');
   }
 
-  Future<bool> _connect(DeServer server) async {
+  Future<bool> _connect(DeServer server, {required int seconds}) async {
     _attempted = true;
     final started = await _vpn.connect(
       server.profile,
@@ -115,7 +127,7 @@ class VpnService {
           'V04 · VPN-Freigabe abgelehnt. Zum Wiederholen OK drücken.';
       return false;
     }
-    for (var n = 0; n < 60; n++) {
+    for (var n = 0; n < seconds * 2; n++) {
       final stage = _vpn.currentStage;
       if (stage.isConnected) break;
       if (n > 1 && ['auth_failed', 'error', 'denied'].contains(stage.name)) {
@@ -180,54 +192,87 @@ class VpnService {
         step = 'V02 · Trennen';
         await _stop();
         canChange = group.length > 1;
-        final labels = StreamSpeed.order([
-          for (final s in group) s.label,
-        ], _last);
-        final ordered = labels.map(
-          (id) => group.firstWhere((s) => s.label == id),
+        if (_prefs == null) {
+          try {
+            _prefs = await SharedPreferences.getInstance();
+            _memory.restore(_prefs?.getString(_memoryKey));
+          } catch (_) {}
+        }
+        final labels = _memory.rank(
+          [for (final s in group) s.label],
+          _last,
+          _now,
         );
-        final pending = ordered.toList();
-        DeServer? previous;
-        double? previousRate;
-        bool compared = _last != null;
+        DeServer lookup(String id) => group.firstWhere((s) => s.label == id);
+        final pending = labels.map(lookup).toList();
+        final trial = SpeedTrial();
+        final clock = Stopwatch();
+        bool returning = false;
         while (pending.isNotEmpty) {
           final server = pending.removeAt(0);
           step = 'V03 · ${server.source}';
-          message.value = '${server.source} · ${server.label} wird verbunden …';
+          message.value = '${server.label} · Verbindung wird geprüft …';
           var badLogin = false;
           try {
-            if (!await _connect(server)) return;
-            if (!compared &&
-                pending.isNotEmpty &&
-                mbps != null &&
-                mbps! < 1.5) {
-              compared = true;
-              previous = server;
-              previousRate = mbps;
-            } else if (previous == null ||
-                mbps == null ||
-                mbps! >= previousRate!) {
-              _accept(server);
-              return;
+            final seconds = returning || pending.isEmpty && trial.best == null
+                ? 24
+                : trial.best == null
+                ? 12
+                : 7;
+            if (!await _connect(server, seconds: seconds)) return;
+            final speed = mbps;
+            if (speed != null) trial.rates[server.label] = speed;
+            final stable =
+                speed != null && _memory.stable(server.label, speed, _now);
+            if (!clock.isRunning) clock.start();
+            final done =
+                returning ||
+                _last != null ||
+                stable ||
+                trial.enough(speed) ||
+                pending.isEmpty ||
+                clock.elapsedMilliseconds >= 10000;
+            if (done) {
+              if (returning || trial.keep(server.label)) {
+                _memory.remember(
+                  server.label,
+                  speed,
+                  _now,
+                  renewed: !stable || trial.rates.length > 1,
+                );
+                unawaited(_save());
+                _accept(server);
+                return;
+              }
+              returning = true;
+              pending.insertAll(0, [lookup(trial.best!), server]);
             } else {
-              // Reconnect once to the better measured route. Recheck DE first.
-              pending.insertAll(0, [previous, server]);
-              previous = null;
+              message.value =
+                  '${server.label} · ${speed?.toStringAsFixed(1)} Mbit/s · Vergleich …';
             }
           } catch (e) {
             final why = e is VpnFailure ? e.detail : 'V03 · ${_reason(e)}';
             failures[server.source] =
                 '${server.source} · ${server.label} · $why';
             badLogin = server.user != null && why.contains('auth_failed');
-            if (previous != null && !badLogin) {
-              pending.insert(0, previous);
-              previous = null;
+            if (why.startsWith('V05') && !badLogin) {
+              _memory.fail(server.label, _now);
+              unawaited(_save());
+            }
+            if (!returning &&
+                trial.best != null &&
+                (pending.isEmpty || clock.elapsedMilliseconds >= 10000)) {
+              returning = true;
+              for (final label in trial.rates.keys) {
+                pending.insert(0, lookup(label));
+              }
+              final best = lookup(trial.best!);
+              pending.remove(best);
+              pending.insert(0, best);
             }
           }
           step = 'V02 · Trennen';
           await _stop();
-          await Future<void>.delayed(const Duration(milliseconds: 600));
-          // All VPNBook servers use the same public login.
           if (badLogin) break;
         }
         message.value = 'Weitere DE-Server werden gesucht …';
