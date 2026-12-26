@@ -13,23 +13,48 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  final PlaylistService _playlistService = PlaylistService();
-  final VpnService _vpn = VpnService();
-  bool _vpnOn = false;
-  String? _vpnError;
+  static const _all = 'All';
+  final _playlist = PlaylistService();
+  final _vpn = VpnService();
 
   List<Channel> _channels = const [];
-  bool _isLoading = true;
-  String? _statusMessage;
+  String _category = _all;
+  String _query = '';
+  String? _error;
+  bool _loading = true;
+  bool _vpnOn = false;
 
   @override
   void initState() {
     super.initState();
-    _toggleVpn(true);
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    List<Channel> channels = const [];
+    try {
+      channels = await _playlist
+          .loadRemotePlaylist(VpnService.playlistUrl)
+          .timeout(const Duration(seconds: 20));
+    } catch (e) {
+      _error = 'Playlist error: $e';
+      channels = await _playlist
+          .loadAssetPlaylist('assets/playlists/germany.m3u8');
+    }
+    if (!mounted) return;
+    setState(() {
+      _channels = channels;
+      _category = _all;
+      _loading = false;
+    });
   }
 
   Future<void> _toggleVpn(bool value) async {
-    setState(() => _isLoading = true);
+    setState(() => _loading = true);
     var on = _vpnOn;
     String? error;
     try {
@@ -44,112 +69,143 @@ class _HomeScreenState extends State<HomeScreen> {
       error = 'VPN error: $e';
     }
     if (!mounted) return;
-    setState(() {
-      _vpnOn = on;
-      _vpnError = error;
-    });
-    await _initData();
+    _vpnOn = on;
+    await _load();
+    if (mounted && error != null) setState(() => _error = error);
   }
 
-  Future<void> _initData() async {
-    setState(() {
-      _isLoading = true;
-      _statusMessage = null;
-    });
-
-    try {
-      List<Channel> channels;
-      try {
-        channels = await _playlistService.loadRemotePlaylist(VpnService.playlistUrl);
-      } catch (_) {
-        channels = await _playlistService.loadAssetPlaylist(
-          'assets/playlists/germany.m3u8',
-        );
-      }
-
-      if (!mounted) return;
-      setState(() {
-        _channels = channels;
-        _isLoading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _statusMessage = 'Failed to load playlist: $e';
-        _isLoading = false;
-      });
-    }
-  }
-
-  void _openChannel(Channel channel) {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => PlayerScreen(channel: channel),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Stream Box TV'),
+  Future<void> _search() async {
+    var text = _query;
+    final result = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Search'),
+        content: TextFormField(
+          initialValue: _query,
+          autofocus: true,
+          textInputAction: TextInputAction.search,
+          onChanged: (value) => text = value,
+          onFieldSubmitted: (value) => Navigator.pop(context, value),
+        ),
         actions: [
-          Center(child: Text(_vpnOn ? 'VPN ON' : 'VPN OFF')),
-          Switch(value: _vpnOn, onChanged: _isLoading ? null : _toggleVpn),
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            onPressed: _initData,
-            tooltip: 'Reload playlist',
+          TextButton(
+            onPressed: () => Navigator.pop(context, ''),
+            child: const Text('Clear'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, text),
+            child: const Text('OK'),
           ),
         ],
       ),
-      body: _isLoading
+    );
+    if (result != null && mounted) setState(() => _query = result.trim());
+  }
+
+  List<String> _groups(Channel c) => c.group.split(';');
+
+  @override
+  Widget build(BuildContext context) {
+    final categories = {for (final c in _channels) ..._groups(c)}.toList()
+      ..sort();
+    final shown = _channels
+        .where((c) =>
+            (_category == _all || _groups(c).contains(_category)) &&
+            c.name.toLowerCase().contains(_query.toLowerCase()))
+        .toList();
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text('Stream Box TV (${shown.length})'),
+        actions: [
+          IconButton(
+            icon: Icon(_query.isEmpty ? Icons.search : Icons.saved_search),
+            onPressed: _search,
+          ),
+          IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
+          const Text('VPN'),
+          Switch(value: _vpnOn, onChanged: _loading ? null : _toggleVpn),
+        ],
+      ),
+      body: _loading
           ? const Center(child: CircularProgressIndicator())
           : Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                  color: Colors.black26,
-                  child: Text(
-                    'Channels: ${_channels.length}',
-                    style: const TextStyle(fontSize: 13),
-                  ),
-                ),
-                if (_vpnError != null)
+                if (_error != null)
                   Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Text(_vpnError!,
+                    padding: const EdgeInsets.all(8),
+                    child: Text(_error!,
                         style: const TextStyle(color: Colors.redAccent)),
                   ),
-                if (_statusMessage != null)
-                  Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Text(
-                      _statusMessage!,
-                      style: const TextStyle(color: Colors.redAccent),
-                    ),
-                  ),
-                Expanded(
-                  child: ListView.builder(
-                    itemCount: _channels.length,
-                    itemBuilder: (context, index) {
-                      final channel = _channels[index];
-                      return ListTile(
-                        autofocus: index == 0,
-                        leading: const Icon(Icons.tv),
-                        title: Text(channel.name),
-                        subtitle: Text(channel.group),
-                        trailing: const Icon(Icons.play_arrow),
-                        onTap: () => _openChannel(channel),
-                      );
-                    },
+                SizedBox(
+                  height: 56,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    children: [
+                      for (final name in [_all, ...categories])
+                        Padding(
+                          padding: const EdgeInsets.all(4),
+                          child: ChoiceChip(
+                            label: Text(name),
+                            selected: name == _category,
+                            onSelected: (_) =>
+                                setState(() => _category = name),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
+                Expanded(child: _grid(shown)),
               ],
             ),
     );
+  }
+
+  Widget _grid(List<Channel> shown) {
+    if (shown.isEmpty) return const Center(child: Text('No channels'));
+    return GridView.builder(
+      padding: const EdgeInsets.all(12),
+      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+        maxCrossAxisExtent: 180,
+        mainAxisSpacing: 10,
+        crossAxisSpacing: 10,
+      ),
+      itemCount: shown.length,
+      itemBuilder: (context, i) {
+        final channel = shown[i];
+        return Card(
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            autofocus: i == 0,
+            focusColor: Colors.blue.shade700,
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => PlayerScreen(channels: shown, index: i),
+              ),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(8),
+              child: Column(
+                children: [
+                  Expanded(child: _logo(channel.logoUrl)),
+                  const SizedBox(height: 6),
+                  Text(channel.name,
+                      maxLines: 2,
+                      textAlign: TextAlign.center,
+                      overflow: TextOverflow.ellipsis),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _logo(String? url) {
+    const fallback = Icon(Icons.tv, size: 48);
+    if (url == null || url.isEmpty) return fallback;
+    return Image.network(url,
+        cacheWidth: 300, errorBuilder: (_, __, ___) => fallback);
   }
 }
