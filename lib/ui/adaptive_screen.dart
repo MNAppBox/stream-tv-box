@@ -55,6 +55,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   Timer? _infoTimer, _zapTimer, _deadline;
   int _id = 0, _segments = 0, _height = 0;
   int? _texture;
+  int _parkedId = 0;
   int _manifest = -1, _media = -1;
   double _ratio = 16 / 9, _rate = 0, _buffer = 0;
   bool _frame = false, _waiting = true, _paused = false;
@@ -81,11 +82,11 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     try {
       await _bridge.invokeMethod<void>(name, {'id': id});
     } catch (_) {
-      if (_current(id) && name != 'stop') unawaited(_recover(id, 'Player'));
+      if (_current(id) && name != 'stop' && name != 'park') unawaited(_recover(id, 'Player'));
     }
   }
 
-  Future<void> _stop() {
+  Future<void> _stop({bool park = false, bool keepParked = false}) {
     _deadline?.cancel();
     _zapTimer?.cancel();
     _infoTimer?.cancel();
@@ -93,7 +94,17 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     _id = 0;
     _texture = null;
     _attempt.stop();
-    return _command('stop', old);
+    if (park && old != 0) {
+      _parkedId = old;
+      return _command('park', old);
+    }
+    if (keepParked || park) return _command('stop', old);
+    final parked = _parkedId;
+    _parkedId = 0;
+    return Future.wait<void>([
+      _command('stop', old),
+      _command('stop', parked),
+    ]).then<void>((_) {});
   }
 
   void _leave() {
@@ -150,7 +161,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       await _compatibility();
       return;
     }
-    unawaited(_stop());
+    unawaited(_stop(keepParked: true));
     final id = _id = ++_next;
     if (!resume || _frame) {
       _start
@@ -207,6 +218,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
         await _command('stop', id);
         return;
       }
+      _parkedId = 0;
       if (texture == null) {
         await _compatibility();
       } else {
@@ -413,7 +425,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
 
   void _zap(int delta) {
     if (_moving || _legacy) return;
-    unawaited(_stop());
+    unawaited(_stop(park: true));
     setState(() {
       _index = (_index + delta) % widget.channels.length;
       _alternateSource = null;

@@ -44,6 +44,10 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
     private final MethodChannel channel;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private ExoPlayer player;
+    private Player.Listener playbackListener;
+    private AnalyticsListener analyticsListener;
+    private boolean parked;
+    private final Runnable expirePark = this::release;
     private TextureRegistry.SurfaceTextureEntry texture;
     private Surface surface;
     private OkHttpClient client;
@@ -117,7 +121,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
                     result.error("INPUT", "Quelle fehlt", null);
                     return;
                 }
-                release();
+                if (!parked || tunnel != network.longValue()) release();
                 if (tunnel != network.longValue()) {
                     clearPool();
                     tunnel = network.longValue();
@@ -130,6 +134,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
             if (player != null && id.longValue() == session) {
                 switch (call.method) {
                     case "stop": release(); break;
+                    case "park": park(); break;
                     case "pause": player.pause(); screen(false); break;
                     case "play": player.play(); screen(true); break;
                     default: result.notImplemented(); return;
@@ -152,8 +157,12 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         rate = 0;
         error = "";
         Context context = activity.getApplicationContext();
-        texture = registry.createSurfaceTexture();
-        surface = new Surface(texture.surfaceTexture());
+        handler.removeCallbacks(expirePark);
+        parked = false;
+        if (texture == null) {
+            texture = registry.createSurfaceTexture();
+            surface = new Surface(texture.surfaceTexture());
+        }
         ensureClient();
         OkHttpDataSource.Factory http = new OkHttpDataSource.Factory(client)
                 .setUserAgent("StreamBoxTV/1.5 (Android)");
@@ -162,40 +171,41 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         DefaultLoadControl buffers = new DefaultLoadControl.Builder()
                 .setBufferDurationsMs(12000, 30000, 450, 3000)
                 .setTargetBufferBytes(24 * 1024 * 1024).build();
-        ExoPlayer p = new ExoPlayer.Builder(context, new DefaultRenderersFactory(context)
+        ExoPlayer p = player != null ? player : new ExoPlayer.Builder(context, new DefaultRenderersFactory(context)
                 .setEnableDecoderFallback(true))
                 .setLoadControl(buffers).setBandwidthMeter(meter).build();
         player = p;
         p.setVideoSurface(surface);
         p.setAudioAttributes(AudioAttributes.DEFAULT, true);
-        p.addListener(new Player.Listener() {
+        playbackListener = new Player.Listener() {
             @Override public void onRenderedFirstFrame() {
-                if (p != player || frame) return;
+                if (p != player || parked || session != id || frame) return;
                 frame = true;
                 emit();
             }
             @Override public void onVideoSizeChanged(VideoSize size) {
-                if (p != player || size.width <= 0 || size.height <= 0) return;
+                if (p != player || parked || session != id || size.width <= 0 || size.height <= 0) return;
                 height = size.height;
                 ratio = size.width * (double) size.pixelWidthHeightRatio / height;
                 texture.surfaceTexture().setDefaultBufferSize(size.width, size.height);
                 emit();
             }
             @Override public void onPlaybackStateChanged(int state) {
-                if (p != player) return;
+                if (p != player || parked || session != id) return;
                 if (state == Player.STATE_ENDED) error = "Ende";
                 emit();
             }
             @Override public void onPlayerError(PlaybackException e) {
-                if (p != player) return;
+                if (p != player || parked || session != id) return;
                 error = classify(e);
                 emit();
             }
-        });
-        p.addAnalyticsListener(new AnalyticsListener() {
+        };
+        p.addListener(playbackListener);
+        analyticsListener = new AnalyticsListener() {
             @Override public void onLoadStarted(EventTime time, LoadEventInfo info,
                                                  MediaLoadData data) {
-                if (p == player && mediaMs < 0 && data.dataType == C.DATA_TYPE_MEDIA
+                if (p == player && !parked && session == id && mediaMs < 0 && data.dataType == C.DATA_TYPE_MEDIA
                         && data.trackType != C.TRACK_TYPE_AUDIO
                         && data.trackType != C.TRACK_TYPE_TEXT) {
                     mediaMs = SystemClock.elapsedRealtime() - opened;
@@ -205,18 +215,19 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
 
             @Override public void onLoadCompleted(EventTime time, LoadEventInfo info,
                                                    MediaLoadData data) {
-                if (p == player && manifestMs < 0 && data.dataType == C.DATA_TYPE_MANIFEST) {
+                if (p == player && !parked && session == id && manifestMs < 0 && data.dataType == C.DATA_TYPE_MANIFEST) {
                     manifestMs = SystemClock.elapsedRealtime() - opened;
                     emit();
                 }
-                if (p != player || data.dataType != C.DATA_TYPE_MEDIA ||
+                if (p != player || parked || session != id || data.dataType != C.DATA_TYPE_MEDIA ||
                         data.trackType == C.TRACK_TYPE_AUDIO ||
                         data.trackType == C.TRACK_TYPE_TEXT ||
                         info.bytesLoaded <= 0 || info.loadDurationMs <= 0) return;
                 double sample = info.bytesLoaded * 8.0 / (info.loadDurationMs * 1000.0);
                 rate = segments++ == 0 ? sample : 0.65 * rate + 0.35 * sample;
             }
-        });
+        };
+        p.addAnalyticsListener(analyticsListener);
         p.setMediaSource(new HlsMediaSource.Factory(http)
                 .setLoadErrorHandlingPolicy(new PlaylistPolicy())
                 .setAllowChunklessPreparation(!inspectTracks)
@@ -269,7 +280,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
     };
 
     private void emit() {
-        if (player == null) return;
+        if (player == null || parked) return;
         Map<String, Object> status = new HashMap<>();
         status.put("id", session);
         status.put("setup", setupMs);
@@ -297,7 +308,27 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         }
     }
 
+    private void park() {
+        if (parked) return;
+        parked = true;
+        handler.removeCallbacks(tick);
+        screen(false);
+        if (playbackListener != null) player.removeListener(playbackListener);
+        if (analyticsListener != null) player.removeAnalyticsListener(analyticsListener);
+        playbackListener = null;
+        analyticsListener = null;
+        player.stop();
+        player.clearMediaItems();
+        warmup.cancel();
+        if (client != null) client.dispatcher().cancelAll();
+        handler.postDelayed(expirePark, 3000);
+    }
+
     private void release() {
+        handler.removeCallbacks(expirePark);
+        parked = false;
+        playbackListener = null;
+        analyticsListener = null;
         handler.removeCallbacks(tick);
         screen(false);
         ExoPlayer old = player;
