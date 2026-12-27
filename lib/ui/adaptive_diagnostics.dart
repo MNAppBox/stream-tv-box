@@ -2,6 +2,7 @@ part of 'adaptive_screen.dart';
 
 extension _AdaptiveDiagnostics on _AdaptiveScreenState {
   void _diagReset() {
+    _diagTunnel = -1;
     _diagLast = -10000;
     _diagPlaying = -1;
     _manifestAttempt.reset();
@@ -30,6 +31,14 @@ extension _AdaptiveDiagnostics on _AdaptiveScreenState {
     Event event = Event.manifestHttp,
   }) {
     if (sample == null) return;
+    final dns = sample['httpDnsMs'];
+    if (event == Event.manifestHttp &&
+        sample['httpResult'] == 1 &&
+        (sample['httpStatus'] ?? 0) >= 200 &&
+        (sample['httpStatus'] ?? 0) < 300 &&
+        dns != null) {
+      _vpn.recordManifestDns(_diagTunnel, dns);
+    }
     _diag(
       event,
       data: {

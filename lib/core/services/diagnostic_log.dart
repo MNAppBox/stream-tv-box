@@ -14,6 +14,7 @@ enum Event {
   vpnStage,
   vpnDiscovery,
   vpnAttempt,
+  vpnRouteTrial,
   vpnHandshake,
   vpnGeo,
   vpnReady,
@@ -129,6 +130,7 @@ enum Metric {
   mediaMs,
   frameMs,
   tunnelMs,
+  slowDnsCount,
   geoMs,
   disconnectMs,
   durationMs,
@@ -256,6 +258,7 @@ class DiagnosticLog {
   final _selectionTimes = <bool, List<int>>{};
   int _revision = 0, _dropped = 0, _id = 0, _chars = 0;
   int? _appReady;
+  Tag? _verifiedRoute, _trialRoute;
   int get now => _clock?.call() ?? _watch.elapsedMilliseconds;
   int get revision => _revision;
 
@@ -345,7 +348,9 @@ class DiagnosticLog {
     ].contains(event)) {
       _remember(_starts.putIfAbsent(event, () => []), values[Metric.totalMs]);
     }
+    if (event == Event.vpnRouteTrial) _trialRoute = tag;
     if (event == Event.vpnReady) {
+      _verifiedRoute = tag;
       for (final m in [Metric.tunnelMs, Metric.geoMs]) {
         _remember(_httpTimes.putIfAbsent(m, () => []), values[m]);
       }
@@ -409,6 +414,8 @@ class DiagnosticLog {
     'Stream Box TV – Hilfe & Fehlerbericht',
     'Sitzung: ${(now / 1000).toStringAsFixed(1)} s',
     'Erste Senderliste: ${_appReady == null ? "–" : "$_appReady ms"}',
+    'VPN-Route: ${_verifiedRoute?.name ?? "–"}',
+    'VPN-Routentest: ${_trialRoute?.name ?? "–"}',
     _summary('VPN-Bereitschaft', _starts[Event.vpnReady]),
     _summary('VPN-Tunnel', _httpTimes[Metric.tunnelMs]),
     _summary('VPN-Länderprüfung', _httpTimes[Metric.geoMs]),

@@ -96,7 +96,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   Channel get _primary => widget.channels[_index];
   Channel get _channel => _alternateSource ?? _primary;
   Timer? _infoTimer, _zapTimer, _deadline;
-  int _id = 0, _segments = 0, _height = 0;
+  int _id = 0, _segments = 0, _height = 0, _diagTunnel = -1;
   int? _texture;
   int _parkedId = 0;
   int _manifest = -1, _media = -1;
@@ -316,6 +316,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
           Metric.resilient: _resilient ? 1 : 0,
         },
       );
+      _diagTunnel = _vpn.tunnelId;
       final texture = await _bridge.invokeMethod<int>('open', {
         'id': id,
         'url': _channel.url,

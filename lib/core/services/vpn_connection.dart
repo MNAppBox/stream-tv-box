@@ -175,6 +175,10 @@ extension _VpnConnection on VpnService {
       },
     );
     _memory.verified(server.label, _now);
+    if (_attempts == 1 &&
+        _routeQuality.recordTunnel(server.label, open, _now)) {
+      unawaited(_saveQuality());
+    }
     unawaited(_save());
     _last = server.label;
     connectedVia = server.source;
@@ -269,11 +273,28 @@ extension _VpnConnection on VpnService {
         canChange = group.length > 1;
         await history;
         _guardVpn(revision);
-        final labels = _memory.connectionOrder(
+        final ranked = _memory.connectionOrder(
           [for (final s in group) s.label],
           rotate ? _last : null,
           _now,
         );
+        final labels = rotate
+            ? ranked
+            : _routeQuality.order(
+                ranked,
+                _now,
+                (id) => _memory.recentFailure(id, _now),
+              );
+        if (ranked.isNotEmpty && labels.first != ranked.first) {
+          log.add(
+            Event.vpnRouteTrial,
+            tag: DiagnosticLog.endpoint(labels.first, group.first.source),
+            data: {
+              Metric.count: _routeQuality.dnsCount(ranked.first, _now),
+              Metric.slowDnsCount: _routeQuality.slowDns(ranked.first, _now),
+            },
+          );
+        }
         DeServer lookup(String id) => group.firstWhere((s) => s.label == id);
         final pending = labels.map(lookup).toList();
         var refreshedLogin = false;

@@ -13,6 +13,7 @@ import 'live_health.dart';
 import 'stream_speed.dart';
 import 'tunnel_wait.dart';
 import 'vpn_network.dart';
+import 'vpn_route_quality.dart';
 import 'vpn_lifecycle.dart';
 
 part 'vpn_connection.dart';
@@ -49,6 +50,26 @@ class VpnService {
   bool _lostWhileBusy = false;
   String? _last;
   final _memory = RouteMemory();
+  final _routeQuality = VpnRouteQuality();
+  static const _qualityKey = 'de.route.quality.42';
+
+  void recordManifestDns(int tunnel, int milliseconds) {
+    if (vpnRequested &&
+        ready.value &&
+        !_busy &&
+        tunnel == _tunnelId &&
+        _last != null &&
+        _routeQuality.recordDns(_last!, milliseconds, _now)) {
+      unawaited(_saveQuality());
+    }
+  }
+
+  Future<void> _saveQuality() async {
+    try {
+      await _prefs?.setString(_qualityKey, _routeQuality.encode());
+    } catch (_) {}
+  }
+
   static const _memoryKey = 'de.speed.14';
   SharedPreferences? _prefs;
   int get _now => DateTime.now().millisecondsSinceEpoch;
@@ -57,6 +78,7 @@ class VpnService {
     try {
       _prefs = await SharedPreferences.getInstance();
       _memory.restore(_prefs?.getString(_memoryKey));
+      _routeQuality.restore(_prefs?.getString(_qualityKey), _now);
     } catch (_) {}
   }
 
