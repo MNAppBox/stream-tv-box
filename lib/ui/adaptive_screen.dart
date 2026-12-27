@@ -58,7 +58,6 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     with WidgetsBindingObserver {
   static const _bridge = MethodChannel('stream_box_tv/live15');
   static int _next = 0;
-  // Remember only successful alternate starts in this process and tunnel.
   static final _alternate = ChannelModeMemory<AlternateMode>();
   static final _trackHistory = ChannelModeMemory<bool>();
   static final _history = ChannelStart();
@@ -79,6 +78,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   final _firstFrame = FirstFrameWatch();
   final _startupMedia = StartupMediaWatch();
   final _manifestAttempt = ManifestAttempt();
+  final _manifestFollowups = ManifestFollowups();
   bool _resilient = false;
   final _runtime = PlaybackRecovery();
   final _reconnect = TunnelResume();

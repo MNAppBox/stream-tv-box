@@ -31,6 +31,8 @@ enum Event {
   manifest,
   manifestHttp,
   manifestGrace,
+  manifestFollowup,
+  manifestFollowupGrace,
   media,
   firstFrame,
   firstPlaying,
@@ -118,6 +120,7 @@ enum Metric {
   httpBodyMs,
   httpReuse,
   httpResponses,
+  followupIndex,
   attemptMs,
   mediaCompleteMs,
   firstPlayingMs,
@@ -357,6 +360,15 @@ class DiagnosticLog {
         _remember(_httpTimes.putIfAbsent(metric, () => []), values[metric]);
       }
     }
+    if (event == Event.manifestFollowup &&
+        values[Metric.httpResult] == 1 &&
+        (values[Metric.httpStatus] ?? 0) >= 200 &&
+        (values[Metric.httpStatus] ?? 0) < 300) {
+      _remember(
+        _starts.putIfAbsent(event, () => []),
+        values[Metric.httpElapsedMs],
+      );
+    }
     _counts.update(event, (n) => n + 1, ifAbsent: () => 1);
     final line = [
       '+${(time / 1000).toStringAsFixed(3)}s',
@@ -402,7 +414,8 @@ class DiagnosticLog {
       _httpTimes[Metric.httpHeadersMs],
     ),
     _summary('Manifest Antwortkörper', _httpTimes[Metric.httpBodyMs]),
-    'HTTP-Phasen: erster Manifest-Aufruf je Versuch; 0=offen, 1=beendet, 2=fehlgeschlagen (httpResult). '
+    _summary('Weitere HLS-Listen beim Start', _starts[Event.manifestFollowup]),
+    'HTTP-Phasen: erster Manifest-Aufruf sowie bis zu vier weitere Start-Aufrufe je Versuch; 0=offen, 1=beendet, 2=fehlgeschlagen (httpResult). '
         'httpStage: 1=Aufruf, 2=DNS, 3=Verbindung, 4=TLS, 5=Socket, 6=Anfrage, 7=Header, 8=Body. '
         'Headerzeit ist kein reiner Serverwert. Fehlende Phasen sind unbekannt.',
     'Ältere Detailzeilen verworfen: $_dropped',

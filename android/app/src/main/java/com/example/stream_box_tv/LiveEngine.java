@@ -228,7 +228,9 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
                 if (p != player || parked || session != id || frame) return;
                 frame = true;
                 frameMs = SystemClock.elapsedRealtime() - opened;
+                if (manifestTiming != null) manifestTiming.sealFollowups();
                 emit();
+                if (manifestTiming != null) manifestTiming.clearFollowups();
             }
             @Override public void onVideoSizeChanged(VideoSize size) {
                 if (p != player || parked || session != id || size.width <= 0 || size.height <= 0) return;
@@ -263,6 +265,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
                         && data.trackType != C.TRACK_TYPE_AUDIO
                         && data.trackType != C.TRACK_TYPE_TEXT) {
                     mediaMs = SystemClock.elapsedRealtime() - opened;
+                    if (manifestTiming != null) manifestTiming.sealFollowups();
                     emit();
                 }
             }

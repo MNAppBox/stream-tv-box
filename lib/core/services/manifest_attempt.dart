@@ -82,6 +82,128 @@ class ManifestAttempt {
   }
 }
 
+/// Additional initial HLS playlists (e.g. a master followed by a variant).
+/// No extra requests: the native player samples at most four existing calls.
+/// The ordinary manifest-only watchdog stays unchanged unless a fresh call
+/// is actually awaiting headers or receiving a successful response.
+class ManifestFollowups {
+  static const capacity = 4;
+  final _last = <int, Map<String, int>>{};
+  final _reported = <int>{};
+  final _current = <int>{};
+  final _observedAt = <int, int>{};
+  bool _graceNoted = false;
+
+  void reset() {
+    _last.clear();
+    _reported.clear();
+    _current.clear();
+    _observedAt.clear();
+    _graceNoted = false;
+  }
+
+  void observe(Map data, int now) {
+    _current.clear();
+    final samples = data['followupManifests'];
+    if (now < 0 || samples is! List) return;
+    for (final sample in samples.take(capacity)) {
+      if (sample is! Map) continue;
+      final index = sample['followupIndex'];
+      final stage = sample['httpStage'];
+      final result = sample['httpResult'];
+      final elapsed = sample['httpElapsedMs'];
+      if (index is! int ||
+          index < 1 ||
+          index > capacity ||
+          stage is! int ||
+          stage < 1 ||
+          stage > 8 ||
+          result is! int ||
+          result < 0 ||
+          result > 2 ||
+          elapsed is! int ||
+          elapsed < 0 ||
+          elapsed > 3600000) {
+        continue;
+      }
+      final values = <String, int>{'followupIndex': index};
+      for (final key in ManifestAttempt._keys) {
+        final value = sample[key];
+        if (value is int && value >= 0 && value <= 3600000) {
+          values[key] = value;
+        }
+      }
+      final previous = _last[index];
+      if (previous != null) {
+        if (previous['httpResult'] != 0) {
+          _current.add(index);
+          continue;
+        }
+        // Out-of-order or repeated snapshots must not refresh old evidence.
+        if (elapsed < previous['httpElapsedMs']! || now < _observedAt[index]!) {
+          continue;
+        }
+        if (elapsed == previous['httpElapsedMs'] &&
+            stage == previous['httpStage'] &&
+            result == previous['httpResult'] &&
+            values['httpStatus'] == previous['httpStatus']) {
+          _current.add(index);
+          continue;
+        }
+      }
+      _last[index] = values;
+      _observedAt[index] = now;
+      _current.add(index);
+    }
+  }
+
+  /// Bound each real request and the entire native open independently.
+  /// No grace for DNS/TLS, HTTP rejection, failed/finished calls or stale
+  /// status. Do not mask an explicit player error.
+  bool grace({required int now, required int attemptMs}) {
+    if (attemptMs < 0 || attemptMs >= 20000 || now < 0) return false;
+    final samples = _current.map((index) => _last[index]!);
+    if (samples.any(
+      (sample) =>
+          sample['httpResult'] == 2 || (sample['httpStatus'] ?? 0) >= 400,
+    )) {
+      return false;
+    }
+    return samples.any((sample) {
+      if (sample['httpResult'] != 0) return false;
+      final stage = sample['httpStage'];
+      final status = sample['httpStatus'] ?? 0;
+      final observed = _observedAt[sample['followupIndex']]!;
+      if (now < observed || now - observed > 2500) return false;
+      final age = sample['httpElapsedMs']! + now - observed;
+      if (stage == 6 && status == 0) return age < 9000;
+      return (stage == 7 || stage == 8) &&
+          status >= 200 &&
+          status < 300 &&
+          age < 11000;
+    });
+  }
+
+  bool takeGraceNotice() {
+    if (_graceNoted) return false;
+    _graceNoted = true;
+    return true;
+  }
+
+  List<Map<String, int>> takeReports({bool closing = false}) {
+    final reports = <Map<String, int>>[];
+    for (final entry in _last.entries) {
+      if (_reported.contains(entry.key) ||
+          (!closing && entry.value['httpResult'] == 0)) {
+        continue;
+      }
+      _reported.add(entry.key);
+      reports.add(Map.unmodifiable(entry.value));
+    }
+    return reports;
+  }
+}
+
 /// Preserve the original eight-second normal legacy startup window. If a
 /// low-profile retry is still empty at eight seconds, give it two more
 /// seconds instead of five. Buffered or standard-quality attempts keep the

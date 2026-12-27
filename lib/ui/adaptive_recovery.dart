@@ -9,6 +9,23 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
         !_paused &&
         _vpn.ready.value &&
         _startupMedia.manifestStalled(_clock.elapsedMilliseconds)) {
+      if (!_probe.recovering &&
+          _media < 0 &&
+          _manifestFollowups.grace(
+            now: _clock.elapsedMilliseconds,
+            attemptMs: _attempt.elapsedMilliseconds,
+          )) {
+        if (_manifestFollowups.takeGraceNotice()) {
+          _diag(
+            Event.manifestFollowupGrace,
+            data: {
+              Metric.durationMs: _stall.elapsedMilliseconds,
+              Metric.attemptMs: _attempt.elapsedMilliseconds,
+            },
+          );
+        }
+        return;
+      }
       problem = 'HLS-Medienstart';
     }
     final detected = problem == 'Freeze' || problem == 'Puffer';

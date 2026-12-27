@@ -121,7 +121,8 @@ extension _AdaptiveEvents on _AdaptiveScreenState {
       segments: _segments,
       bufferMs: (_buffer * 1000).round(),
     )) {
-      await _recover(id, 'HLS-Medienstart');
+      // Use the same transport-aware decision as the periodic watchdog.
+      await _recover(id, '');
       return;
     }
     if (_firstFrame.observe(

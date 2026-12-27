@@ -5,20 +5,33 @@ extension _AdaptiveDiagnostics on _AdaptiveScreenState {
     _diagLast = -10000;
     _diagPlaying = -1;
     _manifestAttempt.reset();
+    _manifestFollowups.reset();
   }
 
   void _diagTransport(Map data) {
-    _manifestAttempt.observe(data, _clock.elapsedMilliseconds);
+    final now = _clock.elapsedMilliseconds;
+    _manifestAttempt.observe(data, now);
+    _manifestFollowups.observe(data, now);
     _writeTransport(_manifestAttempt.takeReport());
+    for (final sample in _manifestFollowups.takeReports()) {
+      _writeTransport(sample, event: Event.manifestFollowup);
+    }
   }
 
-  void _diagTransportEnd() =>
-      _writeTransport(_manifestAttempt.takeReport(closing: true));
+  void _diagTransportEnd() {
+    _writeTransport(_manifestAttempt.takeReport(closing: true));
+    for (final sample in _manifestFollowups.takeReports(closing: true)) {
+      _writeTransport(sample, event: Event.manifestFollowup);
+    }
+  }
 
-  void _writeTransport(Map<String, int>? sample) {
+  void _writeTransport(
+    Map<String, int>? sample, {
+    Event event = Event.manifestHttp,
+  }) {
     if (sample == null) return;
     _diag(
-      Event.manifestHttp,
+      event,
       data: {
         for (final metric in Metric.values)
           if (sample.containsKey(metric.name)) metric: sample[metric.name],
