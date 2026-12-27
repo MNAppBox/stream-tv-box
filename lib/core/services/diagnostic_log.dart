@@ -31,6 +31,10 @@ enum Event {
   manifest,
   media,
   firstFrame,
+  firstPlaying,
+  earlyBufferLearned,
+  manualRetry,
+  retryDeferred,
   legacyStarted,
   playback,
   bufferStart,
@@ -99,6 +103,12 @@ enum Metric {
   selectionMs,
   setupMs,
   manifestMs,
+  manifestRequestMs,
+  manifestLoadMs,
+  mediaCompleteMs,
+  firstPlayingMs,
+  resilient,
+  vpnEnabled,
   mediaMs,
   frameMs,
   tunnelMs,
@@ -306,10 +316,17 @@ class DiagnosticLog {
     if (event == Event.appReady) _appReady ??= values[Metric.totalMs]?.round();
     if ([
       Event.firstFrame,
+      Event.firstPlaying,
       Event.legacyStarted,
       Event.vpnReady,
     ].contains(event)) {
       _remember(_starts.putIfAbsent(event, () => []), values[Metric.totalMs]);
+    }
+    if (event == Event.manifest) {
+      _remember(
+        _starts.putIfAbsent(event, () => []),
+        values[Metric.manifestMs],
+      );
     }
     _counts.update(event, (n) => n + 1, ifAbsent: () => 1);
     final line = [
@@ -345,6 +362,8 @@ class DiagnosticLog {
     _summary('Senderwahl bis Bild/Start', _selectionTimes[false]),
     _summary('Senderwechsel bis Bild/Start', _selectionTimes[true]),
     _summary('Native Bildstarts', _starts[Event.firstFrame]),
+    _summary('Erstes Bild + laufender Player', _starts[Event.firstPlaying]),
+    _summary('Erste HLS-Liste', _starts[Event.manifest]),
     _summary('Alternativer Wiedergabestart', _starts[Event.legacyStarted]),
     'Ältere Detailzeilen verworfen: $_dropped',
     'Zähler: ${_counts.entries.map((e) => "${e.key.name}=${e.value}").join(", ")}',

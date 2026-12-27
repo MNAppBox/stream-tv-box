@@ -54,6 +54,27 @@ class ChannelPlayback {
     entry.healthyWindows = 0;
   }
 
+  /// Learn from an actual post-start interruption, even if it recovers
+  /// before the long failure watchdog. Ignore first-frame/initial buffering.
+  bool earlyBuffering(
+    int tunnel,
+    String url,
+    int now, {
+    required int playingAgeMs,
+    required int stallMs,
+  }) {
+    if (tunnel <= 0 ||
+        url.isEmpty ||
+        now < 0 ||
+        playingAgeMs < 0 ||
+        playingAgeMs > 20000 ||
+        stallMs < 1500) {
+      return false;
+    }
+    buffering(tunnel, url, now);
+    return true;
+  }
+
   PlaybackPlan plan(int tunnel, String url, int now, int normal) {
     _prune(tunnel, now);
     final entry = _entries[url];

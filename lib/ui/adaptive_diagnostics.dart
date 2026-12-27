@@ -1,6 +1,51 @@
 part of 'adaptive_screen.dart';
 
 extension _AdaptiveDiagnostics on _AdaptiveScreenState {
+  void _diagReset() {
+    _diagLast = -10000;
+    _diagPlaying = -1;
+  }
+
+  bool _allowManualRetry() {
+    if (!mounted) return false;
+    final left = _requestGuard.remaining(
+      _channel.url,
+      _vpn.tunnelId,
+      _clock.elapsedMilliseconds,
+    );
+    if (left == 0) return true;
+    if (_requestGuard.takeNotice()) {
+      _diag(
+        Event.retryDeferred,
+        failure: Failure.classify(_error),
+        data: {Metric.durationMs: left},
+      );
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
+        SnackBar(content: Text('Bitte noch ${(left / 1000).ceil()} s warten.')),
+      );
+    }
+    return false;
+  }
+
+  void _learnEarlyStall(int stallMs) {
+    if (_diagPlaying < 0 || !_vpn.ready.value) return;
+    final playingAge = _attempt.elapsedMilliseconds - _diagPlaying;
+    if (_AdaptiveScreenState._channelPlayback.earlyBuffering(
+      _vpn.tunnelId,
+      _channel.url,
+      _AdaptiveScreenState._age.elapsedMilliseconds,
+      playingAgeMs: playingAge,
+      stallMs: stallMs,
+    )) {
+      _diag(
+        Event.earlyBufferLearned,
+        data: {Metric.durationMs: stallMs, Metric.totalMs: playingAge},
+      );
+    }
+  }
+
   void _diag(
     Event event, {
     Tag? tag,
@@ -34,10 +79,16 @@ extension _AdaptiveDiagnostics on _AdaptiveScreenState {
     bool wasWaiting,
     int stall,
   ) {
+    num? n(String key) => data[key] is num ? data[key] as num : null;
     if (manifest)
       _diag(
         Event.manifest,
-        data: {Metric.setupMs: _nativeSetup, Metric.manifestMs: _manifest},
+        data: {
+          Metric.setupMs: _nativeSetup,
+          Metric.manifestMs: _manifest,
+          Metric.manifestRequestMs: n('manifestRequestMs'),
+          Metric.manifestLoadMs: n('manifestLoadMs'),
+        },
       );
     if (media) _diag(Event.media, data: {Metric.mediaMs: _media});
     if (first)
@@ -49,6 +100,22 @@ extension _AdaptiveDiagnostics on _AdaptiveScreenState {
           Metric.frameMs: _nativeFrame,
         },
       );
+    final playing = (n('firstPlayingMs') ?? -1).toInt();
+    final firstPlaying = _diagPlaying < 0 && playing >= 0;
+    if (wasFrame && wasWaiting && !_waiting && !_paused)
+      _learnEarlyStall(stall);
+    if (firstPlaying) {
+      _diagPlaying = playing;
+      _diag(
+        Event.firstPlaying,
+        tag: Tag.native,
+        data: {
+          Metric.totalMs: playing,
+          Metric.bufferMs: (_buffer * 1000).round(),
+          Metric.vpnEnabled: _vpn.vpnRequested ? 1 : 0,
+        },
+      );
+    }
     if (wasFrame && wasWaiting != _waiting && !_paused)
       _diag(
         _waiting ? Event.bufferStart : Event.bufferEnd,
@@ -56,13 +123,13 @@ extension _AdaptiveDiagnostics on _AdaptiveScreenState {
       );
     final now = _clock.elapsedMilliseconds;
     if (!first &&
+        !firstPlaying &&
         !manifest &&
         !media &&
         wasWaiting == _waiting &&
         now - _diagLast < 10000)
       return;
     _diagLast = now;
-    num? n(String key) => data[key] is num ? data[key] as num : null;
     _diag(
       Event.playback,
       tag: Tag.native,
@@ -81,6 +148,8 @@ extension _AdaptiveDiagnostics on _AdaptiveScreenState {
         Metric.mediaLoads: n('mediaLoads'),
         Metric.manifestBytes: n('manifestBytes'),
         Metric.manifestLoads: n('manifestLoads'),
+        Metric.mediaCompleteMs: n('mediaCompleteMs'),
+        Metric.firstPlayingMs: n('firstPlayingMs'),
       },
     );
   }

@@ -56,12 +56,13 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
     private Surface surface;
     private OkHttpClient client;
     private long session, tunnel, opened, manifestMs, mediaMs, setupMs, frameMs;
+    private long manifestRequestMs, manifestLoadMs, mediaCompleteMs, firstPlayingMs;
     private final OriginWarmup warmup = new OriginWarmup();
 
     private void ensureClient() {
         // Keep connections for consecutive segments, never across VPN switches.
         if (client == null) client = new OkHttpClient.Builder()
-                .connectionPool(new ConnectionPool(4, 30, TimeUnit.SECONDS))
+                .connectionPool(new ConnectionPool(6, 60, TimeUnit.SECONDS))
                 .connectTimeout(7, TimeUnit.SECONDS)
                 .readTimeout(12, TimeUnit.SECONDS)
                 .build();
@@ -178,6 +179,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         session = id;
         opened = SystemClock.elapsedRealtime();
         manifestMs = mediaMs = setupMs = frameMs = -1;
+        manifestRequestMs = manifestLoadMs = mediaCompleteMs = firstPlayingMs = -1;
         frame = false;
         segments = height = 0;
         videoBytes = videoLoadMs = mediaBytes = mediaLoads = manifestBytes = manifestLoads = 0;
@@ -198,7 +200,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
             DefaultBandwidthMeter meter = new DefaultBandwidthMeter.Builder(context)
                     .setInitialBitrateEstimate(initial).build();
             DefaultLoadControl buffers = new DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(resilient ? 16000 : 12000, 30000, 450,
+                    .setBufferDurationsMs(resilient ? 16000 : 12000, 30000, resilient ? 1250 : 750,
                             resilient ? 4500 : 3000)
                     .setTargetBufferBytes(24 * 1024 * 1024).build();
             player = new ExoPlayer.Builder(context, new DefaultRenderersFactory(context)
@@ -229,6 +231,9 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
                 if (state == Player.STATE_ENDED) error = "Ende";
                 emit();
             }
+            @Override public void onIsPlayingChanged(boolean isPlaying) {
+                if (p == player && !parked && session == id) emit();
+            }
             @Override public void onPlayerError(PlaybackException e) {
                 if (p != player || parked || session != id) return;
                 error = classify(e);
@@ -239,6 +244,10 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         analyticsListener = new AnalyticsListener() {
             @Override public void onLoadStarted(EventTime time, LoadEventInfo info,
                                                  MediaLoadData data) {
+                if (p == player && !parked && session == id
+                        && manifestRequestMs < 0 && data.dataType == C.DATA_TYPE_MANIFEST) {
+                    manifestRequestMs = SystemClock.elapsedRealtime() - opened;
+                }
                 if (p == player && !parked && session == id && mediaMs < 0 && data.dataType == C.DATA_TYPE_MEDIA
                         && data.trackType != C.TRACK_TYPE_AUDIO
                         && data.trackType != C.TRACK_TYPE_TEXT) {
@@ -255,6 +264,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
                     manifestLoads++;
                     if (manifestMs < 0) {
                         manifestMs = SystemClock.elapsedRealtime() - opened;
+                        manifestLoadMs = info.loadDurationMs;
                         emit();
                     }
                 }
@@ -266,6 +276,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
                         data.trackType == C.TRACK_TYPE_AUDIO ||
                         data.trackType == C.TRACK_TYPE_TEXT ||
                         info.bytesLoaded <= 0 || info.loadDurationMs <= 0) return;
+                if (mediaCompleteMs < 0) mediaCompleteMs = SystemClock.elapsedRealtime() - opened;
                 videoBytes += info.bytesLoaded;
                 videoLoadMs += info.loadDurationMs;
                 double sample = info.bytesLoaded * 8.0 / (info.loadDurationMs * 1000.0);
@@ -291,7 +302,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
                 for (Throwable cause = info.exception; cause != null; cause = cause.getCause()) {
                     if (cause instanceof HttpDataSource.InvalidResponseCodeException) {
                         int code = ((HttpDataSource.InvalidResponseCodeException) cause).responseCode;
-                        if (code == 401 || code == 403 || code == 410 || code == 429) {
+                        if (code == 401 || code == 403 || code == 410 || code == 429 || code == 441) {
                             return C.TIME_UNSET;
                         }
                         break;
@@ -326,6 +337,9 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
 
     private void emit() {
         if (player == null || parked) return;
+        if (firstPlayingMs < 0 && frame && player.isPlaying()) {
+            firstPlayingMs = SystemClock.elapsedRealtime() - opened;
+        }
         Map<String, Object> status = new HashMap<>();
         status.put("id", session);
         status.put("setup", setupMs);
@@ -333,6 +347,10 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         status.put("media", mediaMs);
         status.put("frame", frame);
         status.put("frameMs", frameMs);
+        status.put("manifestRequestMs", manifestRequestMs);
+        status.put("manifestLoadMs", manifestLoadMs);
+        status.put("mediaCompleteMs", mediaCompleteMs);
+        status.put("firstPlayingMs", firstPlayingMs);
         status.put("waiting", !frame || player.getPlaybackState() == Player.STATE_BUFFERING);
         status.put("positionMs", player.getCurrentPosition());
         status.put("playing", player.isPlaying());

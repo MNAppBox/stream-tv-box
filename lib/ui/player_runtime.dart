@@ -11,11 +11,9 @@ extension _PlayerRuntime on _PlayerScreenState {
     // The error stream may also report recoverable segment warnings.
     // Wait for actual lack of progress before taking any action.
     final normalized = text.toLowerCase();
-    final http = RegExp(
-      r'\b(?:http(?: error| status)?(?: code)?[: /]+|server returned )(401|403|404|410|429|5\d\d)\b',
-    ).firstMatch(normalized);
+    final http = RequestGuard.status(normalized);
     if (http != null) {
-      _error = 'HTTP ${http[1]}';
+      _error = 'HTTP $http';
     } else if (normalized.contains('certificate') ||
         normalized.contains('ssl') ||
         normalized.contains('tls')) {
@@ -92,7 +90,21 @@ extension _PlayerRuntime on _PlayerScreenState {
   }
 
   void _finishFailure(String reason) {
-    _diag(Event.playerFailure, failure: Failure.classify(reason));
+    _requestGuard.remember(
+      _key,
+      _vpn.tunnelId,
+      _runtimeClock.elapsedMilliseconds,
+      reason,
+    );
+    _error = reason;
+    _diag(
+      Event.playerFailure,
+      failure: Failure.classify(reason),
+      data: {
+        Metric.totalMs: _watch.elapsedMilliseconds,
+        Metric.vpnEnabled: _vpn.vpnRequested ? 1 : 0,
+      },
+    );
     _failTimer?.cancel();
     _progress.reset();
     if (!_runtime.rendered && !_userPaused) {
@@ -104,7 +116,7 @@ extension _PlayerRuntime on _PlayerScreenState {
     _redrawRuntime(() {
       _loading = false;
       _failed = true;
-      _status = 'Sender nicht verfügbar · OK zum Wiederholen';
+      _status = RequestGuard.description(reason);
     });
     unawaited(_player.stop());
   }

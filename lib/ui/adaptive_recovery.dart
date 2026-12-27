@@ -173,11 +173,23 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
       action = LiveAction.stop;
     }
     if (action == LiveAction.stop) {
+      _requestGuard.remember(
+        _channel.url,
+        _vpn.tunnelId,
+        _clock.elapsedMilliseconds,
+        problem,
+      );
       _diag(
         Event.playerFailure,
         failure: Failure.classify(
           problem.isEmpty ? (_frame ? 'Puffer' : 'Start') : problem,
         ),
+        data: {
+          Metric.totalMs: _attempt.elapsedMilliseconds,
+          Metric.manifestMs: _manifest,
+          Metric.mediaMs: _media,
+          Metric.vpnEnabled: _vpn.vpnRequested ? 1 : 0,
+        },
       );
       if (!_runtime.rendered && !_paused) {
         unawaited(_vpn.noteDirect(_channel.url, started: false));

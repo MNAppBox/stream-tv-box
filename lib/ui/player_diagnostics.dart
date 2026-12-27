@@ -1,6 +1,28 @@
 part of 'player_screen.dart';
 
 extension _PlayerDiagnostics on _PlayerScreenState {
+  bool _allowManualRetry() {
+    final left = _requestGuard.remaining(
+      _key,
+      _vpn.tunnelId,
+      _runtimeClock.elapsedMilliseconds,
+    );
+    if (left == 0) return true;
+    if (_requestGuard.takeNotice()) {
+      _diag(
+        Event.retryDeferred,
+        failure: Failure.classify(_error),
+        data: {Metric.durationMs: left},
+      );
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
+        SnackBar(content: Text('Bitte noch ${(left / 1000).ceil()} s warten.')),
+      );
+    }
+    return false;
+  }
+
   void _diag(
     Event event, {
     Tag tag = Tag.legacy,

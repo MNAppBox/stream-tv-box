@@ -7,6 +7,7 @@ import '../core/models/channel.dart';
 import '../core/services/channel_playback.dart';
 import '../core/services/live_health.dart';
 import '../core/services/playback_recovery.dart';
+import '../core/services/request_guard.dart';
 import '../core/services/source_failover.dart';
 import '../core/services/diagnostic_log.dart';
 import '../core/services/startup_media.dart' show StartupMediaWatch;
@@ -69,6 +70,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   final _clock = Stopwatch()..start();
   final _stalls = StallWindow();
   final _retry = StartupRetry();
+  final _requestGuard = RequestGuard();
   final _probe = TrackProbe(_trackHistory);
   int _probeTunnel = 0, _selectionRevision = 0;
   final _playback = PlaybackWindow();
@@ -104,7 +106,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   bool _overlay = true, _background = false;
   String _error = '';
   late int _diagSelection;
-  int _diagLast = -10000;
+  int _diagLast = -10000, _diagPlaying = -1;
 
   @override
   void initState() {
@@ -153,12 +155,6 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     _parkedId = 0;
     return Future.wait<void>([_command('stop', old), _command('stop', parked)])
         .then<void>((_) {});
-  }
-
-  void _leave() {
-    if (mounted && ModalRoute.of(context)?.isCurrent == true) {
-      Navigator.of(context).pop();
-    }
   }
 
   @override
@@ -267,8 +263,12 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       _rate = _buffer = 0;
       _ratio = 16 / 9;
     });
-    _diagLast = -10000;
-    _diag(Event.playerOpen, tag: Tag.native);
+    _diagReset();
+    _diag(
+      Event.playerOpen,
+      tag: Tag.native,
+      data: {Metric.vpnEnabled: _vpn.vpnRequested ? 1 : 0},
+    );
     try {
       await _vpn.verify();
     } catch (_) {
@@ -305,7 +305,11 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       _diag(
         Event.playback,
         tag: Tag.native,
-        data: {Metric.initialKbps: initial / 1000, Metric.routeMbps: _vpn.mbps},
+        data: {
+          Metric.initialKbps: initial / 1000,
+          Metric.routeMbps: _vpn.mbps,
+          Metric.resilient: _resilient ? 1 : 0,
+        },
       );
       final texture = await _bridge.invokeMethod<int>('open', {
         'id': id,
@@ -334,6 +338,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   void _redraw(VoidCallback callback) => setState(callback);
 
   Future<void> _compatibility({AlternateMode? remember}) async {
+    if (_error.isNotEmpty && !_allowManualRetry()) return;
     if (_legacy ||
         _moving ||
         _background ||
@@ -392,14 +397,6 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     });
   }
 
-  void _info() {
-    _infoTimer?.cancel();
-    setState(() => _overlay = true);
-    _infoTimer = Timer(const Duration(seconds: 5), () {
-      if (mounted) setState(() => _overlay = false);
-    });
-  }
-
   void _zap(int delta) {
     if (_moving || _legacy || _reconnect.pending || widget.channels.length < 2)
       return;
@@ -433,6 +430,9 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     }
     if (_moving) return;
     if (_error.isNotEmpty || (_paused && _id == 0)) {
+      if (_error.isNotEmpty && !_allowManualRetry()) return;
+      if (_error.isNotEmpty)
+        _diag(Event.manualRetry, failure: Failure.classify(_error));
       _start
         ..reset()
         ..start();

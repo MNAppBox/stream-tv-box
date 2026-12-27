@@ -9,6 +9,7 @@ import '../core/models/channel.dart';
 import '../core/services/library.dart';
 import '../core/services/diagnostic_log.dart';
 import '../core/services/playback_recovery.dart';
+import '../core/services/request_guard.dart';
 import '../core/services/tunnel_resume.dart';
 import '../core/services/vpn_service.dart';
 import '../core/services/stream_speed.dart';
@@ -56,6 +57,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   final _runtimeClock = Stopwatch()..start();
   final _progress = PlaybackWatch();
   final _runtime = PlaybackRecovery();
+  final _requestGuard = RequestGuard();
   final _reconnect = TunnelResume();
   bool _networkStopping = false;
   String _holdStatus = '';
@@ -171,9 +173,9 @@ class _PlayerScreenState extends State<PlayerScreen>
         _recordRuntimeIssue(text);
         return;
       }
-      final code = RegExp(r'\b(401|403|404|410|429|5\d\d)\b').firstMatch(text);
+      final code = RequestGuard.status(text);
       if (code != null) {
-        _error = 'HTTP ${code[1]}';
+        _error = 'HTTP $code';
       } else if (text.toLowerCase().contains('certificate') ||
           text.toLowerCase().contains('ssl') ||
           text.toLowerCase().contains('tls')) {
@@ -237,6 +239,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     _diag(
       Event.playerOpen,
       data: {
+        Metric.vpnEnabled: _vpn.vpnRequested ? 1 : 0,
         Metric.initialKbps: bitrate == null ? null : bitrate / 1000,
         Metric.routeMbps: _vpn.mbps,
       },
@@ -416,6 +419,8 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
     if (_loading || _recovering || _returning) return;
     if (_failed) {
+      if (!_allowManualRetry()) return;
+      _diag(Event.manualRetry, failure: Failure.classify(_error));
       _open();
     } else {
       _userPaused = _player.state.playing;

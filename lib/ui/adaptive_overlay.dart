@@ -1,6 +1,20 @@
 part of 'adaptive_screen.dart';
 
 extension _AdaptiveOverlay on _AdaptiveScreenState {
+  void _leave() {
+    if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+      Navigator.of(context).pop();
+    }
+  }
+
+  void _info() {
+    _infoTimer?.cancel();
+    _redraw(() => _overlay = true);
+    _infoTimer = Timer(const Duration(seconds: 5), () {
+      if (mounted) _redraw(() => _overlay = false);
+    });
+  }
+
   Widget _details(bool pending) => SafeArea(
     child: Align(
       alignment: pending ? Alignment.center : Alignment.bottomLeft,
@@ -58,8 +72,7 @@ extension _AdaptiveOverlay on _AdaptiveScreenState {
               ] else if (_moving)
                 const Text('Verbindung wird wiederhergestellt …')
               else ...[
-                if (_error.isNotEmpty)
-                  const Text('Sender nicht verfügbar · OK zum Wiederholen'),
+                if (_error.isNotEmpty) Text(RequestGuard.description(_error)),
                 if (_paused) const Text('Pause · OK zum Fortsetzen'),
                 if (pending && _error.isEmpty && !_paused)
                   const Text('Wiedergabe wird vorbereitet …'),
