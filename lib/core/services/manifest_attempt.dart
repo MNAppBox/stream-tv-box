@@ -32,6 +32,25 @@ class ManifestAttempt {
     if (stage < 1 || stage > 8 || result is! int || result < 0 || result > 2) {
       return;
     }
+    // A terminal call cannot become pending again. Preserve its report.
+    if (_values.isNotEmpty && _values['httpResult'] != 0) return;
+    if (now < _observedAt) return;
+    final elapsed = data['httpElapsedMs'];
+    final previousElapsed = _values['httpElapsedMs'];
+    if (elapsed is int && previousElapsed != null) {
+      if (elapsed < previousElapsed) return;
+      if (elapsed == previousElapsed &&
+          stage == _values['httpStage'] &&
+          result == _values['httpResult'] &&
+          (data['httpStatus'] ?? 0) == (_values['httpStatus'] ?? 0)) {
+        return;
+      }
+    }
+    // Missing elapsed timing must not refresh an existing timed sample.
+    if (previousElapsed != null &&
+        (elapsed is! int || elapsed < 0 || elapsed > 3600000)) {
+      return;
+    }
     _values.clear();
     for (final key in _keys) {
       final value = data[key];
