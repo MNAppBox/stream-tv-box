@@ -53,6 +53,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
     private Player.Listener playbackListener;
     private AnalyticsListener analyticsListener;
     private boolean parked, playerResilient;
+    private int lastIntentReason;
     private long playerSeed;
     private final Runnable expirePark = this::release;
     private TextureRegistry.SurfaceTextureEntry texture;
@@ -223,7 +224,11 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         final ExoPlayer p = player;
         p.setVideoSurface(surface);
         p.setAudioAttributes(AudioAttributes.DEFAULT, true);
+        lastIntentReason = -1;
         playbackListener = new Player.Listener() {
+            @Override public void onPlayWhenReadyChanged(boolean ready, int reason) {
+                if (p == player && !parked && session == id) lastIntentReason = reason;
+            }
             @Override public void onRenderedFirstFrame() {
                 if (p != player || parked || session != id || frame) return;
                 frame = true;
@@ -371,6 +376,10 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         status.put("waiting", !frame || player.getPlaybackState() == Player.STATE_BUFFERING);
         status.put("positionMs", player.getCurrentPosition());
         status.put("playing", player.isPlaying());
+        status.put("playerState", player.getPlaybackState());
+        status.put("playIntent", player.getPlayWhenReady() ? 1 : 0);
+        status.put("suppression", player.getPlaybackSuppressionReason());
+        status.put("intentReason", lastIntentReason);
         status.put("segments", segments);
         status.put("rate", rate);
         status.put("videoBytes", videoBytes);

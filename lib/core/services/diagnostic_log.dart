@@ -155,6 +155,11 @@ enum Metric {
   vpnRxBytes,
   vpnTxBytes,
   playing,
+  playerState,
+  playIntent,
+  suppression,
+  intentReason,
+  uiPaused,
   waiting,
   validated,
   sdk,
@@ -340,6 +345,11 @@ class DiagnosticLog {
     ].contains(event)) {
       _remember(_starts.putIfAbsent(event, () => []), values[Metric.totalMs]);
     }
+    if (event == Event.vpnReady) {
+      for (final m in [Metric.tunnelMs, Metric.geoMs]) {
+        _remember(_httpTimes.putIfAbsent(m, () => []), values[m]);
+      }
+    }
     if (event == Event.manifest) {
       _remember(
         _starts.putIfAbsent(event, () => []),
@@ -400,6 +410,8 @@ class DiagnosticLog {
     'Sitzung: ${(now / 1000).toStringAsFixed(1)} s',
     'Erste Senderliste: ${_appReady == null ? "–" : "$_appReady ms"}',
     _summary('VPN-Bereitschaft', _starts[Event.vpnReady]),
+    _summary('VPN-Tunnel', _httpTimes[Metric.tunnelMs]),
+    _summary('VPN-Länderprüfung', _httpTimes[Metric.geoMs]),
     _summary('Senderwahl bis Bild/Start', _selectionTimes[false]),
     _summary('Senderwechsel bis Bild/Start', _selectionTimes[true]),
     _summary('Native Bildstarts', _starts[Event.firstFrame]),
@@ -420,6 +432,9 @@ class DiagnosticLog {
         'Headerzeit ist kein reiner Serverwert. Fehlende Phasen sind unbekannt.',
     'Ältere Detailzeilen verworfen: $_dropped',
     'Zähler: ${_counts.entries.map((e) => "${e.key.name}=${e.value}").join(", ")}',
+    'Player: playerState=3 bereit, playIntent=1 Wiedergabe angefordert, '
+        'suppression=0 keine Unterdrückung, intentReason=letzter Änderungsgrund, '
+        'uiPaused=1 Pause in der App.',
     'UID-Traffic umfasst App-Verkehr, ggf. VPN-Anteile; nicht addieren. '
         'HLS-Raten sind gemessene Downloads; ABR-Vorgaben sind keine Messungen. '
         'VPN-Zähler sind Plugin-Werte; fehlende Werte sind unbekannt.',

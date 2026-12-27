@@ -124,6 +124,7 @@ class VpnNetwork {
     try {
       return await firstCountry(
         () => _once(location, active: active, scope: scope),
+        delay: const Duration(milliseconds: 200),
         fallback: () => _once(backup, active: active, scope: scope),
         onProvider: onProvider,
         scope: scope,
