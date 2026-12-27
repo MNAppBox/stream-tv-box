@@ -8,6 +8,7 @@ import 'package:openvpn_flutter/openvpn_flutter.dart';
 
 import 'de_provider.dart';
 import 'direct_access.dart';
+import 'diagnostic_log.dart';
 import 'live_health.dart';
 import 'stream_speed.dart';
 import 'tunnel_wait.dart';
@@ -134,6 +135,10 @@ class VpnService {
 
   Future<void> setVpnEnabled(bool enabled) async {
     if (!_intent.select(enabled)) return;
+    DiagnosticLog.instance.add(
+      Event.vpnMode,
+      tag: enabled ? Tag.vpn : Tag.direct,
+    );
     _sources = _newSources();
     _timer?.cancel();
     _enabled = enabled;
@@ -190,8 +195,31 @@ class VpnService {
         .initialize(disconnectOnTaskRemoved: true)
         .timeout(const Duration(seconds: 15));
     _initialized = true;
+    final log = DiagnosticLog.instance;
+    Tag? last;
+    var lastTraffic = -10000;
+    _vpn.statusStream.listen((VpnStatus? status) {
+      if (status == null || !vpnRequested || !_vpn.currentStage.isConnected)
+        return;
+      final now = log.now;
+      if (now - lastTraffic < 10000) return;
+      final rx = DiagnosticLog.counter(status.byteIn),
+          tx = DiagnosticLog.counter(status.byteOut);
+      if (rx == null && tx == null) return;
+      lastTraffic = now;
+      log.add(
+        Event.vpnTraffic,
+        data: {Metric.vpnRxBytes: rx, Metric.vpnTxBytes: tx},
+      );
+    }, onError: (Object _) {});
     _vpn.stageStream.listen(
       (s) {
+        final stage = DiagnosticLog.stage(s.name);
+        if (stage != last) {
+          last = stage;
+          log.add(Event.vpnStage, tag: stage);
+          if (!s.isConnected) lastTraffic = -10000;
+        }
         if (vpnRequested) {
           if (!s.isConnected) _lost();
         } else if (ready.value && !s.isDisconnected) {
@@ -212,6 +240,7 @@ class VpnService {
   void _lost() {
     _connectionGeneration++;
     if (!vpnRequested || !ready.value) return;
+    DiagnosticLog.instance.add(Event.networkLost, tag: Tag.vpn);
     ready.value = false;
     message.value = 'VPN unterbrochen …';
     if (!_busy) unawaited(_run());
@@ -221,10 +250,15 @@ class VpnService {
     if (!_initialized || (!_attempted && _vpn.currentStage.isDisconnected))
       return;
     _disconnects.start();
+    final before = _disconnects.elapsedMilliseconds;
     try {
       await _vpn.disconnect().timeout(const Duration(seconds: 20));
     } finally {
       _disconnects.stop();
+      DiagnosticLog.instance.add(
+        Event.vpnDisconnect,
+        data: {Metric.durationMs: _disconnects.elapsedMilliseconds - before},
+      );
     }
     if (!_vpn.currentStage.isDisconnected) {
       throw const VpnFailure('Tunnel noch aktiv');

@@ -49,6 +49,12 @@ extension _PlayerRuntime on _PlayerScreenState {
       _lastIssueAt = -1;
     }
     final state = _player.state;
+    _diagTick(
+      now,
+      state.buffering,
+      state.playing,
+      state.position.inMilliseconds,
+    );
     final fault = _progress.observe(
       nowMs: now,
       positionMs: state.position.inMilliseconds,
@@ -68,11 +74,15 @@ extension _PlayerRuntime on _PlayerScreenState {
       transient: !_blockedRuntimeIssue,
       connected: _vpn.ready.value,
     )) {
+      _diag(
+        Event.recovery,
+        tag: Tag.localRetry,
+        failure: Failure.classify(reason),
+      );
       _low = true;
       _watch
         ..reset()
         ..start();
-      _elapsed = '';
       unawaited(_start());
       return;
     }
@@ -82,6 +92,7 @@ extension _PlayerRuntime on _PlayerScreenState {
   }
 
   void _finishFailure(String reason) {
+    _diag(Event.playerFailure, failure: Failure.classify(reason));
     _failTimer?.cancel();
     _progress.reset();
     if (!_runtime.rendered && !_userPaused) {
@@ -93,7 +104,7 @@ extension _PlayerRuntime on _PlayerScreenState {
     _redrawRuntime(() {
       _loading = false;
       _failed = true;
-      _status = '$reason\n${_vpn.route}\nOK zum Wiederholen';
+      _status = 'Sender nicht verfügbar · OK zum Wiederholen';
     });
     unawaited(_player.stop());
   }

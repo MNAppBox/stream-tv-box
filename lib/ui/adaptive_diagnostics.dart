@@ -1,0 +1,87 @@
+part of 'adaptive_screen.dart';
+
+extension _AdaptiveDiagnostics on _AdaptiveScreenState {
+  void _diag(
+    Event event, {
+    Tag? tag,
+    Failure? failure,
+    Map<Metric, num?> data = const {},
+  }) {
+    DiagnosticLog.instance.add(
+      event,
+      tag: tag,
+      failure: failure,
+      data: {
+        Metric.selection: _diagSelection,
+        if (_id != 0) Metric.attempt: _id,
+        ...data,
+      },
+    );
+  }
+
+  void _diagRecovery(Tag tag, String reason) => _diag(
+    Event.recovery,
+    tag: tag,
+    failure: Failure.classify(reason),
+    data: {Metric.durationMs: _stall.elapsedMilliseconds},
+  );
+  void _diagStatus(
+    Map data,
+    bool first,
+    bool manifest,
+    bool media,
+    bool wasFrame,
+    bool wasWaiting,
+    int stall,
+  ) {
+    if (manifest)
+      _diag(
+        Event.manifest,
+        data: {Metric.setupMs: _nativeSetup, Metric.manifestMs: _manifest},
+      );
+    if (media) _diag(Event.media, data: {Metric.mediaMs: _media});
+    if (first)
+      _diag(
+        Event.firstFrame,
+        tag: Tag.native,
+        data: {
+          Metric.totalMs: _start.elapsedMilliseconds,
+          Metric.frameMs: _nativeFrame,
+        },
+      );
+    if (wasFrame && wasWaiting != _waiting && !_paused)
+      _diag(
+        _waiting ? Event.bufferStart : Event.bufferEnd,
+        data: {if (!_waiting) Metric.durationMs: stall},
+      );
+    final now = _clock.elapsedMilliseconds;
+    if (!first &&
+        !manifest &&
+        !media &&
+        wasWaiting == _waiting &&
+        now - _diagLast < 10000)
+      return;
+    _diagLast = now;
+    num? n(String key) => data[key] is num ? data[key] as num : null;
+    _diag(
+      Event.playback,
+      tag: Tag.native,
+      data: {
+        Metric.segments: _segments,
+        Metric.hlsMbps: _segments > 0 ? _rate : null,
+        Metric.routeMbps: _vpn.mbps,
+        Metric.bufferMs: (_buffer * 1000).round(),
+        Metric.height: _height > 0 ? _height : null,
+        Metric.positionMs: n('positionMs'),
+        Metric.playing: data['playing'] == true ? 1 : 0,
+        Metric.waiting: _waiting ? 1 : 0,
+        Metric.videoBytes: n('videoBytes'),
+        Metric.videoLoadMs: n('videoLoadMs'),
+        Metric.mediaBytes: n('mediaBytes'),
+        Metric.mediaLoads: n('mediaLoads'),
+        Metric.manifestBytes: n('manifestBytes'),
+        Metric.manifestLoads: n('manifestLoads'),
+      },
+    );
+  }
+}

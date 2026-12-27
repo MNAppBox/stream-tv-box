@@ -7,6 +7,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 
 import '../core/models/channel.dart';
 import '../core/services/library.dart';
+import '../core/services/diagnostic_log.dart';
 import '../core/services/playback_recovery.dart';
 import '../core/services/tunnel_resume.dart';
 import '../core/services/vpn_service.dart';
@@ -16,6 +17,7 @@ import 'player_widgets.dart';
 part 'player_view.dart';
 part 'player_runtime.dart';
 part 'player_connection.dart';
+part 'player_diagnostics.dart';
 
 class PlayerScreen extends StatefulWidget {
   const PlayerScreen({
@@ -26,11 +28,13 @@ class PlayerScreen extends StatefulWidget {
     this.onAlternateStarted,
     this.onAlternateFailed,
     this.onChannelSelected,
+    this.diagnosticSelection,
   });
   final bool mediaStuck;
+  final int? diagnosticSelection;
   final ValueChanged<String>? onAlternateStarted;
   final ValueChanged<String>? onAlternateFailed;
-  final ValueChanged<int>? onChannelSelected;
+  final void Function(int, int)? onChannelSelected;
   bool isStuckSource(int current) => mediaStuck && current == index;
 
   final List<Channel> channels;
@@ -69,7 +73,9 @@ class _PlayerScreenState extends State<PlayerScreen>
   Timer? _zapTimer;
   final _watch = Stopwatch();
   final _fastStart = <String>{};
-  String _elapsed = '';
+  late int _diagSelection;
+  int _diagLast = -10000, _diagIssue = -10000, _diagStall = 0;
+  bool _diagBuffering = false;
   bool _opened = false, _returning = false;
   String get _key => widget.channels[_index].url;
 
@@ -114,6 +120,8 @@ class _PlayerScreenState extends State<PlayerScreen>
   @override
   void initState() {
     super.initState();
+    _diagSelection =
+        widget.diagnosticSelection ?? DiagnosticLog.instance.select(_index);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     _vpn.ready.addListener(_connection);
     WidgetsBinding.instance.addObserver(this);
@@ -137,8 +145,10 @@ class _PlayerScreenState extends State<PlayerScreen>
         if (_index == widget.index && !_changed && !_runtime.retried) {
           widget.onAlternateStarted?.call(_key);
         }
-        _elapsed =
-            'Start: ${(_watch.elapsedMilliseconds / 1000).toStringAsFixed(1)} s';
+        _diag(
+          Event.legacyStarted,
+          data: {Metric.totalMs: _watch.elapsedMilliseconds},
+        );
         if (_low &&
             !_changed &&
             !_runtime.retried &&
@@ -152,6 +162,11 @@ class _PlayerScreenState extends State<PlayerScreen>
     });
     _errors = _player.stream.error.listen((text) {
       if (!mounted || _switching || _failed || _returning) return;
+      final now = _runtimeClock.elapsedMilliseconds;
+      if (now - _diagIssue >= 3000) {
+        _diagIssue = now;
+        _diag(Event.playerIssue, failure: Failure.classify(text));
+      }
       if (!_loading) {
         _recordRuntimeIssue(text);
         return;
@@ -196,7 +211,6 @@ class _PlayerScreenState extends State<PlayerScreen>
     _watch
       ..reset()
       ..start();
-    _elapsed = '';
     _runtime.reset();
     _low = widget.isStuckSource(_index) || _fastStart.contains(_key);
     _changed = false;
@@ -217,14 +231,23 @@ class _PlayerScreenState extends State<PlayerScreen>
     _userPaused = false;
     _progress.reset();
     final target = _low ? 'min' : StreamSpeed.target(_vpn.mbps);
+    _diagLast = -10000;
+    _diagBuffering = false;
+    final bitrate = int.tryParse(target);
+    _diag(
+      Event.playerOpen,
+      data: {
+        Metric.initialKbps: bitrate == null ? null : bitrate / 1000,
+        Metric.routeMbps: _vpn.mbps,
+      },
+    );
     _quality = target == 'min'
         ? 'HLS: niedrigste Stufe'
         : 'HLS-Ziel: ${(int.parse(target) / 1000000).toStringAsFixed(1)} Mbit/s';
     setState(() {
       _loading = true;
       _failed = false;
-      _status =
-          '${_vpn.route}\n$_quality${_runtime.retried ? '\nLokaler Neuversuch' : ''}';
+      _status = 'Wiedergabe wird vorbereitet …';
     });
     _info();
     try {
@@ -241,7 +264,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       } catch (_) {
         if (!mounted || id != _generation) return;
         _quality = 'Standardqualität';
-        setState(() => _status = '${_vpn.route}\n$_quality');
+        _diag(Event.playerIssue, failure: const Failure(Fault.unknown));
       }
       if (!mounted || id != _generation) return;
       await _vpn.verify();
@@ -274,6 +297,11 @@ class _PlayerScreenState extends State<PlayerScreen>
     _switching = true;
     final blocked = _blockedRuntimeIssue || _runtime.rendered;
     if (!blocked && !_low && _quality.startsWith('HLS-Ziel')) {
+      _diag(
+        Event.recovery,
+        tag: Tag.startupRetry,
+        failure: Failure.classify(_error),
+      );
       _low = true;
       await _start();
       return;
@@ -283,10 +311,11 @@ class _PlayerScreenState extends State<PlayerScreen>
         !widget.isStuckSource(_index) &&
         _vpn.canChange &&
         _vpn.confirmSourceFailure(_key)) {
+      _diag(Event.recovery, tag: Tag.rotation);
       _changed = true;
       _low = true;
       _recovering = true;
-      setState(() => _status = 'Anderer DE-Server wird geprüft …');
+      setState(() => _status = 'Verbindung wird wiederhergestellt …');
       try {
         await _player.stop();
         _opened = false;
@@ -330,15 +359,29 @@ class _PlayerScreenState extends State<PlayerScreen>
     final select = widget.onChannelSelected;
     if (select != null) {
       _returning = true;
-      unawaited(_handoff(next, id, select));
+      unawaited(
+        _handoff(
+          next,
+          id,
+          select,
+          DiagnosticLog.instance.select(next, zap: true),
+        ),
+      );
       return;
     }
+    _diag(Event.playerClosed);
     _index = next;
+    _diagSelection = DiagnosticLog.instance.select(next, zap: true);
     _info();
     _zapTimer = Timer(const Duration(milliseconds: 95), _open);
   }
 
-  Future<void> _handoff(int next, int id, ValueChanged<int> select) async {
+  Future<void> _handoff(
+    int next,
+    int id,
+    void Function(int, int) select,
+    int selection,
+  ) async {
     setState(() {
       _loading = true;
       _failed = false;
@@ -348,7 +391,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     try {
       await _player.stop();
       if (!mounted || id != _generation || !_vpn.ready.value) return;
-      select(next);
+      select(next, selection);
       handedOff = true;
     } catch (_) {
       if (mounted && id == _generation) {
@@ -376,6 +419,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       _open();
     } else {
       _userPaused = _player.state.playing;
+      _diag(_userPaused ? Event.pause : Event.play);
       _progress.reset();
       _player.playOrPause();
       _info();
@@ -416,6 +460,7 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   @override
   void dispose() {
+    _diag(Event.playerClosed);
     _infoTimer?.cancel();
     _failTimer?.cancel();
     _monitor?.cancel();

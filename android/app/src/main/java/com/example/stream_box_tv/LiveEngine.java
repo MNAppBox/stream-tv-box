@@ -77,6 +77,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
     }
     private boolean frame, addedScreenFlag;
     private int height, segments;
+    private long videoBytes, videoLoadMs, mediaBytes, mediaLoads, manifestBytes, manifestLoads;
     private double ratio, rate;
     private String error = "";
 
@@ -179,6 +180,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         manifestMs = mediaMs = setupMs = frameMs = -1;
         frame = false;
         segments = height = 0;
+        videoBytes = videoLoadMs = mediaBytes = mediaLoads = manifestBytes = manifestLoads = 0;
         ratio = 16.0 / 9;
         rate = 0;
         error = "";
@@ -247,14 +249,25 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
 
             @Override public void onLoadCompleted(EventTime time, LoadEventInfo info,
                                                    MediaLoadData data) {
-                if (p == player && !parked && session == id && manifestMs < 0 && data.dataType == C.DATA_TYPE_MANIFEST) {
-                    manifestMs = SystemClock.elapsedRealtime() - opened;
-                    emit();
+                if (p != player || parked || session != id) return;
+                if (data.dataType == C.DATA_TYPE_MANIFEST) {
+                    manifestBytes += Math.max(0L, info.bytesLoaded);
+                    manifestLoads++;
+                    if (manifestMs < 0) {
+                        manifestMs = SystemClock.elapsedRealtime() - opened;
+                        emit();
+                    }
                 }
-                if (p != player || parked || session != id || data.dataType != C.DATA_TYPE_MEDIA ||
+                if (data.dataType == C.DATA_TYPE_MEDIA) {
+                    mediaBytes += Math.max(0L, info.bytesLoaded);
+                    mediaLoads++;
+                }
+                if (data.dataType != C.DATA_TYPE_MEDIA ||
                         data.trackType == C.TRACK_TYPE_AUDIO ||
                         data.trackType == C.TRACK_TYPE_TEXT ||
                         info.bytesLoaded <= 0 || info.loadDurationMs <= 0) return;
+                videoBytes += info.bytesLoaded;
+                videoLoadMs += info.loadDurationMs;
                 double sample = info.bytesLoaded * 8.0 / (info.loadDurationMs * 1000.0);
                 rate = segments++ == 0 ? sample : 0.65 * rate + 0.35 * sample;
             }
@@ -325,6 +338,12 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         status.put("playing", player.isPlaying());
         status.put("segments", segments);
         status.put("rate", rate);
+        status.put("videoBytes", videoBytes);
+        status.put("videoLoadMs", videoLoadMs);
+        status.put("mediaBytes", mediaBytes);
+        status.put("mediaLoads", mediaLoads);
+        status.put("manifestBytes", manifestBytes);
+        status.put("manifestLoads", manifestLoads);
         status.put("ratio", ratio);
         status.put("height", height);
         status.put("buffer", player.getTotalBufferedDuration());

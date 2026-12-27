@@ -36,6 +36,7 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
 
     if (!_paused &&
         _runtime.take(transient: runtimeFault, connected: _vpn.ready.value)) {
+      _diagRecovery(Tag.localRetry, problem);
       rememberBuffering();
       _AdaptiveScreenState._sourceHistory.failed(
         _vpn.tunnelId,
@@ -55,6 +56,7 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
           buffer: _buffer,
           busy: _changed || _retry.used || !_vpn.ready.value,
         )) {
+      _diagRecovery(Tag.trackProbe, problem);
       await _open(resume: true);
       return;
     }
@@ -100,6 +102,7 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
           waitingMs: _stall.elapsedMilliseconds,
           changedRoute: _changed,
         )) {
+      _diagRecovery(Tag.startupRetry, problem);
       await _open(resume: true);
       return;
     }
@@ -134,6 +137,7 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
           )
         : null;
     if (alternative != null) {
+      _diagRecovery(Tag.sourceAlternative, problem);
       _alternateSource = alternative;
       _learnedSource = false;
       _sourceStart
@@ -158,6 +162,7 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
                     problem == 'HLS-Medienstart')
           ? AlternateMode.normal
           : null;
+      _diagRecovery(Tag.compatibility, problem);
       await _compatibility(remember: mode);
       return;
     }
@@ -168,6 +173,12 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
       action = LiveAction.stop;
     }
     if (action == LiveAction.stop) {
+      _diag(
+        Event.playerFailure,
+        failure: Failure.classify(
+          problem.isEmpty ? (_frame ? 'Puffer' : 'Start') : problem,
+        ),
+      );
       if (!_runtime.rendered && !_paused) {
         unawaited(_vpn.noteDirect(_channel.url, started: false));
       }
@@ -188,6 +199,7 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
       });
       return;
     }
+    _diagRecovery(Tag.rotation, problem);
     _moving = _changed = true;
     final stalled = postTransient && corroborated;
     final stopped = _stop();

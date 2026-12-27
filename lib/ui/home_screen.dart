@@ -12,6 +12,9 @@ import '../core/services/vpn_service.dart';
 import 'adaptive_screen.dart';
 import '../core/services/epg_service.dart';
 import 'update_button.dart';
+import 'settings_screen.dart';
+import '../core/services/diagnostic_log.dart';
+part 'home_diagnostics.dart';
 
 part 'home_view.dart';
 
@@ -153,6 +156,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (!mounted || cached == null) return;
       setState(() {
         _previewing = !_vpn.ready.value;
+        DiagnosticLog.instance.add(
+          Event.playlistReady,
+          tag: Tag.other,
+          data: {Metric.count: cached.items.length},
+        );
         _channels = cached.items;
         _refreshWanted = cached.stale;
         _loading = false;
@@ -194,6 +202,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _refreshing = true;
     final id = ++_revision;
     final tunnel = _vpn.tunnelId;
+    final timer = Stopwatch()..start();
+    _playlistEvent(Event.playlistStart);
     try {
       await _vpn.verify();
       if (!mounted || id != _revision || !_canWarm()) return;
@@ -206,6 +216,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           tunnel != _vpn.tunnelId ||
           !_canWarm())
         return;
+      _playlistEvent(Event.playlistReady, timer: timer, count: items.length);
       setState(() {
         _channels = items;
         if (_category != _all &&
@@ -214,7 +225,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         }
         _refreshWanted = false;
       });
-    } catch (_) {
+    } catch (e) {
+      if (mounted && id == _revision)
+        _playlistEvent(Event.playlistFailure, timer: timer, error: e);
       // Preserve the cached list. A new home visit or manual refresh may retry.
       if (mounted && id == _revision) {
         _playlist.close();
@@ -237,6 +250,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _cancelWarm();
     _cancelRefresh();
     EpgService.instance.cancel();
+    final selection = DiagnosticLog.instance.select(index);
     Navigator.of(context)
         .push(
           MaterialPageRoute<void>(
@@ -244,6 +258,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               channels: items,
               index: index,
               sourceCatalog: _channels,
+              diagnosticSelection: selection,
             ),
           ),
         )
@@ -307,6 +322,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void _markEntry() {
     if (!_login.isRunning) return;
     _login.stop();
+    DiagnosticLog.instance.add(
+      Event.appReady,
+      data: {Metric.totalMs: _login.elapsedMilliseconds},
+    );
     _entry =
         ' · Start ${(_login.elapsedMilliseconds / 1000).toStringAsFixed(1)} s';
   }
@@ -374,6 +393,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (!_vpn.ready.value) return;
     _cancelRefresh();
     final id = ++_revision;
+    final timer = Stopwatch()..start();
+    _playlistEvent(Event.playlistStart);
     setState(() {
       _loading = true;
       _error = null;
@@ -386,8 +407,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         items = await _playlist
             .loadRemotePlaylist(VpnService.playlistUrl, refresh: refresh)
             .timeout(const Duration(seconds: 20));
-      } catch (_) {
+      } catch (e) {
         if (!mounted || id != _revision) return;
+        _playlistEvent(Event.playlistFailure, timer: timer, error: e);
         _playlist.close();
         _playlist = PlaylistService();
         if (_channels.isNotEmpty) {
@@ -399,12 +421,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         );
       }
       if (!mounted || id != _revision) return;
+      _playlistEvent(Event.playlistReady, timer: timer, count: items.length);
       _markEntry();
       _channels = items;
       _refreshWanted = false;
       _category = _all;
-    } catch (_) {
-      if (mounted && id == _revision) _error = 'Senderliste nicht verfügbar.';
+    } catch (e) {
+      if (mounted && id == _revision) {
+        _playlistEvent(Event.playlistFailure, timer: timer, error: e);
+        _error = 'Senderliste nicht verfügbar.';
+      }
     } finally {
       if (mounted && id == _revision) setState(() => _loading = false);
     }
@@ -419,7 +445,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       return;
     }
     if (!mounted || !_vpn.ready.value || !_canWarm()) return;
+    final timer = Stopwatch()..start();
     await EpgService.instance.load();
+    DiagnosticLog.instance.add(
+      Event.epgFinished,
+      data: {Metric.totalMs: timer.elapsedMilliseconds},
+    );
     if (mounted && _canWarm() && _vpn.ready.value) {
       setState(() {});
       _scheduleRefresh();

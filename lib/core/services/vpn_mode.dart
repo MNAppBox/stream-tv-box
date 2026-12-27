@@ -39,6 +39,7 @@ extension _VpnMode on VpnService {
 
   void _directLost() {
     if (vpnRequested || !ready.value) return;
+    DiagnosticLog.instance.add(Event.networkLost, tag: Tag.direct);
     ready.value = false;
     _directNetwork = null;
     message.value = 'Direktverbindung wird geprüft …';
@@ -73,6 +74,7 @@ extension _VpnMode on VpnService {
     final revision = _intent.revision;
     _timer?.cancel();
     _busy = true;
+    final timer = Stopwatch()..start();
     bool current() => _intent.current(revision, vpn: false);
     try {
       if (ready.value) {
@@ -85,6 +87,7 @@ extension _VpnMode on VpnService {
           return;
         _directLost();
       }
+      DiagnosticLog.instance.add(Event.vpnRun, tag: Tag.direct);
       message.value = 'VPN wird getrennt …';
       await _initialize();
       if (!current()) return;
@@ -124,9 +127,19 @@ extension _VpnMode on VpnService {
       _advanceRoute();
       if (_directResults.bind(network)) directResultsChanged.value++;
       message.value = 'Ohne VPN · Direkter Internetzugang';
+      DiagnosticLog.instance.add(
+        Event.directReady,
+        tag: Tag.direct,
+        data: {Metric.totalMs: timer.elapsedMilliseconds},
+      );
       ready.value = true;
     } catch (e) {
       if (current()) {
+        DiagnosticLog.instance.add(
+          Event.vpnFailure,
+          tag: Tag.direct,
+          failure: Failure.classify(_reason(e)),
+        );
         ready.value = false;
         _directNetwork = null;
         message.value = 'VPN aus · ${_reason(e)}';

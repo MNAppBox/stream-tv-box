@@ -1,5 +1,12 @@
 package com.example.stream_box_tv
 
+import android.app.ActivityManager
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.TrafficStats
+import android.os.Process
+
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
@@ -20,12 +27,34 @@ class UpdateProvider : FileProvider()
 class MainActivity : FlutterActivity() {
     private val verifier = Executors.newSingleThreadExecutor()
     private var updates: MethodChannel? = null
+    private var diagnostics: MethodChannel? = null
     private var live: LiveEngine? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         live?.dispose()
         live = LiveEngine(this, flutterEngine)
+        diagnostics?.setMethodCallHandler(null)
+        diagnostics = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "stream_box_tv/diagnostics")
+        diagnostics?.setMethodCallHandler { call, result ->
+            try {
+                when (call.method) {
+                    "snapshot" -> result.success(diagnosticSnapshot())
+                    "share" -> {
+                        val report = requireNotNull(call.argument<String>("report"))
+                        require(report.isNotBlank() && report.length <= 220000)
+                        val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                            .putExtra(Intent.EXTRA_SUBJECT, "Stream Box TV – Fehlerbericht")
+                            .putExtra(Intent.EXTRA_TEXT, report)
+                        startActivity(Intent.createChooser(send, "Fehlerbericht teilen"))
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            } catch (_: Exception) {
+                result.error("DIAGNOSTICS", "Diagnose nicht verfügbar", null)
+            }
+        }
         updates?.setMethodCallHandler(null)
         updates = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "stream_box_tv/update")
         updates?.setMethodCallHandler { call, result ->
@@ -61,6 +90,31 @@ class MainActivity : FlutterActivity() {
                     result.error("UPDATE", e.message, null)
                 }
             }
+    }
+
+    private fun diagnosticSnapshot(): Map<String, Any> {
+        val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val caps = manager.activeNetwork?.let { manager.getNetworkCapabilities(it) }
+        val transport = when {
+            caps == null -> "offline"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "vpn"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+            else -> "other"
+        }
+        val memory = ActivityManager.MemoryInfo()
+        (getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(memory)
+        return mapOf(
+            "transport" to transport,
+            "validated" to (if (caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true) 1 else 0),
+            "rx" to TrafficStats.getUidRxBytes(Process.myUid()),
+            "tx" to TrafficStats.getUidTxBytes(Process.myUid()),
+            "sdk" to Build.VERSION.SDK_INT,
+            "build" to versionCode(),
+            "ramTotalMiB" to memory.totalMem / 1048576L,
+            "ramAvailableMiB" to memory.availMem / 1048576L
+        )
     }
 
     @Suppress("DEPRECATION")
@@ -114,6 +168,8 @@ class MainActivity : FlutterActivity() {
         live = null
         updates?.setMethodCallHandler(null)
         updates = null
+        diagnostics?.setMethodCallHandler(null)
+        diagnostics = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
 

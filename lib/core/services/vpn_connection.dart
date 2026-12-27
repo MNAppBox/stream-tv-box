@@ -35,6 +35,9 @@ extension _VpnConnection on VpnService {
   ) async {
     _guardVpn(revision);
     _attempts++;
+    final log = DiagnosticLog.instance;
+    final endpoint = DiagnosticLog.endpoint(server.label, server.source);
+    log.add(Event.vpnAttempt, tag: endpoint, data: {Metric.attempt: _attempts});
     _attempted = true;
     final started = await _vpn.connect(
       server.profile,
@@ -45,6 +48,11 @@ extension _VpnConnection on VpnService {
     );
     _guardVpn(revision);
     if (!started) {
+      log.add(
+        Event.vpnFailure,
+        tag: endpoint,
+        failure: const Failure(Fault.permission),
+      );
       _enabled = false;
       _attempted = false;
       message.value =
@@ -77,6 +85,14 @@ extension _VpnConnection on VpnService {
     }
     stageClock.stop();
     _handshakes.stop();
+    log.add(
+      Event.vpnHandshake,
+      tag: endpoint,
+      data: {
+        Metric.tunnelMs: _handshakes.elapsedMilliseconds - startMs,
+        Metric.attempt: _attempts,
+      },
+    );
     message.value = '${server.label} · Standortprüfung …';
     final check = Stopwatch()..start();
     try {
@@ -99,6 +115,15 @@ extension _VpnConnection on VpnService {
     if (!_vpn.currentStage.isConnected) {
       throw const VpnFailure('V05 · Tunnel getrennt');
     }
+    log.add(
+      Event.vpnGeo,
+      tag: _provider == 'IPinfo'
+          ? Tag.ipInfo
+          : _provider == 'Country.is'
+          ? Tag.countryIs
+          : Tag.unknown,
+      data: {Metric.geoMs: check.elapsedMilliseconds},
+    );
     final handshake = _handshakes.elapsedMilliseconds - startMs;
     final now = _now;
     _memory.connectedIn(server.label, handshake, now);
@@ -122,6 +147,17 @@ extension _VpnConnection on VpnService {
         'Tunnel ${_seconds(open)} s · Geo ${_seconds(_checkMs)} s ($_provider)\n'
         'Trennen ${_seconds(stop)} s · Rest ${_seconds(other)} s'
         '${_previous.isEmpty ? "" : "\nZuletzt: $_previous"}';
+    DiagnosticLog.instance.add(
+      Event.vpnReady,
+      tag: DiagnosticLog.endpoint(server.label, server.source),
+      data: {
+        Metric.totalMs: _elapsed.elapsedMilliseconds,
+        Metric.tunnelMs: open,
+        Metric.geoMs: _checkMs,
+        Metric.disconnectMs: stop,
+        Metric.count: _attempts,
+      },
+    );
     _memory.verified(server.label, _now);
     unawaited(_save());
     _last = server.label;
@@ -136,6 +172,7 @@ extension _VpnConnection on VpnService {
     final sources = _sources;
     _timer?.cancel();
     _busy = true;
+    final log = DiagnosticLog.instance;
     Future<Object?>? initializing;
     _elapsed
       ..reset()
@@ -170,6 +207,7 @@ extension _VpnConnection on VpnService {
         }
       }
       _guardVpn(revision);
+      log.add(Event.vpnRun, tag: rotate ? Tag.rotation : Tag.automatic);
       if (_initialized) {
         step = 'V02 · Trennen';
         await _stop();
@@ -186,9 +224,20 @@ extension _VpnConnection on VpnService {
       );
       sources.bookStatus = '';
       sources.gateStatus = '';
+      var providerIndex = 0;
       for (final fetch in [sources.book, sources.gate]) {
+        final watch = Stopwatch()..start();
+        final tag = providerIndex++ == 0 ? Tag.vpnBook : Tag.vpnGate;
         final group = await _intent.untilChanged(fetch());
         _guardVpn(revision);
+        log.add(
+          Event.vpnDiscovery,
+          tag: tag,
+          data: {
+            Metric.durationMs: watch.elapsedMilliseconds,
+            Metric.count: group?.length ?? 0,
+          },
+        );
         if (group == null || group.isEmpty) continue;
         step = 'V01 · OpenVPN-Start';
         final error = await init;
@@ -228,6 +277,15 @@ extension _VpnConnection on VpnService {
           } catch (e) {
             _guardVpn(revision);
             final why = e is VpnFailure ? e.detail : 'V03 · ${_reason(e)}';
+            log.add(
+              Event.vpnFailure,
+              tag: DiagnosticLog.endpoint(server.label, server.source),
+              failure: Failure.classify(why),
+              data: {
+                Metric.attempt: _attempts,
+                Metric.totalMs: _elapsed.elapsedMilliseconds,
+              },
+            );
             failures[server.source] =
                 '${server.source} · ${server.label} · $why';
             badLogin = server.user != null && why.contains('auth_failed');
@@ -265,9 +323,19 @@ extension _VpnConnection on VpnService {
       _guardVpn(revision);
       final first = failures['VPNBook'] ?? sources.bookStatus;
       final second = failures['VPN Gate'] ?? sources.gateStatus;
+      log.add(
+        Event.vpnFailure,
+        failure: const Failure(Fault.unavailable),
+        data: {Metric.totalMs: _elapsed.elapsedMilliseconds},
+      );
       message.value = '$first\n$second\n$again';
     } catch (e) {
       if (!_intent.current(revision, vpn: true)) return;
+      log.add(
+        Event.vpnFailure,
+        failure: Failure.classify(_reason(e)),
+        data: {Metric.totalMs: _elapsed.elapsedMilliseconds},
+      );
       ready.value = false;
       message.value = '$step: ${_reason(e)}\n$again';
       if (_attempted && !step.startsWith('V02')) {

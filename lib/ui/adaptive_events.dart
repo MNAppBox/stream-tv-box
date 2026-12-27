@@ -14,13 +14,11 @@ extension _AdaptiveEvents on _AdaptiveScreenState {
     final first = !_frame && data['frame'] == true;
     final waiting = data['waiting'] == true;
     final ratio = (data['ratio'] as num).toDouble();
-    final redraw =
-        first ||
-        _waiting != waiting ||
-        _ratio != ratio ||
-        _overlay ||
-        waiting ||
-        _paused;
+    final wasFrame = _frame, wasWaiting = _waiting;
+    final stall = _stall.elapsedMilliseconds;
+    final newManifest = _manifest < 0 && (data['manifest'] as int? ?? -1) >= 0;
+    final newMedia = _media < 0 && (data['media'] as int? ?? -1) >= 0;
+    final redraw = first || _waiting != waiting || _ratio != ratio;
     if (first) {
       _frame = true;
       _runtime.started();
@@ -60,8 +58,6 @@ extension _AdaptiveEvents on _AdaptiveScreenState {
           tunnel: _vpn.tunnelId,
         );
       }
-      _elapsed =
-          'Start ${(_start.elapsedMilliseconds / 1000).toStringAsFixed(1)} s';
       _info();
     }
     if (_waiting != waiting || first) {
@@ -86,6 +82,15 @@ extension _AdaptiveEvents on _AdaptiveScreenState {
     _height = data['height'] as int;
     _buffer = (data['buffer'] as num) / 1000;
     _rate = (data['rate'] as num).toDouble();
+    _diagStatus(
+      data,
+      first,
+      newManifest,
+      newMedia,
+      wasFrame,
+      wasWaiting,
+      stall,
+    );
     final observed = _playback.observe(
       _clock.elapsedMilliseconds,
       _segments,

@@ -9,6 +9,7 @@ extension _AdaptiveConnection on _AdaptiveScreenState {
     }
     if (!_reconnect.begin(automatic: !_paused && _error.isEmpty)) return;
 
+    _diag(Event.networkLost, tag: Tag.native);
     _selectionRevision++;
     _networkStopping = true;
     _start.stop();

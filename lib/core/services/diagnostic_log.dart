@@ -1,0 +1,394 @@
+import 'dart:collection';
+
+enum Event {
+  appStart,
+  appReady,
+  appError,
+  foreground,
+  background,
+  settings,
+  network,
+  traffic,
+  vpnMode,
+  vpnRun,
+  vpnStage,
+  vpnDiscovery,
+  vpnAttempt,
+  vpnHandshake,
+  vpnGeo,
+  vpnReady,
+  vpnFailure,
+  vpnDisconnect,
+  vpnTraffic,
+  directReady,
+  playlistStart,
+  playlistReady,
+  playlistFailure,
+  epgFinished,
+  channelSelect,
+  channelZap,
+  playerOpen,
+  manifest,
+  media,
+  firstFrame,
+  legacyStarted,
+  playback,
+  bufferStart,
+  bufferEnd,
+  recovery,
+  playerIssue,
+  playerFailure,
+  playerClosed,
+  pause,
+  play,
+  networkLost,
+}
+
+enum Tag {
+  vpn,
+  direct,
+  native,
+  legacy,
+  automatic,
+  rotation,
+  reconnect,
+  compatibility,
+  trackProbe,
+  sourceAlternative,
+  localRetry,
+  startupRetry,
+  wifi,
+  cellular,
+  ethernet,
+  offline,
+  other,
+  unknown,
+  android,
+  flutter,
+  vpnBook,
+  vpnGate,
+  de20Tcp,
+  de20Udp,
+  de220Tcp,
+  de220Udp,
+  prepare,
+  connecting,
+  authenticating,
+  authFailed,
+  connected,
+  disconnected,
+  disconnecting,
+  denied,
+  error,
+  waiting,
+  resolving,
+  routes,
+  config,
+  reconnecting,
+  paused,
+  noNetwork,
+  ipInfo,
+  countryIs,
+}
+
+enum Metric {
+  selection,
+  channelIndex,
+  attempt,
+  totalMs,
+  selectionMs,
+  setupMs,
+  manifestMs,
+  mediaMs,
+  frameMs,
+  tunnelMs,
+  geoMs,
+  disconnectMs,
+  durationMs,
+  count,
+  segments,
+  hlsMbps,
+  routeMbps,
+  initialKbps,
+  bufferMs,
+  height,
+  positionMs,
+  videoBytes,
+  videoLoadMs,
+  mediaBytes,
+  mediaLoads,
+  manifestBytes,
+  manifestLoads,
+  rxBytes,
+  txBytes,
+  rxMbps,
+  txMbps,
+  sessionRxBytes,
+  sessionTxBytes,
+  vpnRxBytes,
+  vpnTxBytes,
+  playing,
+  waiting,
+  validated,
+  sdk,
+  build,
+  ramTotalMiB,
+  ramAvailableMiB,
+  httpStatus,
+}
+
+enum Fault {
+  unknown,
+  http,
+  access,
+  authentication,
+  timeout,
+  network,
+  tls,
+  drm,
+  decoder,
+  format,
+  startup,
+  buffering,
+  frozen,
+  permission,
+  disconnected,
+  unavailable,
+  geo,
+}
+
+/// Retains categories and numeric values only. No raw messages or URLs.
+class Failure {
+  const Failure(this.kind, [this.http]);
+  final Fault kind;
+  final int? http;
+  static Failure classify(Object error) {
+    final s = error.toString().toLowerCase();
+    final m = RegExp(
+      r'\b(?:http(?: error| status)?(?: code)?[: /]+|server returned )([45]\d\d)\b',
+    ).firstMatch(s);
+    if (m != null) {
+      final code = int.parse(m[1]!);
+      return Failure(
+        code == 401 || code == 403 ? Fault.access : Fault.http,
+        code,
+      );
+    }
+    const patterns = {
+      'auth_failed': Fault.authentication,
+      'authentifizierung': Fault.authentication,
+      'freigabe': Fault.permission,
+      'permission': Fault.permission,
+      'timeout': Fault.timeout,
+      'zeitüberschreitung': Fault.timeout,
+      'tls': Fault.tls,
+      'ssl': Fault.tls,
+      'certificate': Fault.tls,
+      'drm': Fault.drm,
+      'decoder': Fault.decoder,
+      'format': Fault.format,
+      'puffer': Fault.buffering,
+      'freeze': Fault.frozen,
+      'hängt': Fault.frozen,
+      'standort': Fault.geo,
+      'getrennt': Fault.disconnected,
+      'unterbrochen': Fault.disconnected,
+      'network': Fault.network,
+      'netzwerk': Fault.network,
+      'socket': Fault.network,
+      'start': Fault.startup,
+      'videosegment': Fault.startup,
+      'nicht verfügbar': Fault.unavailable,
+      'nicht erreichbar': Fault.unavailable,
+    };
+    for (final e in patterns.entries) {
+      if (s.contains(e.key)) return Failure(e.value);
+    }
+    return const Failure(Fault.unknown);
+  }
+}
+
+class DiagnosticLog {
+  DiagnosticLog({int Function()? clock, int capacity = 640})
+    : _clock = clock,
+      _capacity = capacity.clamp(1, 1000).toInt();
+  static final instance = DiagnosticLog();
+  final int Function()? _clock;
+  final int _capacity;
+  final _watch = Stopwatch()..start();
+  final _lines = ListQueue<String>();
+  final _counts = <Event, int>{};
+  final _starts = <Event, List<int>>{};
+  final _pending = <int, ({int at, bool zap})>{};
+  final _selectionTimes = <bool, List<int>>{};
+  int _revision = 0, _dropped = 0, _id = 0, _chars = 0;
+  int? _appReady;
+  int get now => _clock?.call() ?? _watch.elapsedMilliseconds;
+  int get revision => _revision;
+
+  static int? counter(String? s) =>
+      s != null && RegExp(r'^\d{1,15}$').hasMatch(s) ? int.tryParse(s) : null;
+  static Tag stage(String s) => switch (s) {
+    'prepare' => Tag.prepare,
+    'connecting' || 'tcp_connect' => Tag.connecting,
+    'authenticating' || 'auth_pending' => Tag.authenticating,
+    'auth_failed' => Tag.authFailed,
+    'connected' => Tag.connected,
+    'disconnected' => Tag.disconnected,
+    'disconnecting' || 'exiting' => Tag.disconnecting,
+    'denied' => Tag.denied,
+    'error' => Tag.error,
+    'wait_connection' => Tag.waiting,
+    'resolve' => Tag.resolving,
+    'assign_ip' || 'add_routes' => Tag.routes,
+    'get_config' || 'vpn_generate_config' => Tag.config,
+    'reconnect' => Tag.reconnecting,
+    'paused' => Tag.paused,
+    'no_network' => Tag.noNetwork,
+    _ => Tag.unknown,
+  };
+  static Tag endpoint(String label, String source) => switch (label) {
+    'DE20 / 443' => Tag.de20Tcp,
+    'DE20 / 25000' => Tag.de20Udp,
+    'DE220 / 443' => Tag.de220Tcp,
+    'DE220 / 25000' => Tag.de220Udp,
+    _ =>
+      source == 'VPNBook'
+          ? Tag.vpnBook
+          : source == 'VPN Gate'
+          ? Tag.vpnGate
+          : Tag.unknown,
+  };
+
+  int select(int index, {bool zap = false}) {
+    final id = ++_id;
+    if (_pending.length >= 128) _pending.remove(_pending.keys.first);
+    _pending[id] = (at: now, zap: zap);
+    add(
+      zap ? Event.channelZap : Event.channelSelect,
+      data: {Metric.selection: id, Metric.channelIndex: index + 1},
+    );
+    return id;
+  }
+
+  void _remember(List<int> list, num? value) {
+    if (value == null || value < 0 || value > 3600000 || !value.isFinite)
+      return;
+    if (list.length >= 128) list.removeAt(0);
+    list.add(value.round());
+  }
+
+  void add(
+    Event event, {
+    Tag? tag,
+    Failure? failure,
+    Map<Metric, num?> data = const {},
+  }) {
+    final time = now;
+    final values = <Metric, num>{};
+    for (final e in data.entries) {
+      final v = e.value;
+      if (v != null && v.isFinite && v >= 0 && v <= 9007199254740991)
+        values[e.key] = v;
+    }
+    final http = failure?.http;
+    if (http != null && http >= 400 && http <= 599)
+      values[Metric.httpStatus] = http;
+    final selection = values[Metric.selection]?.toInt();
+    if (event == Event.playerFailure) _pending.remove(selection);
+    if (event == Event.firstFrame || event == Event.legacyStarted) {
+      final p = _pending.remove(selection);
+      if (p != null && time >= p.at) {
+        values[Metric.selectionMs] = time - p.at;
+        _remember(_selectionTimes.putIfAbsent(p.zap, () => []), time - p.at);
+      }
+    }
+    if (event == Event.appReady) _appReady ??= values[Metric.totalMs]?.round();
+    if ([
+      Event.firstFrame,
+      Event.legacyStarted,
+      Event.vpnReady,
+    ].contains(event)) {
+      _remember(_starts.putIfAbsent(event, () => []), values[Metric.totalMs]);
+    }
+    _counts.update(event, (n) => n + 1, ifAbsent: () => 1);
+    final line = [
+      '+${(time / 1000).toStringAsFixed(3)}s',
+      event.name,
+      if (tag != null) tag.name,
+      if (failure != null) 'error=${failure.kind.name}',
+      for (final e in values.entries)
+        '${e.key.name}=${e.value is int ? e.value : e.value.toStringAsFixed(2)}',
+    ].join(' | ');
+    while (_lines.isNotEmpty &&
+        (_lines.length >= _capacity || _chars + line.length > 96000)) {
+      _chars -= _lines.removeFirst().length;
+      _dropped++;
+    }
+    _lines.addLast(line);
+    _chars += line.length;
+    _revision++;
+  }
+
+  String _summary(String title, List<int>? list) {
+    if (list == null || list.isEmpty) return '$title: keine Messung';
+    final s = list.toList()..sort();
+    int p(double q) => s[(s.length * q).ceil() - 1];
+    return '$title: n=${s.length} · P50=${p(.5)} ms · P95=${p(.95)} ms · max=${s.last} ms';
+  }
+
+  String report() => [
+    'Stream Box TV – Hilfe & Fehlerbericht',
+    'Sitzung: ${(now / 1000).toStringAsFixed(1)} s',
+    'Erste Senderliste: ${_appReady == null ? "–" : "$_appReady ms"}',
+    _summary('VPN-Bereitschaft', _starts[Event.vpnReady]),
+    _summary('Senderwahl bis Bild/Start', _selectionTimes[false]),
+    _summary('Senderwechsel bis Bild/Start', _selectionTimes[true]),
+    _summary('Native Bildstarts', _starts[Event.firstFrame]),
+    _summary('Alternativer Wiedergabestart', _starts[Event.legacyStarted]),
+    'Ältere Detailzeilen verworfen: $_dropped',
+    'Zähler: ${_counts.entries.map((e) => "${e.key.name}=${e.value}").join(", ")}',
+    'UID-Traffic umfasst App-Verkehr, ggf. VPN-Anteile; nicht addieren. '
+        'HLS-Raten sind gemessene Downloads; ABR-Vorgaben sind keine Messungen. '
+        'VPN-Zähler sind Plugin-Werte; fehlende Werte sind unbekannt.',
+    'Sender und Versuche sind nur sitzungsbezogen nummeriert. Keine URLs, IPs, Zugangsdaten oder Geräte-IDs.',
+    '',
+    'ZEITVERLAUF (ms, Bytes, Mbit/s, sofern verfügbar)',
+    ..._lines,
+  ].join('\n');
+}
+
+class TrafficDelta {
+  int? _at, _rx, _tx;
+  int totalRx = 0, totalTx = 0;
+  bool reset = false;
+  Map<Metric, num>? sample(int now, int? rx, int? tx) {
+    reset = false;
+    if (now < 0 || rx == null || tx == null || rx < 0 || tx < 0) {
+      _at = _rx = _tx = null;
+      return null;
+    }
+    final at = _at, r = _rx, t = _tx;
+    if (at == now) return null;
+    _at = now;
+    _rx = rx;
+    _tx = tx;
+    if (at == null || r == null || t == null) return null;
+    if (now < at || rx < r || tx < t) {
+      reset = true;
+      return null;
+    }
+    final ms = now - at, dr = rx - r, dt = tx - t;
+    totalRx += dr;
+    totalTx += dt;
+    return {
+      Metric.durationMs: ms,
+      Metric.rxBytes: dr,
+      Metric.txBytes: dt,
+      Metric.rxMbps: dr * 8 / (ms * 1000),
+      Metric.txMbps: dt * 8 / (ms * 1000),
+      Metric.sessionRxBytes: totalRx,
+      Metric.sessionTxBytes: totalTx,
+    };
+  }
+}

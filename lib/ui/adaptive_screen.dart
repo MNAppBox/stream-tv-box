@@ -8,7 +8,7 @@ import '../core/services/channel_playback.dart';
 import '../core/services/live_health.dart';
 import '../core/services/playback_recovery.dart';
 import '../core/services/source_failover.dart';
-import '../core/services/start_diagnostics.dart';
+import '../core/services/diagnostic_log.dart';
 import '../core/services/startup_media.dart' show StartupMediaWatch;
 import '../core/services/tunnel_resume.dart';
 import '../core/services/stream_speed.dart';
@@ -20,6 +20,7 @@ part 'adaptive_overlay.dart';
 part 'adaptive_recovery.dart';
 part 'adaptive_events.dart';
 part 'adaptive_connection.dart';
+part 'adaptive_diagnostics.dart';
 
 class AdaptiveScreen extends StatefulWidget {
   const AdaptiveScreen({
@@ -27,10 +28,12 @@ class AdaptiveScreen extends StatefulWidget {
     required this.channels,
     required this.index,
     this.sourceCatalog,
+    this.diagnosticSelection,
   });
   final List<Channel> channels;
   final int index;
   final List<Channel>? sourceCatalog;
+  final int? diagnosticSelection;
 
   static Channel preferredSource(
     int tunnel,
@@ -72,7 +75,6 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   final _progress = PlaybackWatch();
   final _firstFrame = FirstFrameWatch();
   final _startupMedia = StartupMediaWatch();
-  int _initialSeed = 0;
   bool _resilient = false;
   final _runtime = PlaybackRecovery();
   final _reconnect = TunnelResume();
@@ -100,12 +102,16 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   AlternateMode? _legacyMode;
   int _legacyTunnel = 0;
   bool _overlay = true, _background = false;
-  String _error = '', _elapsed = '';
+  String _error = '';
+  late int _diagSelection;
+  int _diagLast = -10000;
 
   @override
   void initState() {
     super.initState();
     _owner = this;
+    _diagSelection =
+        widget.diagnosticSelection ?? DiagnosticLog.instance.select(_index);
     WidgetsBinding.instance.addObserver(this);
     _vpn.ready.addListener(_connection);
     _bridge.setMethodCallHandler(_event);
@@ -134,6 +140,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     _zapTimer?.cancel();
     _infoTimer?.cancel();
     final old = _id;
+    if (old != 0) _diag(Event.playerClosed);
     _id = 0;
     _texture = null;
     _attempt.stop();
@@ -253,13 +260,15 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     setState(() {
       _frame = _paused = false;
       _waiting = _overlay = true;
-      _error = _elapsed = '';
-      _height = _segments = _initialSeed = 0;
+      _error = '';
+      _height = _segments = 0;
       _resilient = false;
       _manifest = _media = _nativeSetup = _nativeFrame = -1;
       _rate = _buffer = 0;
       _ratio = 16 / 9;
     });
+    _diagLast = -10000;
+    _diag(Event.playerOpen, tag: Tag.native);
     try {
       await _vpn.verify();
     } catch (_) {
@@ -291,8 +300,13 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
         normal,
       );
       final seed = _history.seed(_keyId, age, plan.seed, tunnel: _vpn.tunnelId);
-      final initial = _initialSeed = _runtime.estimate(seed);
+      final initial = _runtime.estimate(seed);
       _resilient = plan.resilient;
+      _diag(
+        Event.playback,
+        tag: Tag.native,
+        data: {Metric.initialKbps: initial / 1000, Metric.routeMbps: _vpn.mbps},
+      );
       final texture = await _bridge.invokeMethod<int>('open', {
         'id': id,
         'url': _channel.url,
@@ -340,6 +354,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
         !_background &&
         _vpn.ready.value &&
         tunnel == _vpn.tunnelId) {
+      _diag(Event.recovery, tag: Tag.compatibility);
       setState(() {
         _legacyMode = remember;
         _legacyTunnel = tunnel;
@@ -348,7 +363,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     }
   }
 
-  void _fromLegacy(int index) {
+  void _fromLegacy(int index, int selection) {
     if (!mounted || !_legacy || !_vpn.ready.value) return;
     _selectionRevision++;
     _probeTunnel = 0;
@@ -362,11 +377,12 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       _legacy = false;
       _legacyMode = null;
       _index = index;
+      _diagSelection = selection;
       _alternateSource = null;
       _frame = _paused = false;
       _waiting = _overlay = true;
-      _error = _elapsed = '';
-      _segments = _height = _initialSeed = 0;
+      _error = '';
+      _segments = _height = 0;
       _resilient = false;
       _manifest = _media = _nativeSetup = _nativeFrame = -1;
       _rate = _buffer = 0;
@@ -394,12 +410,13 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     unawaited(_stop(park: true));
     setState(() {
       _index = (_index + delta) % widget.channels.length;
+      _diagSelection = DiagnosticLog.instance.select(_index, zap: true);
       _alternateSource = null;
       _sources.reset();
       _overlay = _waiting = true;
       _frame = _paused = false;
-      _elapsed = _error = '';
-      _segments = _height = _initialSeed = 0;
+      _error = '';
+      _segments = _height = 0;
       _resilient = false;
       _manifest = _media = _nativeSetup = _nativeFrame = -1;
       _rate = _buffer = 0;
@@ -422,6 +439,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       unawaited(_open());
     } else if (_frame) {
       setState(() => _paused = !_paused);
+      _diag(_paused ? Event.pause : Event.play);
       _progress.reset();
       if (_paused) {
         _stalls.clear();

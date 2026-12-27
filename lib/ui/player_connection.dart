@@ -9,6 +9,7 @@ extension _PlayerConnection on _PlayerScreenState {
     }
     if (!_reconnect.begin(automatic: !_userPaused && !_failed)) return;
 
+    _diag(Event.networkLost);
     _holdStatus = _failed ? _status : 'Pause · OK zum Fortsetzen';
     _generation++;
     _progress.reset();
@@ -65,7 +66,6 @@ extension _PlayerConnection on _PlayerScreenState {
     _watch
       ..reset()
       ..start();
-    _elapsed = '';
     unawaited(_start());
   }
 

@@ -51,6 +51,11 @@ extension _HomeView on _HomeScreenState {
                     ),
                   ),
                   const SizedBox(height: 10),
+                  TextButton.icon(
+                    onPressed: _openSettings,
+                    icon: const Icon(Icons.settings),
+                    label: const Text('Einstellungen'),
+                  ),
                   if (_vpn.vpnRequested)
                     const Text(
                       'VPNBook und VPN Gate protokollieren Verbindungen.\n'
@@ -69,6 +74,11 @@ extension _HomeView on _HomeScreenState {
       appBar: AppBar(
         title: Text('Stream Box TV (${shown.length})'),
         actions: [
+          IconButton(
+            tooltip: 'Einstellungen',
+            icon: const Icon(Icons.settings),
+            onPressed: _openSettings,
+          ),
           if (_vpn.ready.value && !_loading && _channels.isNotEmpty)
             IconButton(
               tooltip: 'Programm laden',

@@ -33,11 +33,7 @@ extension _PlayerView on _PlayerScreenState {
                       const SizedBox(height: 12),
                       Text(_status, textAlign: TextAlign.center),
                       if (_reconnect.pending) ...[
-                        ValueListenableBuilder<String>(
-                          valueListenable: _vpn.message,
-                          builder: (_, msg, child) =>
-                              Text(msg, textAlign: TextAlign.center),
-                        ),
+                        const Text('Verbindung wird wiederhergestellt …'),
                         TextButton(
                           onPressed: _retryConnection,
                           child: const Text('Erneut versuchen'),
@@ -59,7 +55,7 @@ extension _PlayerView on _PlayerScreenState {
                         Text(
                           '${_index + 1}/${widget.channels.length}  '
                           '${Library.favorites.contains(_key) ? '★ ' : ''}'
-                          '${widget.channels[_index].name}\n${_vpn.route} · $_elapsed',
+                          '${widget.channels[_index].name}',
                           style: const TextStyle(fontSize: 20),
                         ),
                         NowNext(widget.channels[_index]),
