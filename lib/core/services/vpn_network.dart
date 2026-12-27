@@ -9,6 +9,52 @@ class VpnFailure implements Exception {
   final bool transient;
 }
 
+/// A mode owns its control-plane requests. Cancellation closes their sockets
+/// and prevents obsolete retries, without sharing connections across routes.
+class VpnRequestScope {
+  final _abort = <void Function()>{};
+  bool _cancelled = false;
+
+  void guard() {
+    if (_cancelled) throw const VpnFailure('Verbindungsmodus geändert');
+  }
+
+  void attach(void Function() abort) {
+    guard();
+    _abort.add(abort);
+  }
+
+  void detach(void Function() abort) => _abort.remove(abort);
+
+  void cancel() {
+    if (_cancelled) return;
+    _cancelled = true;
+    final callbacks = _abort.toList();
+    _abort.clear();
+    for (final abort in callbacks) {
+      // One failed cleanup must not prevent the remaining cancellations.
+      try {
+        abort();
+      } catch (_) {}
+    }
+  }
+
+  Future<void> wait(Duration delay) {
+    guard();
+    final result = Completer<void>();
+    final timer = Timer(delay, () => result.complete());
+    void abort() {
+      timer.cancel();
+      if (!result.isCompleted) {
+        result.completeError(const VpnFailure('Verbindungsmodus geändert'));
+      }
+    }
+
+    attach(abort);
+    return result.future.whenComplete(() => detach(abort));
+  }
+}
+
 class GeoRecheck {
   static bool temporary(Object error) =>
       error is TimeoutException ||
@@ -70,13 +116,17 @@ class VpnNetwork {
   }
 
   // The deadline covers both requests, including DNS and the stagger.
-  static Future<String> locate({void Function(String)? onProvider}) async {
+  static Future<String> locate({
+    void Function(String)? onProvider,
+    VpnRequestScope? scope,
+  }) async {
     final active = <HttpClient>[];
     try {
       return await firstCountry(
-        () => _once(location, active: active),
-        fallback: () => _once(backup, active: active),
+        () => _once(location, active: active, scope: scope),
+        fallback: () => _once(backup, active: active, scope: scope),
         onProvider: onProvider,
+        scope: scope,
       );
     } finally {
       for (final client in active.toList()) {
@@ -91,8 +141,17 @@ class VpnNetwork {
     void Function(String)? onProvider,
     Duration delay = const Duration(milliseconds: 600),
     Duration deadline = const Duration(milliseconds: 3800),
+    VpnRequestScope? scope,
   }) async {
+    scope?.guard();
     final result = Completer<String>();
+    void abort() {
+      if (!result.isCompleted) {
+        result.completeError(const VpnFailure('Verbindungsmodus geändert'));
+      }
+    }
+
+    scope?.attach(abort);
     Timer? timer;
     var launched = 0, failed = 0;
     Future<void> start() async {
@@ -131,23 +190,32 @@ class VpnNetwork {
     } finally {
       limit.cancel();
       timer?.cancel();
+      scope?.detach(abort);
     }
   }
 
-  static Future<String> fetch(Uri uri) async {
+  static Future<String> fetch(Uri uri, {VpnRequestScope? scope}) async {
+    final owner = scope ?? VpnRequestScope();
     for (var n = 0; ; n++) {
+      owner.guard();
       try {
-        return await _once(uri);
+        final body = await _once(uri, scope: owner);
+        owner.guard();
+        return body;
       } on VpnFailure catch (e) {
+        owner.guard();
         if (n != 0 || !e.transient) rethrow;
-        await Future<void>.delayed(
-          Duration(milliseconds: uri == location ? 350 : 2000),
-        );
+        await owner.wait(Duration(milliseconds: uri == location ? 350 : 2000));
       }
     }
   }
 
-  static Future<String> _once(Uri uri, {List<HttpClient>? active}) async {
+  static Future<String> _once(
+    Uri uri, {
+    List<HttpClient>? active,
+    VpnRequestScope? scope,
+  }) async {
+    scope?.guard();
     final isFeed = uri == feed;
     final limit = isFeed
         ? 16 * 1024 * 1024
@@ -158,6 +226,8 @@ class VpnNetwork {
       ..connectionTimeout = const Duration(seconds: 10)
       ..userAgent = 'StreamBoxTV/1.2 (Android)';
     active?.add(client);
+    void abort() => client.close(force: true);
+    scope?.attach(abort);
     try {
       return await (() async {
         var url = uri;
@@ -210,6 +280,7 @@ class VpnNetwork {
       throw const VpnFailure('ungültige Antwort');
     } finally {
       active?.remove(client);
+      scope?.detach(abort);
       client.close(force: true);
     }
   }

@@ -13,6 +13,7 @@ import 'live_health.dart';
 import 'stream_speed.dart';
 import 'tunnel_wait.dart';
 import 'vpn_network.dart';
+import 'vpn_lifecycle.dart';
 
 part 'vpn_connection.dart';
 part 'vpn_mode.dart';
@@ -43,6 +44,9 @@ class VpnService {
   final message = ValueNotifier('VPN wird vorbereitet …');
   bool _busy = false, _enabled = true, _initialized = false;
   Timer? _timer;
+  final _initialization = VpnNativeOperation();
+  final _disconnection = VpnNativeOperation();
+  bool _lostWhileBusy = false;
   String? _last;
   final _memory = RouteMemory();
   static const _memoryKey = 'de.speed.14';
@@ -98,15 +102,15 @@ class VpnService {
       _memory.fail(_last!, _now);
       unawaited(_save());
     }
-    ready.value = false;
     await _run(rotate: true);
   }
 
-  static DeCandidates _newSources() => DeCandidates(
+  static DeCandidates _newSources(VpnRequestScope scope) => DeCandidates(
     profiles: () => rootBundle.loadString(VpnBook.asset),
-    fetch: VpnNetwork.fetch,
+    fetch: (uri) => VpnNetwork.fetch(uri, scope: scope),
   );
-  DeCandidates _sources = _newSources();
+  VpnRequestScope _requestScope = VpnRequestScope();
+  late DeCandidates _sources = _newSources(_requestScope);
   String connectedVia = '';
   bool _attempted = false;
 
@@ -139,7 +143,10 @@ class VpnService {
       Event.vpnMode,
       tag: enabled ? Tag.vpn : Tag.direct,
     );
-    _sources = _newSources();
+    _requestScope.cancel();
+    _requestScope = VpnRequestScope();
+    _sources = _newSources(_requestScope);
+    _lostWhileBusy = false;
     _timer?.cancel();
     _enabled = enabled;
     _connectionGeneration++;
@@ -189,12 +196,16 @@ class VpnService {
     return e.runtimeType.toString();
   }
 
-  Future<void> _initialize() async {
-    if (_initialized) return;
-    await _vpn
-        .initialize(disconnectOnTaskRemoved: true)
-        .timeout(const Duration(seconds: 15));
-    _initialized = true;
+  Future<void> _initialize() {
+    if (_initialized) return Future<void>.value();
+    return _initialization.run(
+      _initializeNative,
+      timeout: const Duration(seconds: 15),
+    );
+  }
+
+  Future<void> _initializeNative() async {
+    await _vpn.initialize(disconnectOnTaskRemoved: true);
     final log = DiagnosticLog.instance;
     Tag? last;
     var lastTraffic = -10000;
@@ -234,6 +245,7 @@ class VpnService {
         }
       },
     );
+    _initialized = true;
   }
 
   int _connectionGeneration = 0;
@@ -243,16 +255,28 @@ class VpnService {
     DiagnosticLog.instance.add(Event.networkLost, tag: Tag.vpn);
     ready.value = false;
     message.value = 'VPN unterbrochen …';
-    if (!_busy) unawaited(_run());
+    if (_busy) {
+      _lostWhileBusy = true;
+    } else {
+      unawaited(_run());
+    }
   }
 
+  Future<void> _disconnectNative() => _disconnection.run(() async {
+    await _vpn.disconnect();
+  }, timeout: const Duration(seconds: 20));
+
   Future<void> _stop() async {
-    if (!_initialized || (!_attempted && _vpn.currentStage.isDisconnected))
+    if (!_initialized ||
+        (!_disconnection.pending &&
+            !_attempted &&
+            _vpn.currentStage.isDisconnected)) {
       return;
+    }
     _disconnects.start();
     final before = _disconnects.elapsedMilliseconds;
     try {
-      await _vpn.disconnect().timeout(const Duration(seconds: 20));
+      await _disconnectNative();
     } finally {
       _disconnects.stop();
       DiagnosticLog.instance.add(

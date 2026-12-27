@@ -19,12 +19,18 @@ extension _VpnMode on VpnService {
   void _finishMode(int revision) {
     _busy = false;
     _timer?.cancel();
+    final lost = _lostWhileBusy;
+    _lostWhileBusy = false;
     if (revision != _intent.revision) {
       unawaited(_driveMode());
     } else if (vpnRequested) {
       if (_enabled) {
         _timer = Timer(
-          ready.value ? const Duration(minutes: 5) : const Duration(minutes: 2),
+          ready.value
+              ? const Duration(minutes: 5)
+              : lost
+              ? const Duration(milliseconds: 250)
+              : const Duration(minutes: 2),
           _run,
         );
       }
@@ -95,8 +101,10 @@ extension _VpnMode on VpnService {
       // Also stop an unfinished connection attempt. disconnect() can complete
       // after its timeout, so readiness requires the resting stage AND
       // Android's direct default network for this app.
-      if (_attempted || !_vpn.currentStage.isDisconnected) {
-        await _vpn.disconnect().timeout(const Duration(seconds: 20));
+      if (_disconnection.pending ||
+          _attempted ||
+          !_vpn.currentStage.isDisconnected) {
+        await _disconnectNative();
         if (!current()) return;
       }
 
@@ -126,7 +134,15 @@ extension _VpnMode on VpnService {
       _directNetwork = network;
       _advanceRoute();
       if (_directResults.bind(network)) directResultsChanged.value++;
+      if (!current()) return;
+      if (!_vpn.currentStage.isDisconnected) {
+        throw const VpnFailure('VPN noch aktiv');
+      }
       message.value = 'Ohne VPN · Direkter Internetzugang';
+      if (!current()) return;
+      if (!_vpn.currentStage.isDisconnected) {
+        throw const VpnFailure('VPN noch aktiv');
+      }
       DiagnosticLog.instance.add(
         Event.directReady,
         tag: Tag.direct,

@@ -7,13 +7,14 @@ extension _VpnConnection on VpnService {
       throw const VpnFailure('Tunnel getrennt');
     final code = await VpnNetwork.locate(
       onProvider: (name) => _provider = name,
+      scope: _requestScope,
     );
     if (!_vpn.currentStage.isConnected || generation != _connectionGeneration)
       throw const VpnFailure('Tunnel getrennt');
     if (code != 'DE') throw VpnFailure('Standort $code statt DE');
   }
 
-  Future<bool> _connect(
+  Future<VpnConnectionStamp?> _connect(
     DeServer server, {
     required bool lastCandidate,
     required int revision,
@@ -27,7 +28,7 @@ extension _VpnConnection on VpnService {
     }
   }
 
-  Future<bool> _startTunnel(
+  Future<VpnConnectionStamp?> _startTunnel(
     DeServer server,
     bool lastCandidate,
     int startMs,
@@ -57,7 +58,7 @@ extension _VpnConnection on VpnService {
       _attempted = false;
       message.value =
           'V04 · VPN-Freigabe abgelehnt. Zum Wiederholen OK drücken.';
-      return false;
+      return null;
     }
     final stageClock = Stopwatch()..start();
     final policy = TunnelWait(
@@ -95,8 +96,9 @@ extension _VpnConnection on VpnService {
     );
     message.value = '${server.label} · Standortprüfung …';
     final check = Stopwatch()..start();
+    final generation = _connectionGeneration;
+    final stamp = VpnConnectionStamp(revision, generation);
     try {
-      final generation = _connectionGeneration;
       await GeoRecheck.run(
         _check,
         stillCurrent: () =>
@@ -111,10 +113,7 @@ extension _VpnConnection on VpnService {
       check.stop();
       _checkMs += check.elapsedMilliseconds;
     }
-    _guardVpn(revision);
-    if (!_vpn.currentStage.isConnected) {
-      throw const VpnFailure('V05 · Tunnel getrennt');
-    }
+    _guardVerified(stamp);
     log.add(
       Event.vpnGeo,
       tag: _provider == 'IPinfo'
@@ -129,10 +128,26 @@ extension _VpnConnection on VpnService {
     _memory.connectedIn(server.label, handshake, now);
     _memory.stageWaitIn(server.label, stageClock.elapsedMilliseconds, now);
     _memory.readyIn(server.label, handshake + check.elapsedMilliseconds, now);
-    return true;
+    return stamp;
   }
 
-  void _accept(DeServer server) {
+  void _guardVerified(VpnConnectionStamp stamp) {
+    _guardVpn(stamp.revision);
+    if (!stamp.matches(
+      revision: _intent.revision,
+      generation: _connectionGeneration,
+      connected: _vpn.currentStage.isConnected,
+      vpnRequested: vpnRequested,
+    )) {
+      throw const VpnFailure('V05 · Tunnel getrennt');
+    }
+  }
+
+  void _accept(DeServer server, VpnConnectionStamp stamp) {
+    _guardVerified(stamp);
+    message.value = 'DE · ${server.source}';
+    // ValueNotifier listeners are synchronous; revalidate before publishing.
+    _guardVerified(stamp);
     _failures.clear();
     _advanceRoute();
     _elapsed.stop();
@@ -147,6 +162,7 @@ extension _VpnConnection on VpnService {
         'Tunnel ${_seconds(open)} s · Geo ${_seconds(_checkMs)} s ($_provider)\n'
         'Trennen ${_seconds(stop)} s · Rest ${_seconds(other)} s'
         '${_previous.isEmpty ? "" : "\nZuletzt: $_previous"}';
+    _lostWhileBusy = false;
     DiagnosticLog.instance.add(
       Event.vpnReady,
       tag: DiagnosticLog.endpoint(server.label, server.source),
@@ -162,7 +178,6 @@ extension _VpnConnection on VpnService {
     unawaited(_save());
     _last = server.label;
     connectedVia = server.source;
-    message.value = 'DE · $connectedVia';
     ready.value = true;
   }
 
@@ -172,6 +187,7 @@ extension _VpnConnection on VpnService {
     final sources = _sources;
     _timer?.cancel();
     _busy = true;
+    _lostWhileBusy = false;
     final log = DiagnosticLog.instance;
     Future<Object?>? initializing;
     _elapsed
@@ -185,7 +201,9 @@ extension _VpnConnection on VpnService {
     var step = 'V01 · OpenVPN-Start';
     const again = 'Neuer Versuch in 2 Minuten.';
     try {
-      if (ready.value) {
+      if (rotate) {
+        ready.value = false;
+      } else if (ready.value) {
         try {
           final generation = _connectionGeneration;
           final tunnel = _tunnelId;
@@ -207,6 +225,8 @@ extension _VpnConnection on VpnService {
         }
       }
       _guardVpn(revision);
+      // A full connection cycle already addresses any previous loss.
+      _lostWhileBusy = false;
       log.add(Event.vpnRun, tag: rotate ? Tag.rotation : Tag.automatic);
       if (_initialized) {
         step = 'V02 · Trennen';
@@ -265,14 +285,13 @@ extension _VpnConnection on VpnService {
           var badLogin = false;
           try {
             // Stop at the first connected tunnel with a verified German exit.
-            if (!await _connect(
+            final stamp = await _connect(
               server,
               lastCandidate: pending.isEmpty,
               revision: revision,
-            ))
-              return;
-            _guardVpn(revision);
-            _accept(server);
+            );
+            if (stamp == null) return;
+            _accept(server, stamp);
             return;
           } catch (e) {
             _guardVpn(revision);
