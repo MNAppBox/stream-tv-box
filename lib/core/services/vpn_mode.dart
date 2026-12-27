@@ -69,7 +69,7 @@ extension _VpnMode on VpnService {
     }
     if (network == null ||
         network != _directNetwork ||
-        !_vpn.currentStage.isDisconnected) {
+        !_isDisconnected) {
       _directLost();
       throw const VpnFailure('Direktverbindung nicht verfügbar');
     }
@@ -88,13 +88,15 @@ extension _VpnMode on VpnService {
         if (!current()) return;
         if (network != null &&
             network == _directNetwork &&
-            _vpn.currentStage.isDisconnected &&
+            _isDisconnected &&
             ready.value)
           return;
         _directLost();
       }
       DiagnosticLog.instance.add(Event.vpnRun, tag: Tag.direct);
       message.value = 'VPN wird getrennt …';
+      await _stopWireGuard();
+      if (!current()) return;
       await _initialize();
       if (!current()) return;
 
@@ -103,7 +105,7 @@ extension _VpnMode on VpnService {
       // Android's direct default network for this app.
       if (_disconnection.pending ||
           _attempted ||
-          !_vpn.currentStage.isDisconnected) {
+          !_isDisconnected) {
         await _disconnectNative();
         if (!current()) return;
       }
@@ -111,16 +113,16 @@ extension _VpnMode on VpnService {
       final wait = Stopwatch()..start();
       String? network;
       while (current() && wait.elapsedMilliseconds < 4500) {
-        if (_vpn.currentStage.isDisconnected) {
+        if (_isDisconnected) {
           network = await _readDirectNetwork();
           if (!current()) return;
-          if (network != null && _vpn.currentStage.isDisconnected) break;
+          if (network != null && _isDisconnected) break;
           network = null;
         }
         await Future<void>.delayed(const Duration(milliseconds: 200));
       }
       if (!current()) return;
-      if (network == null || !_vpn.currentStage.isDisconnected) {
+      if (network == null || !_isDisconnected) {
         throw const VpnFailure(
           'Kein direkter Zugang · Android-Netzwerk/VPN prüfen',
         );
@@ -135,12 +137,12 @@ extension _VpnMode on VpnService {
       _advanceRoute();
       if (_directResults.bind(network)) directResultsChanged.value++;
       if (!current()) return;
-      if (!_vpn.currentStage.isDisconnected) {
+      if (!_isDisconnected) {
         throw const VpnFailure('VPN noch aktiv');
       }
       message.value = 'Ohne VPN · Direkter Internetzugang';
       if (!current()) return;
-      if (!_vpn.currentStage.isDisconnected) {
+      if (!_isDisconnected) {
         throw const VpnFailure('VPN noch aktiv');
       }
       DiagnosticLog.instance.add(

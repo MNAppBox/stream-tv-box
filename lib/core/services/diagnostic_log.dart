@@ -98,6 +98,7 @@ enum Tag {
   noNetwork,
   ipInfo,
   countryIs,
+  wireGuard,
 }
 
 enum Metric {

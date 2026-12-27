@@ -15,9 +15,11 @@ import 'tunnel_wait.dart';
 import 'vpn_network.dart';
 import 'vpn_route_quality.dart';
 import 'vpn_lifecycle.dart';
+import 'wireguard_policy.dart';
 
 part 'vpn_connection.dart';
 part 'vpn_mode.dart';
+part 'vpn_wireguard.dart';
 
 class VpnService {
   static const playlistUrl = 'https://iptv-org.github.io/iptv/countries/de.m3u';
@@ -25,6 +27,23 @@ class VpnService {
   VpnService._();
 
   final _vpn = OpenVPN();
+  static const _wg = MethodChannel('stream_box_tv/wireguard');
+  bool _wgOwned = false, _wgUp = false, _wgPolling = false;
+  String? _wgNetwork;
+  Timer? _wgTimer;
+  int _wgEpoch = 0;
+  bool get _isConnected => _wgOwned ? _wgUp : _vpn.currentStage.isConnected;
+  bool get _isDisconnected => !_wgOwned && _vpn.currentStage.isDisconnected;
+  bool get wireGuardActive => _wgOwned && ready.value;
+
+  Future<bool> hasWireGuardProfile() async =>
+      await _wg.invokeMethod<bool>('hasProfile') ?? false;
+  Future<bool> importWireGuardProfile() async =>
+      await _wg.invokeMethod<bool>('import') ?? false;
+  Future<void> removeWireGuardProfile() async {
+    await _wg.invokeMethod<bool>('remove');
+  }
+
   final _failures = SourceFailures();
   final _clock = Stopwatch()..start();
   void playbackStarted() => _failures.clear();
@@ -141,14 +160,26 @@ class VpnService {
       await _verifyDirect();
       return;
     }
-    if (!ready.value || !_vpn.currentStage.isConnected) {
+    if (_wgOwned && ready.value) {
+      final epoch = _wgEpoch;
+      try {
+        await _assertWireGuard(requireHandshake: true);
+      } catch (_) {
+        if (epoch == _wgEpoch && _wgOwned && ready.value) _lost();
+        throw const VpnFailure('WireGuard nicht verfügbar');
+      }
+      if (epoch != _wgEpoch || !vpnRequested || !_wgOwned) {
+        throw const VpnFailure('Verbindungsmodus geändert');
+      }
+    }
+    if (!ready.value || !_isConnected) {
       // A caller may observe the disconnected stage before the plugin's
       // stage event arrives. Invalidate the verified state immediately.
       if (ready.value) {
         // verify can be called from a widget's initState. Defer the
         // notification until the current synchronous build has finished.
         await Future<void>.value();
-        if (ready.value && !_vpn.currentStage.isConnected) _lost();
+        if (ready.value && !_isConnected) _lost();
       }
       throw 'VPN nicht verfügbar.';
     }
@@ -196,7 +227,7 @@ class VpnService {
           route != _tunnelId ||
           network == null ||
           current != network ||
-          !_vpn.currentStage.isDisconnected)
+          !_isDisconnected)
         return;
       if (_directResults.record(network, url, at, started: started)) {
         directResultsChanged.value++;
@@ -232,7 +263,7 @@ class VpnService {
     Tag? last;
     var lastTraffic = -10000;
     _vpn.statusStream.listen((VpnStatus? status) {
-      if (status == null || !vpnRequested || !_vpn.currentStage.isConnected)
+      if (_wgOwned || status == null || !vpnRequested || !_vpn.currentStage.isConnected)
         return;
       final now = log.now;
       if (now - lastTraffic < 10000) return;
@@ -247,6 +278,7 @@ class VpnService {
     }, onError: (Object _) {});
     _vpn.stageStream.listen(
       (s) {
+        if (_wgOwned) return;
         final stage = DiagnosticLog.stage(s.name);
         if (stage != last) {
           last = stage;
@@ -260,6 +292,7 @@ class VpnService {
         }
       },
       onError: (Object _) {
+        if (_wgOwned) return;
         if (vpnRequested) {
           _lost();
         } else {
@@ -289,6 +322,7 @@ class VpnService {
   }, timeout: const Duration(seconds: 20));
 
   Future<void> _stop() async {
+    await _stopWireGuard();
     if (!_initialized ||
         (!_disconnection.pending &&
             !_attempted &&

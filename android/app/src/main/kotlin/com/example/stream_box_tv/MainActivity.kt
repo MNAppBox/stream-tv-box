@@ -29,11 +29,14 @@ class MainActivity : FlutterActivity() {
     private var updates: MethodChannel? = null
     private var diagnostics: MethodChannel? = null
     private var live: LiveEngine? = null
+    private var wireGuard: WireGuardBridge? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         live?.dispose()
         live = LiveEngine(this, flutterEngine)
+        wireGuard?.close()
+        wireGuard = WireGuardBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         diagnostics?.setMethodCallHandler(null)
         diagnostics = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "stream_box_tv/diagnostics")
         diagnostics?.setMethodCallHandler { call, result ->
@@ -163,7 +166,15 @@ class MainActivity : FlutterActivity() {
         return true
     }
 
+    @Deprecated("Activity result API is required by FlutterActivity")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (wireGuard?.activityResult(requestCode, resultCode, data) == true) return
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        wireGuard?.close()
+        wireGuard = null
         live?.dispose()
         live = null
         updates?.setMethodCallHandler(null)

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/services/diagnostic_runtime.dart';
+import '../core/services/vpn_service.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -10,6 +11,15 @@ class SettingsScreen extends StatelessWidget {
     appBar: AppBar(title: const Text('Einstellungen')),
     body: ListView(
       children: [
+        ListTile(
+          leading: const Icon(Icons.vpn_lock),
+          title: const Text('WireGuard VPN'),
+          subtitle: const Text('VPN-Profil importieren oder entfernen'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => const WireGuardSettings()),
+          ),
+        ),
         ListTile(
           autofocus: true,
           leading: const Icon(Icons.bug_report_outlined),
@@ -142,6 +152,97 @@ class _ErrorReportScreenState extends State<ErrorReportScreen> {
           ],
         ),
       ),
+    ),
+  );
+}
+
+class WireGuardSettings extends StatefulWidget {
+  const WireGuardSettings({super.key});
+
+  @override
+  State<WireGuardSettings> createState() => _WireGuardSettingsState();
+}
+
+class _WireGuardSettingsState extends State<WireGuardSettings> {
+  final _vpn = VpnService.instance;
+  bool _busy = true, _has = false;
+  String _message = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
+  }
+
+  Future<void> _refresh() async {
+    try {
+      final has = await _vpn.hasWireGuardProfile();
+      if (mounted) setState(() => _has = has);
+    } catch (_) {
+      if (mounted) setState(() => _message = 'VPN-Profil nicht verfügbar.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _edit({required bool remove}) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _message = '';
+    });
+    try {
+      if (remove) {
+        await _vpn.removeWireGuardProfile();
+        if (mounted) setState(() => _message = 'Profil entfernt. App neu starten.');
+      } else {
+        final imported = await _vpn.importWireGuardProfile();
+        if (imported && mounted) {
+          setState(() => _message = 'Profil gespeichert. App vollständig neu starten.');
+        }
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _message = 'Profil ungültig oder Datei nicht lesbar.');
+      }
+    } finally {
+      await _refresh();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('WireGuard VPN')),
+    body: ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Text(_has ? 'WireGuard-Profil vorhanden' : 'Kein WireGuard-Profil'),
+        const SizedBox(height: 8),
+        const Text(
+          'Eine eigene deutsche WireGuard-Konfiguration (.conf) '
+          'importieren. WireGuard wird beim nächsten VPN-Start bevorzugt. '
+          'OpenVPN bleibt als Ersatz verfügbar.',
+        ),
+        const SizedBox(height: 12),
+        FilledButton.icon(
+          autofocus: true,
+          onPressed: _busy ? null : () => _edit(remove: false),
+          icon: const Icon(Icons.file_open),
+          label: const Text('Profil importieren'),
+        ),
+        OutlinedButton.icon(
+          onPressed: _busy || !_has ? null : () => _edit(remove: true),
+          icon: const Icon(Icons.delete_outline),
+          label: const Text('Profil entfernen'),
+        ),
+        const Text(
+          'VPNBook-Profile gelten 7 Tage. Konfigurationsdateien enthalten '
+          'private Schlüssel und dürfen nicht geteilt werden. Änderungen '
+          'werden beim nächsten Verbindungsaufbau übernommen.',
+        ),
+        if (_busy) const LinearProgressIndicator(),
+        if (_message.isNotEmpty) Text(_message),
+      ],
     ),
   );
 }

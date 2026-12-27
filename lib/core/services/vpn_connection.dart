@@ -3,13 +3,15 @@ part of 'vpn_service.dart';
 extension _VpnConnection on VpnService {
   Future<void> _check() async {
     final generation = _connectionGeneration;
-    if (!_vpn.currentStage.isConnected)
+    if (_wgOwned) await _assertWireGuard();
+    if (!_isConnected)
       throw const VpnFailure('Tunnel getrennt');
     final code = await VpnNetwork.locate(
       onProvider: (name) => _provider = name,
       scope: _requestScope,
     );
-    if (!_vpn.currentStage.isConnected || generation != _connectionGeneration)
+    if (_wgOwned) await _assertWireGuard();
+    if (!_isConnected || generation != _connectionGeneration)
       throw const VpnFailure('Tunnel getrennt');
     if (code != 'DE') throw VpnFailure('Standort $code statt DE');
   }
@@ -103,7 +105,7 @@ extension _VpnConnection on VpnService {
         _check,
         stillCurrent: () =>
             _intent.current(revision, vpn: true) &&
-            _vpn.currentStage.isConnected &&
+            _isConnected &&
             generation == _connectionGeneration,
         delay: const Duration(milliseconds: 350),
       );
@@ -136,7 +138,7 @@ extension _VpnConnection on VpnService {
     if (!stamp.matches(
       revision: _intent.revision,
       generation: _connectionGeneration,
-      connected: _vpn.currentStage.isConnected,
+      connected: _isConnected,
       vpnRequested: vpnRequested,
     )) {
       throw const VpnFailure('V05 · Tunnel getrennt');
@@ -202,7 +204,8 @@ extension _VpnConnection on VpnService {
     _disconnects.reset();
     _previous = '';
     _provider = '';
-    var step = 'V01 · OpenVPN-Start';
+    var step = 'V01 · VPN-Start';
+    final rotateFromWireGuard = rotate && _wgOwned;
     const again = 'Neuer Versuch in 2 Minuten.';
     try {
       if (rotate) {
@@ -216,7 +219,7 @@ extension _VpnConnection on VpnService {
             stillCurrent: () =>
                 _intent.current(revision, vpn: true) &&
                 ready.value &&
-                _vpn.currentStage.isConnected &&
+                _isConnected &&
                 generation == _connectionGeneration &&
                 tunnel == _tunnelId,
           );
@@ -232,12 +235,37 @@ extension _VpnConnection on VpnService {
       // A full connection cycle already addresses any previous loss.
       _lostWhileBusy = false;
       log.add(Event.vpnRun, tag: rotate ? Tag.rotation : Tag.automatic);
-      if (_initialized) {
-        step = 'V02 · Trennen';
-        await _stop();
-      }
+      step = 'V02 · Trennen';
+      await _stop();
       _guardVpn(revision);
       connectedVia = '';
+      // Imported WireGuard is the primary transport. No public-profile
+      // discovery or credential fetch is required for it.
+      if (!rotateFromWireGuard && await hasWireGuardProfile()) {
+        _guardVpn(revision);
+        // Ensure that an OpenVPN service left by an earlier activity is down.
+        await _initialize();
+        _guardVpn(revision);
+        await _stop();
+        _guardVpn(revision);
+        step = 'WG01 · WireGuard';
+        try {
+          if (await _tryWireGuard(revision)) return;
+        } catch (e) {
+          _guardVpn(revision);
+          log.add(
+            Event.vpnFailure,
+            tag: Tag.wireGuard,
+            failure: Failure.classify(_reason(e)),
+            data: {Metric.totalMs: _elapsed.elapsedMilliseconds},
+          );
+          _previous = 'WireGuard · Verbindung fehlgeschlagen';
+        }
+        // Never start OpenVPN until the native WireGuard stop has settled.
+        step = 'V02 · Trennen';
+        await _stop();
+        _guardVpn(revision);
+      }
       message.value = 'Deutsche VPN-Server werden gesucht …';
       final failures = <String, String>{};
       // Fetch public profiles while Android initializes the VPN plugin.
@@ -378,7 +406,7 @@ extension _VpnConnection on VpnService {
       );
       ready.value = false;
       message.value = '$step: ${_reason(e)}\n$again';
-      if (_attempted && !step.startsWith('V02')) {
+      if ((_attempted || _wgOwned) && !step.startsWith('V02')) {
         try {
           await _stop();
         } catch (_) {
