@@ -62,6 +62,7 @@ class ChannelPlayback {
     int now, {
     required int playingAgeMs,
     required int stallMs,
+    double? measuredMbps,
   }) {
     if (tunnel <= 0 ||
         url.isEmpty ||
@@ -72,7 +73,38 @@ class ChannelPlayback {
       return false;
     }
     buffering(tunnel, url, now);
+    // A completed segment during the stall is a real measurement, not
+    // the initial ABR estimate. Never promote a seed from one such sample.
+    if (measuredMbps != null && measuredMbps.isFinite && measuredMbps > 0) {
+      final entry = _entries[url]!;
+      final observed = measuredMbps.clamp(0.1, 100.0).toDouble();
+      final previous = entry.speed;
+      if (previous == null || observed < previous) entry.speed = observed;
+    }
     return true;
+  }
+
+  /// A slow successful manifest is evidence for one bounded grace window
+  /// on a later visit. Failures do not learn this setting.
+  void recordManifest(int tunnel, String url, int now, int loadMs) {
+    if (tunnel <= 0 || url.isEmpty || now < 0 || loadMs < 0) return;
+    _prune(tunnel, now);
+    if (loadMs >= 4000) {
+      final entry = _entry(tunnel, url, now);
+      entry.slowManifest = true;
+      entry.quickManifests = 0;
+    } else if (loadMs <= 1800) {
+      final entry = _entries[url];
+      if (entry != null && entry.slowManifest && ++entry.quickManifests >= 2) {
+        entry.slowManifest = false;
+        entry.quickManifests = 0;
+      }
+    }
+  }
+
+  bool slowManifest(int tunnel, String url, int now) {
+    _prune(tunnel, now);
+    return _entries[url]?.slowManifest ?? false;
   }
 
   PlaybackPlan plan(int tunnel, String url, int now, int normal) {
@@ -95,6 +127,8 @@ class _ChannelObservation {
   double? speed;
   bool resilient = false;
   int healthyWindows = 0;
+  bool slowManifest = false;
+  int quickManifests = 0;
 }
 
 /// If media is buffered continuously but no first video frame appears,

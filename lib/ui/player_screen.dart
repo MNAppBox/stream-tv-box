@@ -10,6 +10,7 @@ import '../core/services/library.dart';
 import '../core/services/diagnostic_log.dart';
 import '../core/services/playback_recovery.dart';
 import '../core/services/request_guard.dart';
+import '../core/services/manifest_attempt.dart' show LegacyStartupBudget;
 import '../core/services/tunnel_resume.dart';
 import '../core/services/vpn_service.dart';
 import '../core/services/stream_speed.dart';
@@ -77,7 +78,8 @@ class _PlayerScreenState extends State<PlayerScreen>
   final _fastStart = <String>{};
   late int _diagSelection;
   int _diagLast = -10000, _diagIssue = -10000, _diagStall = 0;
-  bool _diagBuffering = false;
+  bool _diagBuffering = false, _diagOpen = false;
+  int _diagAttempt = 0, _diagAttemptAt = 0;
   bool _opened = false, _returning = false;
   String get _key => widget.channels[_index].url;
 
@@ -236,6 +238,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     _diagLast = -10000;
     _diagBuffering = false;
     final bitrate = int.tryParse(target);
+    _diagStart(id);
     _diag(
       Event.playerOpen,
       data: {
@@ -274,16 +277,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       if (!mounted || id != _generation) return;
       _switching = false;
       _opened = true;
-      _failTimer = Timer(const Duration(seconds: 8), () {
-        if (!mounted || id != _generation || !_loading) return;
-        if (_player.state.buffer > Duration.zero ||
-            _low ||
-            _quality == 'Standardqualität') {
-          _failTimer = Timer(const Duration(seconds: 5), () => _recover(id));
-        } else {
-          unawaited(_recover(id));
-        }
-      });
+      _armStartupTimeout(id);
       await _player.open(Media(widget.channels[_index].url));
     } catch (_) {
       if (mounted && id == _generation && _loading) {
@@ -372,7 +366,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       );
       return;
     }
-    _diag(Event.playerClosed);
+    _diagClose();
     _index = next;
     _diagSelection = DiagnosticLog.instance.select(next, zap: true);
     _info();
@@ -394,6 +388,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     try {
       await _player.stop();
       if (!mounted || id != _generation || !_vpn.ready.value) return;
+      _diagClose();
       select(next, selection);
       handedOff = true;
     } catch (_) {
@@ -465,7 +460,7 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   @override
   void dispose() {
-    _diag(Event.playerClosed);
+    _diagClose();
     _infoTimer?.cancel();
     _failTimer?.cancel();
     _monitor?.cancel();

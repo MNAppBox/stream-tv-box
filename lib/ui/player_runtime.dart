@@ -1,6 +1,26 @@
 part of 'player_screen.dart';
 
 extension _PlayerRuntime on _PlayerScreenState {
+  void _armStartupTimeout(int id) {
+    final started = _runtimeClock.elapsedMilliseconds;
+    void check() {
+      if (!mounted || id != _generation || !_loading) return;
+      final extra = LegacyStartupBudget.extraMs(
+        low: _low,
+        standard: _quality == 'Standardqualität',
+        buffered: _player.state.buffer > Duration.zero,
+        elapsedMs: _runtimeClock.elapsedMilliseconds - started,
+      );
+      if (extra > 0) {
+        _failTimer = Timer(Duration(milliseconds: extra), check);
+      } else {
+        unawaited(_recover(id));
+      }
+    }
+
+    _failTimer = Timer(const Duration(seconds: 8), check);
+  }
+
   bool get _blockedRuntimeIssue =>
       _error.startsWith('HTTP ') ||
       _error == 'Decoderfehler' ||
@@ -105,6 +125,7 @@ extension _PlayerRuntime on _PlayerScreenState {
         Metric.vpnEnabled: _vpn.vpnRequested ? 1 : 0,
       },
     );
+    _diagClose();
     _failTimer?.cancel();
     _progress.reset();
     if (!_runtime.rendered && !_userPaused) {

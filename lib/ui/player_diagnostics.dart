@@ -1,6 +1,19 @@
 part of 'player_screen.dart';
 
 extension _PlayerDiagnostics on _PlayerScreenState {
+  void _diagStart(int id) {
+    _diagClose();
+    _diagAttempt = id;
+    _diagAttemptAt = _runtimeClock.elapsedMilliseconds;
+    _diagOpen = true;
+  }
+
+  void _diagClose() {
+    if (!_diagOpen) return;
+    _diag(Event.playerClosed);
+    _diagOpen = false;
+  }
+
   bool _allowManualRetry() {
     final left = _requestGuard.remaining(
       _key,
@@ -35,7 +48,13 @@ extension _PlayerDiagnostics on _PlayerScreenState {
       failure: failure,
       data: {
         Metric.selection: _diagSelection,
-        Metric.attempt: _generation,
+        if (_diagAttempt > 0) Metric.attempt: _diagAttempt,
+        if (_diagOpen &&
+            (event == Event.legacyStarted ||
+                event == Event.playerFailure ||
+                event == Event.recovery ||
+                event == Event.playerClosed))
+          Metric.attemptMs: _runtimeClock.elapsedMilliseconds - _diagAttemptAt,
         ...data,
       },
     );

@@ -6,6 +6,7 @@ extension _AdaptiveEvents on _AdaptiveScreenState {
     final data = call.arguments as Map;
     final id = data['id'] as int;
     if (!_current(id) || _moving || _background) return;
+    _diagTransport(data);
     final problem = data['error'] as String;
     if (problem.isNotEmpty) {
       await _recover(id, problem);

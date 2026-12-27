@@ -4,6 +4,26 @@ extension _AdaptiveDiagnostics on _AdaptiveScreenState {
   void _diagReset() {
     _diagLast = -10000;
     _diagPlaying = -1;
+    _manifestAttempt.reset();
+  }
+
+  void _diagTransport(Map data) {
+    _manifestAttempt.observe(data, _clock.elapsedMilliseconds);
+    _writeTransport(_manifestAttempt.takeReport());
+  }
+
+  void _diagTransportEnd() =>
+      _writeTransport(_manifestAttempt.takeReport(closing: true));
+
+  void _writeTransport(Map<String, int>? sample) {
+    if (sample == null) return;
+    _diag(
+      Event.manifestHttp,
+      data: {
+        for (final metric in Metric.values)
+          if (sample.containsKey(metric.name)) metric: sample[metric.name],
+      },
+    );
   }
 
   bool _allowManualRetry() {
@@ -38,10 +58,15 @@ extension _AdaptiveDiagnostics on _AdaptiveScreenState {
       _AdaptiveScreenState._age.elapsedMilliseconds,
       playingAgeMs: playingAge,
       stallMs: stallMs,
+      measuredMbps: _segments > 0 ? _rate : null,
     )) {
       _diag(
         Event.earlyBufferLearned,
-        data: {Metric.durationMs: stallMs, Metric.totalMs: playingAge},
+        data: {
+          Metric.durationMs: stallMs,
+          Metric.totalMs: playingAge,
+          Metric.hlsMbps: _segments > 0 ? _rate : null,
+        },
       );
     }
   }
@@ -80,7 +105,16 @@ extension _AdaptiveDiagnostics on _AdaptiveScreenState {
     int stall,
   ) {
     num? n(String key) => data[key] is num ? data[key] as num : null;
-    if (manifest)
+    if (manifest) {
+      final load = n('manifestLoadMs')?.toInt();
+      if (load != null && load >= 0 && _vpn.ready.value) {
+        _AdaptiveScreenState._channelPlayback.recordManifest(
+          _vpn.tunnelId,
+          _channel.url,
+          _AdaptiveScreenState._age.elapsedMilliseconds,
+          load,
+        );
+      }
       _diag(
         Event.manifest,
         data: {
@@ -88,9 +122,19 @@ extension _AdaptiveDiagnostics on _AdaptiveScreenState {
           Metric.manifestMs: _manifest,
           Metric.manifestRequestMs: n('manifestRequestMs'),
           Metric.manifestLoadMs: n('manifestLoadMs'),
+          if (_media >= _manifest) Metric.manifestToMediaMs: _media - _manifest,
         },
       );
-    if (media) _diag(Event.media, data: {Metric.mediaMs: _media});
+    }
+    if (media)
+      _diag(
+        Event.media,
+        data: {
+          Metric.mediaMs: _media,
+          if (!manifest && _manifest >= 0 && _media >= _manifest)
+            Metric.manifestToMediaMs: _media - _manifest,
+        },
+      );
     if (first)
       _diag(
         Event.firstFrame,

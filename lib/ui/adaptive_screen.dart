@@ -8,6 +8,7 @@ import '../core/services/channel_playback.dart';
 import '../core/services/live_health.dart';
 import '../core/services/playback_recovery.dart';
 import '../core/services/request_guard.dart';
+import '../core/services/manifest_attempt.dart';
 import '../core/services/source_failover.dart';
 import '../core/services/diagnostic_log.dart';
 import '../core/services/startup_media.dart' show StartupMediaWatch;
@@ -77,6 +78,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   final _progress = PlaybackWatch();
   final _firstFrame = FirstFrameWatch();
   final _startupMedia = StartupMediaWatch();
+  final _manifestAttempt = ManifestAttempt();
   bool _resilient = false;
   final _runtime = PlaybackRecovery();
   final _reconnect = TunnelResume();
@@ -142,7 +144,10 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     _zapTimer?.cancel();
     _infoTimer?.cancel();
     final old = _id;
-    if (old != 0) _diag(Event.playerClosed);
+    if (old != 0) {
+      _diagTransportEnd();
+      _diag(Event.playerClosed);
+    }
     _id = 0;
     _texture = null;
     _attempt.stop();

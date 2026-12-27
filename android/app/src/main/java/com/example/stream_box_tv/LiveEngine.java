@@ -25,6 +25,7 @@ import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.analytics.AnalyticsListener;
 import androidx.media3.exoplayer.hls.HlsMediaSource;
+import androidx.media3.exoplayer.hls.HlsDataSourceFactory;
 import androidx.media3.exoplayer.source.LoadEventInfo;
 import androidx.media3.exoplayer.source.MediaLoadData;
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter;
@@ -38,6 +39,8 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLPeerUnverifiedException;
+import java.security.cert.CertificateException;
 import okhttp3.OkHttpClient;
 
 @UnstableApi
@@ -58,6 +61,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
     private long session, tunnel, opened, manifestMs, mediaMs, setupMs, frameMs;
     private long manifestRequestMs, manifestLoadMs, mediaCompleteMs, firstPlayingMs;
     private final OriginWarmup warmup = new OriginWarmup();
+    private ManifestTiming manifestTiming;
 
     private void ensureClient() {
         // Keep connections for consecutive segments, never across VPN switches.
@@ -196,11 +200,18 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         ensureClient();
         OkHttpDataSource.Factory http = new OkHttpDataSource.Factory(client)
                 .setUserAgent("StreamBoxTV/1.5 (Android)");
+        // Only track the first actual manifest call; no extra requests.
+        manifestTiming = new ManifestTiming();
+        OkHttpDataSource.Factory timedManifest = new OkHttpDataSource.Factory(
+                client.newBuilder().eventListenerFactory(manifestTiming).build())
+                .setUserAgent("StreamBoxTV/1.5 (Android)");
+        HlsDataSourceFactory hls = type -> type == C.DATA_TYPE_MANIFEST
+                ? timedManifest.createDataSource() : http.createDataSource();
         if (player == null) {
             DefaultBandwidthMeter meter = new DefaultBandwidthMeter.Builder(context)
                     .setInitialBitrateEstimate(initial).build();
             DefaultLoadControl buffers = new DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(resilient ? 16000 : 12000, 30000, resilient ? 1250 : 750,
+                    .setBufferDurationsMs(resilient ? 16000 : 12000, 30000, resilient ? 2000 : 750,
                             resilient ? 4500 : 3000)
                     .setTargetBufferBytes(24 * 1024 * 1024).build();
             player = new ExoPlayer.Builder(context, new DefaultRenderersFactory(context)
@@ -284,7 +295,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
             }
         };
         p.addAnalyticsListener(analyticsListener);
-        p.setMediaSource(new HlsMediaSource.Factory(http)
+        p.setMediaSource(new HlsMediaSource.Factory(hls)
                 .setLoadErrorHandlingPolicy(new PlaylistPolicy())
                 .setAllowChunklessPreparation(!inspectTracks)
                 .createMediaSource(MediaItem.fromUri(url)));
@@ -300,6 +311,9 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         @Override public long getRetryDelayMsFor(LoadErrorInfo info) {
             if (info.mediaLoadData.dataType == C.DATA_TYPE_MANIFEST) {
                 for (Throwable cause = info.exception; cause != null; cause = cause.getCause()) {
+                    // Do not retry an explicit certificate validation rejection.
+                    if (cause instanceof SSLPeerUnverifiedException
+                            || cause instanceof CertificateException) return C.TIME_UNSET;
                     if (cause instanceof HttpDataSource.InvalidResponseCodeException) {
                         int code = ((HttpDataSource.InvalidResponseCodeException) cause).responseCode;
                         if (code == 401 || code == 403 || code == 410 || code == 429 || code == 441) {
@@ -318,7 +332,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
             if (x instanceof HttpDataSource.InvalidResponseCodeException) {
                 return "HTTP " + ((HttpDataSource.InvalidResponseCodeException) x).responseCode;
             }
-            if (x instanceof SSLException) return "TLS";
+            if (x instanceof SSLException || x instanceof CertificateException) return "TLS";
         }
         int group = e.errorCode / 1000;
         if (group == 6) return "DRM";
@@ -366,6 +380,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         status.put("height", height);
         status.put("buffer", player.getTotalBufferedDuration());
         status.put("error", error);
+        if (manifestTiming != null) manifestTiming.append(status);
         channel.invokeMethod("status", status);
     }
 
@@ -382,6 +397,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
 
     private void park() {
         if (parked) return;
+        manifestTiming = null;
         parked = true;
         handler.removeCallbacks(tick);
         screen(false);
@@ -397,6 +413,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
     }
 
     private void release() {
+        manifestTiming = null;
         handler.removeCallbacks(expirePark);
         parked = false;
         playbackListener = null;

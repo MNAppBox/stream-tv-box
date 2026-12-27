@@ -29,6 +29,8 @@ enum Event {
   channelZap,
   playerOpen,
   manifest,
+  manifestHttp,
+  manifestGrace,
   media,
   firstFrame,
   firstPlaying,
@@ -105,6 +107,18 @@ enum Metric {
   manifestMs,
   manifestRequestMs,
   manifestLoadMs,
+  manifestToMediaMs,
+  httpStage,
+  httpResult,
+  httpElapsedMs,
+  httpDnsMs,
+  httpConnectMs,
+  httpTlsMs,
+  httpHeadersMs,
+  httpBodyMs,
+  httpReuse,
+  httpResponses,
+  attemptMs,
   mediaCompleteMs,
   firstPlayingMs,
   resilient,
@@ -229,6 +243,7 @@ class DiagnosticLog {
   final _lines = ListQueue<String>();
   final _counts = <Event, int>{};
   final _starts = <Event, List<int>>{};
+  final _httpTimes = <Metric, List<int>>{};
   final _pending = <int, ({int at, bool zap})>{};
   final _selectionTimes = <bool, List<int>>{};
   int _revision = 0, _dropped = 0, _id = 0, _chars = 0;
@@ -328,6 +343,20 @@ class DiagnosticLog {
         values[Metric.manifestMs],
       );
     }
+    if (event == Event.manifestHttp &&
+        values[Metric.httpResult] == 1 &&
+        (values[Metric.httpStatus] ?? 0) >= 200 &&
+        (values[Metric.httpStatus] ?? 0) < 300) {
+      for (final metric in [
+        Metric.httpDnsMs,
+        Metric.httpConnectMs,
+        Metric.httpTlsMs,
+        Metric.httpHeadersMs,
+        Metric.httpBodyMs,
+      ]) {
+        _remember(_httpTimes.putIfAbsent(metric, () => []), values[metric]);
+      }
+    }
     _counts.update(event, (n) => n + 1, ifAbsent: () => 1);
     final line = [
       '+${(time / 1000).toStringAsFixed(3)}s',
@@ -365,6 +394,17 @@ class DiagnosticLog {
     _summary('Erstes Bild + laufender Player', _starts[Event.firstPlaying]),
     _summary('Erste HLS-Liste', _starts[Event.manifest]),
     _summary('Alternativer Wiedergabestart', _starts[Event.legacyStarted]),
+    _summary('Manifest DNS', _httpTimes[Metric.httpDnsMs]),
+    _summary('Manifest Verbindungsaufbau', _httpTimes[Metric.httpConnectMs]),
+    _summary('Manifest TLS', _httpTimes[Metric.httpTlsMs]),
+    _summary(
+      'Manifest Anfrage bis Antwortheader',
+      _httpTimes[Metric.httpHeadersMs],
+    ),
+    _summary('Manifest Antwortkörper', _httpTimes[Metric.httpBodyMs]),
+    'HTTP-Phasen: erster Manifest-Aufruf je Versuch; 0=offen, 1=beendet, 2=fehlgeschlagen (httpResult). '
+        'httpStage: 1=Aufruf, 2=DNS, 3=Verbindung, 4=TLS, 5=Socket, 6=Anfrage, 7=Header, 8=Body. '
+        'Headerzeit ist kein reiner Serverwert. Fehlende Phasen sind unbekannt.',
     'Ältere Detailzeilen verworfen: $_dropped',
     'Zähler: ${_counts.entries.map((e) => "${e.key.name}=${e.value}").join(", ")}',
     'UID-Traffic umfasst App-Verkehr, ggf. VPN-Anteile; nicht addieren. '

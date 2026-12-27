@@ -72,6 +72,33 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
         )) {
       return;
     }
+    // A repeated slow-but-successful source or a response body in flight
+    // deserves a bounded grace period, not another full manifest request.
+    if (problem.isEmpty &&
+        !_paused &&
+        !_runtime.rendered &&
+        !_frame &&
+        _manifest < 0 &&
+        _media < 0 &&
+        _vpn.ready.value &&
+        !_retry.used &&
+        _manifestAttempt.grace(
+          now: _clock.elapsedMilliseconds,
+          waitingMs: _stall.elapsedMilliseconds,
+          learnedSlow: _AdaptiveScreenState._channelPlayback.slowManifest(
+            _vpn.tunnelId,
+            _channel.url,
+            _AdaptiveScreenState._age.elapsedMilliseconds,
+          ),
+        )) {
+      if (_manifestAttempt.takeGraceNotice()) {
+        _diag(
+          Event.manifestGrace,
+          data: {Metric.durationMs: _stall.elapsedMilliseconds},
+        );
+      }
+      return;
+    }
     var action = LiveHealth.decide(
       awaitingManifest: _manifest < 0 && _media < 0,
       error: cause,
