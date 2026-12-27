@@ -46,12 +46,17 @@ extension _AdaptiveEvents on _AdaptiveScreenState {
         _AdaptiveScreenState._age.elapsedMilliseconds,
       );
       _start.stop();
-      if (!_changed && !_retry.used && !_probe.active && !_runtime.retried) {
+      if (_vpn.ready.value &&
+          !_changed &&
+          !_retry.used &&
+          !_probe.active &&
+          !_runtime.retried) {
         _AdaptiveScreenState._history.record(
           _keyId,
           _AdaptiveScreenState._age.elapsedMilliseconds,
           (data['media'] as int?) ?? -1,
           nativeFrame >= 0 ? nativeFrame : _attempt.elapsedMilliseconds,
+          tunnel: _vpn.tunnelId,
         );
       }
       _elapsed =
@@ -95,6 +100,22 @@ extension _AdaptiveEvents on _AdaptiveScreenState {
         _AdaptiveScreenState._age.elapsedMilliseconds,
         observed,
       );
+    }
+    if (_startupMedia.observe(
+      now: _clock.elapsedMilliseconds,
+      active:
+          _vpn.ready.value &&
+          !_paused &&
+          !_frame &&
+          !_runtime.rendered &&
+          _waiting,
+      manifestMs: _manifest,
+      mediaMs: _media,
+      segments: _segments,
+      bufferMs: (_buffer * 1000).round(),
+    )) {
+      await _recover(id, 'HLS-Medienstart');
+      return;
     }
     if (_firstFrame.observe(
       now: _clock.elapsedMilliseconds,

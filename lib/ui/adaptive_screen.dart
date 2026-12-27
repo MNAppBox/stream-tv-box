@@ -9,6 +9,7 @@ import '../core/services/live_health.dart';
 import '../core/services/playback_recovery.dart';
 import '../core/services/source_failover.dart';
 import '../core/services/start_diagnostics.dart';
+import '../core/services/startup_media.dart' show StartupMediaWatch;
 import '../core/services/tunnel_resume.dart';
 import '../core/services/stream_speed.dart';
 import '../core/services/vpn_service.dart';
@@ -59,7 +60,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   static final _channelPlayback = ChannelPlayback();
   static final _sourceHistory = SourceHistory();
   static final _age = Stopwatch()..start();
-  int get _keyId => _channel.url.hashCode;
+  String get _keyId => _channel.url;
   static _AdaptiveScreenState? _owner;
   final _vpn = VpnService.instance;
   final _clock = Stopwatch()..start();
@@ -70,6 +71,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   final _playback = PlaybackWindow();
   final _progress = PlaybackWatch();
   final _firstFrame = FirstFrameWatch();
+  final _startupMedia = StartupMediaWatch();
   int _initialSeed = 0;
   bool _resilient = false;
   final _runtime = PlaybackRecovery();
@@ -127,6 +129,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   Future<void> _stop({bool park = false, bool keepParked = false}) {
     _progress.reset();
     _firstFrame.reset();
+    _startupMedia.reset();
     _deadline?.cancel();
     _zapTimer?.cancel();
     _infoTimer?.cancel();
@@ -207,6 +210,14 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       _retry.reset();
       _runtime.reset();
     }
+    if (resume &&
+        _learnedSource &&
+        _probeTunnel != 0 &&
+        _probeTunnel != _vpn.tunnelId) {
+      _alternateSource = null;
+      _learnedSource = false;
+      _sourceStart.stop();
+    }
     if (!resume || !_sourceStart.isRunning) {
       _sourceStart
         ..reset()
@@ -279,7 +290,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
         age,
         normal,
       );
-      final seed = _history.seed(_keyId, age, plan.seed);
+      final seed = _history.seed(_keyId, age, plan.seed, tunnel: _vpn.tunnelId);
       final initial = _initialSeed = _runtime.estimate(seed);
       _resilient = plan.resilient;
       final texture = await _bridge.invokeMethod<int>('open', {

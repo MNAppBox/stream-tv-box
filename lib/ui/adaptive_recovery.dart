@@ -3,6 +3,14 @@ part of 'adaptive_screen.dart';
 extension _AdaptiveRecovery on _AdaptiveScreenState {
   Future<void> _recover(int id, String problem) async {
     if (!_current(id) || _moving || _background) return;
+    if (problem.isEmpty &&
+        !_frame &&
+        !_runtime.rendered &&
+        !_paused &&
+        _vpn.ready.value &&
+        _startupMedia.manifestStalled(_clock.elapsedMilliseconds)) {
+      problem = 'HLS-Medienstart';
+    }
     final detected = problem == 'Freeze' || problem == 'Puffer';
     final cause = detected ? 'Netzwerk' : problem;
     final repeated = _stalls.repeated(
@@ -48,6 +56,18 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
           busy: _changed || _retry.used || !_vpn.ready.value,
         )) {
       await _open(resume: true);
+      return;
+    }
+    if (problem.isEmpty &&
+        !_frame &&
+        !_runtime.rendered &&
+        !_paused &&
+        !_probe.recovering &&
+        _vpn.ready.value &&
+        _startupMedia.grace(
+          now: _clock.elapsedMilliseconds,
+          waitingMs: _stall.elapsedMilliseconds,
+        )) {
       return;
     }
     var action = LiveHealth.decide(
@@ -134,7 +154,8 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
           : !_frame &&
                 (problem == 'Decoder' ||
                     problem == 'Format' ||
-                    problem == 'Bildstart')
+                    problem == 'Bildstart' ||
+                    problem == 'HLS-Medienstart')
           ? AlternateMode.normal
           : null;
       await _compatibility(remember: mode);
