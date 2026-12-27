@@ -21,7 +21,9 @@ extension _PlayerConnection on _PlayerScreenState {
       _loading = true;
       _failed = false;
       _listOpen = _menuOpen = false;
-      _status = 'VPN unterbrochen · Sender bleibt gewählt';
+      _status = _vpn.vpnRequested
+          ? 'VPN unterbrochen · Sender bleibt gewählt'
+          : 'Direktverbindung unterbrochen · Sender bleibt gewählt';
     });
     _focus.requestFocus();
     unawaited(_finishDisconnect());

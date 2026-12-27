@@ -1,0 +1,138 @@
+part of 'vpn_service.dart';
+
+extension _VpnMode on VpnService {
+  void _guardVpn(int revision) {
+    if (!_intent.current(revision, vpn: true)) {
+      throw const VpnFailure('Verbindungsmodus geändert');
+    }
+  }
+
+  void _advanceRoute() {
+    final now = DateTime.now().microsecondsSinceEpoch;
+    _tunnelId = now > _tunnelId ? now : _tunnelId + 1;
+  }
+
+  Future<void> _driveMode() => vpnRequested ? _run() : _runDirect();
+
+  /// All plugin operations are serialized by the existing busy flag. An
+  /// obsolete operation may finish, but cannot publish readiness or retry.
+  void _finishMode(int revision) {
+    _busy = false;
+    _timer?.cancel();
+    if (revision != _intent.revision) {
+      unawaited(_driveMode());
+    } else if (vpnRequested) {
+      if (_enabled) {
+        _timer = Timer(
+          ready.value ? const Duration(minutes: 5) : const Duration(minutes: 2),
+          _run,
+        );
+      }
+    } else {
+      _timer = Timer(const Duration(seconds: 15), _runDirect);
+    }
+  }
+
+  Future<String?> _readDirectNetwork() => VpnService._networkBridge
+      .invokeMethod<String>('directNetwork')
+      .timeout(const Duration(seconds: 2));
+
+  void _directLost() {
+    if (vpnRequested || !ready.value) return;
+    ready.value = false;
+    _directNetwork = null;
+    message.value = 'Direktverbindung wird geprüft …';
+    if (!_busy) unawaited(_runDirect());
+  }
+
+  Future<void> _verifyDirect() async {
+    final revision = _intent.revision;
+    final route = _tunnelId;
+    if (!directMode) throw const VpnFailure('Direktverbindung nicht bereit');
+    String? network;
+    try {
+      network = await _readDirectNetwork();
+    } catch (_) {
+      // Fail closed; do not identify a VPN connection as direct.
+    }
+    if (!_intent.current(revision, vpn: false) ||
+        route != _tunnelId ||
+        !directMode) {
+      throw const VpnFailure('Verbindungsmodus geändert');
+    }
+    if (network == null ||
+        network != _directNetwork ||
+        !_vpn.currentStage.isDisconnected) {
+      _directLost();
+      throw const VpnFailure('Direktverbindung nicht verfügbar');
+    }
+  }
+
+  Future<void> _runDirect() async {
+    if (_busy || vpnRequested) return;
+    final revision = _intent.revision;
+    _timer?.cancel();
+    _busy = true;
+    bool current() => _intent.current(revision, vpn: false);
+    try {
+      if (ready.value) {
+        final network = await _readDirectNetwork();
+        if (!current()) return;
+        if (network != null &&
+            network == _directNetwork &&
+            _vpn.currentStage.isDisconnected &&
+            ready.value)
+          return;
+        _directLost();
+      }
+      message.value = 'VPN wird getrennt …';
+      await _initialize();
+      if (!current()) return;
+
+      // Also stop an unfinished connection attempt. disconnect() can complete
+      // after its timeout, so readiness requires the resting stage AND
+      // Android's direct default network for this app.
+      if (_attempted || !_vpn.currentStage.isDisconnected) {
+        await _vpn.disconnect().timeout(const Duration(seconds: 20));
+        if (!current()) return;
+      }
+
+      final wait = Stopwatch()..start();
+      String? network;
+      while (current() && wait.elapsedMilliseconds < 4500) {
+        if (_vpn.currentStage.isDisconnected) {
+          network = await _readDirectNetwork();
+          if (!current()) return;
+          if (network != null && _vpn.currentStage.isDisconnected) break;
+          network = null;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      }
+      if (!current()) return;
+      if (network == null || !_vpn.currentStage.isDisconnected) {
+        throw const VpnFailure(
+          'Kein direkter Zugang · Android-Netzwerk/VPN prüfen',
+        );
+      }
+      _attempted = false;
+      _failures.clear();
+      canChange = false;
+      connectedVia = '';
+      vpnTime = '';
+      timings = 'Direktverbindung';
+      _directNetwork = network;
+      _advanceRoute();
+      if (_directResults.bind(network)) directResultsChanged.value++;
+      message.value = 'Ohne VPN · Direkter Internetzugang';
+      ready.value = true;
+    } catch (e) {
+      if (current()) {
+        ready.value = false;
+        _directNetwork = null;
+        message.value = 'VPN aus · ${_reason(e)}';
+      }
+    } finally {
+      _finishMode(revision);
+    }
+  }
+}

@@ -129,6 +129,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         _failTimer?.cancel();
         _watch.stop();
         _vpn.playbackStarted();
+        unawaited(_vpn.noteDirect(_key, started: true));
         _runtime.started();
         _error = '';
         _lastIssueAt = -1;

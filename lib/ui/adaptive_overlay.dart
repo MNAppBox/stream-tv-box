@@ -71,7 +71,11 @@ extension _AdaptiveOverlay on _AdaptiveScreenState {
                   child: CircularProgressIndicator(),
                 ),
               if (_reconnect.pending) ...[
-                const Text('VPN unterbrochen · Sender bleibt gewählt'),
+                Text(
+                  _vpn.vpnRequested
+                      ? 'VPN unterbrochen · Sender bleibt gewählt'
+                      : 'Direktverbindung unterbrochen · Sender bleibt gewählt',
+                ),
                 ValueListenableBuilder<String>(
                   valueListenable: _vpn.message,
                   builder: (_, msg, child) =>

@@ -40,6 +40,7 @@ extension _AdaptiveEvents on _AdaptiveScreenState {
         );
       }
       _vpn.playbackStarted();
+      unawaited(_vpn.noteDirect(_channel.url, started: true));
       _probe.remember(
         _vpn.tunnelId,
         _channel.url,

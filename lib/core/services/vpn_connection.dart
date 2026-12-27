@@ -1,0 +1,289 @@
+part of 'vpn_service.dart';
+
+extension _VpnConnection on VpnService {
+  Future<void> _check() async {
+    final generation = _connectionGeneration;
+    if (!_vpn.currentStage.isConnected)
+      throw const VpnFailure('Tunnel getrennt');
+    final code = await VpnNetwork.locate(
+      onProvider: (name) => _provider = name,
+    );
+    if (!_vpn.currentStage.isConnected || generation != _connectionGeneration)
+      throw const VpnFailure('Tunnel getrennt');
+    if (code != 'DE') throw VpnFailure('Standort $code statt DE');
+  }
+
+  Future<bool> _connect(
+    DeServer server, {
+    required bool lastCandidate,
+    required int revision,
+  }) async {
+    _handshakes.start();
+    final startMs = _handshakes.elapsedMilliseconds;
+    try {
+      return await _startTunnel(server, lastCandidate, startMs, revision);
+    } finally {
+      _handshakes.stop();
+    }
+  }
+
+  Future<bool> _startTunnel(
+    DeServer server,
+    bool lastCandidate,
+    int startMs,
+    int revision,
+  ) async {
+    _guardVpn(revision);
+    _attempts++;
+    _attempted = true;
+    final started = await _vpn.connect(
+      server.profile,
+      'Stream Box TV DE',
+      username: server.user,
+      password: server.password,
+      allowedPackages: const ['com.example.stream_box_tv'],
+    );
+    _guardVpn(revision);
+    if (!started) {
+      _enabled = false;
+      _attempted = false;
+      message.value =
+          'V04 · VPN-Freigabe abgelehnt. Zum Wiederholen OK drücken.';
+      return false;
+    }
+    final stageClock = Stopwatch()..start();
+    final policy = TunnelWait(
+      lastCandidate: lastCandidate,
+      recentWaitMs: _memory.recentStageWait(server.label, _now),
+    );
+    while (true) {
+      _guardVpn(revision);
+      final stage = _vpn.currentStage;
+      final action = policy.observe(
+        elapsedMs: stageClock.elapsedMilliseconds,
+        stage: stage.name,
+        connected: stage.isConnected,
+      );
+      if (action == TunnelWaitAction.connected) break;
+      if (action != TunnelWaitAction.wait) {
+        if (stage.name == 'auth_failed' && server.user != null) {
+          _sources.expire();
+        }
+        throw VpnFailure(
+          'V05 · ${stage.name} (${_seconds(stageClock.elapsedMilliseconds)} s)',
+        );
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    stageClock.stop();
+    _handshakes.stop();
+    message.value = '${server.label} · Standortprüfung …';
+    final check = Stopwatch()..start();
+    try {
+      final generation = _connectionGeneration;
+      await GeoRecheck.run(
+        _check,
+        stillCurrent: () =>
+            _intent.current(revision, vpn: true) &&
+            _vpn.currentStage.isConnected &&
+            generation == _connectionGeneration,
+        delay: const Duration(milliseconds: 350),
+      );
+    } catch (e) {
+      throw VpnFailure('L01 · ${_reason(e)}');
+    } finally {
+      check.stop();
+      _checkMs += check.elapsedMilliseconds;
+    }
+    _guardVpn(revision);
+    if (!_vpn.currentStage.isConnected) {
+      throw const VpnFailure('V05 · Tunnel getrennt');
+    }
+    final handshake = _handshakes.elapsedMilliseconds - startMs;
+    final now = _now;
+    _memory.connectedIn(server.label, handshake, now);
+    _memory.stageWaitIn(server.label, stageClock.elapsedMilliseconds, now);
+    _memory.readyIn(server.label, handshake + check.elapsedMilliseconds, now);
+    return true;
+  }
+
+  void _accept(DeServer server) {
+    _failures.clear();
+    _advanceRoute();
+    _elapsed.stop();
+    vpnTime = '${_seconds(_elapsed.elapsedMilliseconds)} s';
+    final open = _handshakes.elapsedMilliseconds;
+    final stop = _disconnects.elapsedMilliseconds;
+    final other = (_elapsed.elapsedMilliseconds - open - stop - _checkMs)
+        .clamp(0, 99999999)
+        .toInt();
+    timings =
+        'VPN $vpnTime · ×$_attempts\n'
+        'Tunnel ${_seconds(open)} s · Geo ${_seconds(_checkMs)} s ($_provider)\n'
+        'Trennen ${_seconds(stop)} s · Rest ${_seconds(other)} s'
+        '${_previous.isEmpty ? "" : "\nZuletzt: $_previous"}';
+    _memory.verified(server.label, _now);
+    unawaited(_save());
+    _last = server.label;
+    connectedVia = server.source;
+    message.value = 'DE · $connectedVia';
+    ready.value = true;
+  }
+
+  Future<void> _run({bool rotate = false}) async {
+    if (_busy || !_enabled || !vpnRequested) return;
+    final revision = _intent.revision;
+    final sources = _sources;
+    _timer?.cancel();
+    _busy = true;
+    Future<Object?>? initializing;
+    _elapsed
+      ..reset()
+      ..start();
+    _attempts = _checkMs = 0;
+    _handshakes.reset();
+    _disconnects.reset();
+    _previous = '';
+    _provider = '';
+    var step = 'V01 · OpenVPN-Start';
+    const again = 'Neuer Versuch in 2 Minuten.';
+    try {
+      if (ready.value) {
+        try {
+          final generation = _connectionGeneration;
+          final tunnel = _tunnelId;
+          await GeoRecheck.run(
+            _check,
+            stillCurrent: () =>
+                _intent.current(revision, vpn: true) &&
+                ready.value &&
+                _vpn.currentStage.isConnected &&
+                generation == _connectionGeneration &&
+                tunnel == _tunnelId,
+          );
+          _guardVpn(revision);
+          if (ready.value) return;
+        } catch (error) {
+          _guardVpn(revision);
+          ready.value = false;
+          message.value = 'L01 · ${_reason(error)}';
+        }
+      }
+      _guardVpn(revision);
+      if (_initialized) {
+        step = 'V02 · Trennen';
+        await _stop();
+      }
+      _guardVpn(revision);
+      connectedVia = '';
+      message.value = 'Deutsche VPN-Server werden gesucht …';
+      final failures = <String, String>{};
+      // Fetch public profiles while Android initializes the VPN plugin.
+      final history = _restore();
+      final init = initializing = _initialize().then<Object?>(
+        (_) => null,
+        onError: (Object e) => e,
+      );
+      sources.bookStatus = '';
+      sources.gateStatus = '';
+      for (final fetch in [sources.book, sources.gate]) {
+        final group = await _intent.untilChanged(fetch());
+        _guardVpn(revision);
+        if (group == null || group.isEmpty) continue;
+        step = 'V01 · OpenVPN-Start';
+        final error = await init;
+        _guardVpn(revision);
+        if (error != null) throw error;
+        step = 'V02 · Trennen';
+        await _stop();
+        _guardVpn(revision);
+        canChange = group.length > 1;
+        await history;
+        _guardVpn(revision);
+        final labels = _memory.connectionOrder(
+          [for (final s in group) s.label],
+          rotate ? _last : null,
+          _now,
+        );
+        DeServer lookup(String id) => group.firstWhere((s) => s.label == id);
+        final pending = labels.map(lookup).toList();
+        var refreshedLogin = false;
+        while (pending.isNotEmpty) {
+          _guardVpn(revision);
+          final server = pending.removeAt(0);
+          step = 'V03 · ${server.source}';
+          message.value = '${server.label} · Versuch ${_attempts + 1} …';
+          var badLogin = false;
+          try {
+            // Stop at the first connected tunnel with a verified German exit.
+            if (!await _connect(
+              server,
+              lastCandidate: pending.isEmpty,
+              revision: revision,
+            ))
+              return;
+            _guardVpn(revision);
+            _accept(server);
+            return;
+          } catch (e) {
+            _guardVpn(revision);
+            final why = e is VpnFailure ? e.detail : 'V03 · ${_reason(e)}';
+            failures[server.source] =
+                '${server.source} · ${server.label} · $why';
+            badLogin = server.user != null && why.contains('auth_failed');
+            final failed = '${server.label} · $why';
+            _previous = _previous.isEmpty ? failed : '$_previous\n$failed';
+            if (RouteMemory.rememberFailure(why)) {
+              _memory.fail(server.label, _now);
+              unawaited(_save());
+            }
+          }
+          step = 'V02 · Trennen';
+          await _stop();
+          _guardVpn(revision);
+          if (badLogin) {
+            if (!refreshedLogin && server.cachedLogin) {
+              refreshedLogin = true;
+              message.value = 'VPNBook · Zugang wird aktualisiert …';
+              final fresh = await _intent.untilChanged(
+                sources.refreshAfterAuth(server, pending.map((s) => s.label)),
+              );
+              _guardVpn(revision);
+              if (fresh != null && fresh.isNotEmpty) {
+                pending
+                  ..clear()
+                  ..addAll(fresh);
+                continue;
+              }
+            }
+            break;
+          }
+        }
+        message.value = 'Weitere DE-Server werden gesucht …';
+      }
+      await init;
+      _guardVpn(revision);
+      final first = failures['VPNBook'] ?? sources.bookStatus;
+      final second = failures['VPN Gate'] ?? sources.gateStatus;
+      message.value = '$first\n$second\n$again';
+    } catch (e) {
+      if (!_intent.current(revision, vpn: true)) return;
+      ready.value = false;
+      message.value = '$step: ${_reason(e)}\n$again';
+      if (_attempted && !step.startsWith('V02')) {
+        try {
+          await _stop();
+        } catch (_) {
+          if (_intent.current(revision, vpn: true)) {
+            message.value =
+                '$step: ${_reason(e)} · V02: Trennen fehlgeschlagen\n$again';
+          }
+        }
+      }
+    } finally {
+      // The next mode must never race a still-initializing plugin.
+      await initializing;
+      _finishMode(revision);
+    }
+  }
+}

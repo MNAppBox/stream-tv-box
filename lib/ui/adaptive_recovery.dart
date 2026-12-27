@@ -168,6 +168,9 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
       action = LiveAction.stop;
     }
     if (action == LiveAction.stop) {
+      if (!_runtime.rendered && !_paused) {
+        unawaited(_vpn.noteDirect(_channel.url, started: false));
+      }
       unawaited(_stop());
       _redraw(() {
         _waiting = false;

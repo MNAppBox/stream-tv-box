@@ -9,7 +9,9 @@ extension _HomeView on _HomeScreenState {
           (c) =>
               (_category == _HomeScreenState._all ||
                   _groups(c).contains(_category)) &&
-              c.name.toLowerCase().contains(_query.toLowerCase()),
+              c.name.toLowerCase().contains(_query.toLowerCase()) &&
+              (!_directOnly ||
+                  _vpn.directStatus(c.url) == DirectStatus.started),
         )
         .toList();
 
@@ -22,7 +24,10 @@ extension _HomeView on _HomeScreenState {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.vpn_lock, size: 44),
+                  Icon(
+                    _vpn.vpnRequested ? Icons.vpn_lock : Icons.public,
+                    size: 44,
+                  ),
                   const SizedBox(height: 14),
                   ValueListenableBuilder<String>(
                     valueListenable: _vpn.message,
@@ -36,12 +41,23 @@ extension _HomeView on _HomeScreenState {
                     child: const Text('Erneut versuchen'),
                   ),
                   const SizedBox(height: 10),
-                  const Text(
-                    'VPNBook und VPN Gate protokollieren Verbindungen.\n'
-                    'Standortprüfung über IPinfo und ggf. Country.is · Nur für private Nutzung',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 13),
+                  OutlinedButton.icon(
+                    onPressed: _toggleVpn,
+                    icon: Icon(
+                      _vpn.vpnRequested ? Icons.vpn_lock : Icons.public,
+                    ),
+                    label: Text(
+                      _vpn.vpnRequested ? 'VPN ausschalten' : 'VPN einschalten',
+                    ),
                   ),
+                  const SizedBox(height: 10),
+                  if (_vpn.vpnRequested)
+                    const Text(
+                      'VPNBook und VPN Gate protokollieren Verbindungen.\n'
+                      'Standortprüfung über IPinfo und ggf. Country.is · Nur für private Nutzung',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 13),
+                    ),
                 ],
               ),
             ),
@@ -71,92 +87,129 @@ extension _HomeView on _HomeScreenState {
                 ? null
                 : () => _load(refresh: true),
           ),
-          TextButton(
-            onPressed: !_vpn.ready.value
-                ? _vpn.retry
-                : _vpn.canChange
-                ? _vpn.changeRoute
-                : null,
-            child: Text(
-              !_vpn.ready.value
-                  ? 'VPN · Erneut versuchen'
-                  : 'DE · VPN ${_vpn.vpnTime}$_entry',
-              style: const TextStyle(fontSize: 12),
-            ),
-          ),
         ],
       ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : Column(
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 6,
               children: [
-                if (_previewing) ...[
-                  ValueListenableBuilder<String>(
-                    valueListenable: _vpn.message,
-                    builder: (_, msg, child) => Text(
-                      'Offline-Liste · $msg',
-                      textAlign: TextAlign.center,
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
+                TextButton.icon(
+                  onPressed: _toggleVpn,
+                  icon: Icon(
+                    _vpn.vpnRequested ? Icons.vpn_lock : Icons.public,
+                    size: 18,
+                  ),
+                  label: Text(_vpn.vpnRequested ? 'VPN EIN' : 'VPN AUS'),
+                ),
+                if (_vpn.ready.value)
+                  TextButton(
+                    onPressed: _vpn.vpnRequested && _vpn.canChange
+                        ? _vpn.changeRoute
+                        : null,
+                    child: Text(
+                      _vpn.vpnRequested
+                          ? 'DE · ${_vpn.vpnTime}$_entry'
+                          : 'Direkt verbunden',
+                      style: const TextStyle(fontSize: 12),
                     ),
+                  )
+                else
+                  TextButton(
+                    onPressed: _vpn.retry,
+                    child: const Text('Erneut versuchen'),
                   ),
-                  const Text(
-                    'VPNBook und VPN Gate protokollieren Verbindungen.\n'
-                    'IPinfo und ggf. Country.is · Nur für private Nutzung',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 11),
+                FilterChip(
+                  label: const Text('Ohne VPN bestätigt'),
+                  selected: _directOnly,
+                  onSelected: (value) => _redraw(() => _directOnly = value),
+                ),
+              ],
+            ),
+          ),
+          if (_loading)
+            const Expanded(child: Center(child: CircularProgressIndicator()))
+          else ...[
+            if (_previewing) ...[
+              ValueListenableBuilder<String>(
+                valueListenable: _vpn.message,
+                builder: (_, msg, child) => Text(
+                  'Offline-Liste · $msg',
+                  textAlign: TextAlign.center,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (_vpn.vpnRequested)
+                const Text(
+                  'VPNBook und VPN Gate protokollieren Verbindungen.\n'
+                  'IPinfo und ggf. Country.is · Nur für private Nutzung',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 11),
+                ),
+              if (_pending != null)
+                TextButton(
+                  onPressed: () => _redraw(() => _pending = null),
+                  child: Text(
+                    '${_pending!.items[_pending!.index].name} · Autostart abbrechen',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
-                  if (_pending != null)
-                    TextButton(
-                      onPressed: () => _redraw(() => _pending = null),
-                      child: Text(
-                        '${_pending!.items[_pending!.index].name} · Autostart abbrechen',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                ),
+            ],
+            if (_refreshWanted && !_previewing)
+              const Text(
+                'Gespeicherte Liste · Aktualisierung bei Inaktivität',
+                style: TextStyle(fontSize: 11),
+              ),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.all(8),
+                child: Text(
+                  _error!,
+                  style: const TextStyle(color: Colors.redAccent),
+                ),
+              ),
+            SizedBox(
+              height: 56,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                children: [
+                  for (final name in [_HomeScreenState._all, ...categories])
+                    Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: ChoiceChip(
+                        label: Text(name),
+                        selected: name == _category,
+                        onSelected: (_) => _redraw(() {
+                          _category = name;
+                          if (name == _HomeScreenState._all) _query = '';
+                        }),
                       ),
                     ),
                 ],
-                if (_refreshWanted && !_previewing)
-                  const Text(
-                    'Gespeicherte Liste · Aktualisierung bei Inaktivität',
-                    style: TextStyle(fontSize: 11),
-                  ),
-                if (_error != null)
-                  Padding(
-                    padding: const EdgeInsets.all(8),
-                    child: Text(
-                      _error!,
-                      style: const TextStyle(color: Colors.redAccent),
-                    ),
-                  ),
-                SizedBox(
-                  height: 56,
-                  child: ListView(
-                    scrollDirection: Axis.horizontal,
-                    children: [
-                      for (final name in [_HomeScreenState._all, ...categories])
-                        Padding(
-                          padding: const EdgeInsets.all(4),
-                          child: ChoiceChip(
-                            label: Text(name),
-                            selected: name == _category,
-                            onSelected: (_) => _redraw(() {
-                              _category = name;
-                              if (name == _HomeScreenState._all) _query = '';
-                            }),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-                Expanded(child: _grid(shown)),
-              ],
+              ),
             ),
+            Expanded(child: _grid(shown)),
+          ],
+        ],
+      ),
     );
   }
 
   Widget _grid(List<Channel> shown) {
-    if (shown.isEmpty) return const Center(child: Text('Keine Sender'));
+    if (shown.isEmpty)
+      return Center(
+        child: Text(
+          _directOnly
+              ? 'Noch keine bestätigten Direkt-Starts in dieser Auswahl'
+              : 'Keine Sender',
+          textAlign: TextAlign.center,
+        ),
+      );
     return Focus(
       canRequestFocus: false,
       onKeyEvent: _navigation,
@@ -177,6 +230,7 @@ extension _HomeView on _HomeScreenState {
           itemBuilder: (context, i) {
             final channel = shown[i];
             final programme = EpgService.instance.now(channel);
+            final direct = _vpn.directStatus(channel.url);
             return Card(
               clipBehavior: Clip.antiAlias,
               child: InkWell(
@@ -196,6 +250,24 @@ extension _HomeView on _HomeScreenState {
                         textAlign: TextAlign.center,
                         overflow: TextOverflow.ellipsis,
                       ),
+                      if (direct != DirectStatus.unknown || !_vpn.vpnRequested)
+                        Text(
+                          switch (direct) {
+                            DirectStatus.started => 'Direkt gestartet ✓',
+                            DirectStatus.failed => 'Direkt: Fehlversuch',
+                            DirectStatus.unknown => 'Direkt: ungetestet',
+                          },
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 10,
+                            color: direct == DirectStatus.started
+                                ? Colors.lightGreenAccent
+                                : direct == DirectStatus.failed
+                                ? Colors.amberAccent
+                                : null,
+                          ),
+                        ),
                       if (programme != null) ...[
                         Text(
                           programme.title,

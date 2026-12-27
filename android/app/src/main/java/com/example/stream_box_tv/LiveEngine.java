@@ -2,6 +2,9 @@ package com.example.stream_box_tv;
 
 import android.app.Activity;
 import android.content.Context;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.os.Handler;
 import android.os.SystemClock;
 import okhttp3.ConnectionPool;
@@ -86,6 +89,23 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
     }
 
     @Override public void onMethodCall(MethodCall call, MethodChannel.Result result) {
+        if ("directNetwork".equals(call.method)) {
+            try {
+                ConnectivityManager manager = (ConnectivityManager)
+                        activity.getSystemService(Context.CONNECTIVITY_SERVICE);
+                Network network = manager == null ? null : manager.getActiveNetwork();
+                NetworkCapabilities caps = network == null
+                        ? null : manager.getNetworkCapabilities(network);
+                boolean direct = caps != null
+                        && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                        && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                        && !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN);
+                result.success(direct ? Long.toString(network.getNetworkHandle()) : null);
+            } catch (RuntimeException ignored) {
+                result.success(null);
+            }
+            return;
+        }
         if ("warm".equals(call.method) || "cancelWarm".equals(call.method)) {
             try {
                 if ("cancelWarm".equals(call.method)) {

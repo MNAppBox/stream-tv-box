@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/services/live_health.dart';
+import '../core/services/direct_access.dart';
 
 import '../core/models/channel.dart';
 import '../core/services/playlist_service.dart';
@@ -124,12 +125,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   String _query = '';
   String? _error;
   bool _loading = true;
+  bool _directOnly = false;
   int _revision = 0;
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _vpn.ready.addListener(_changed);
+    _vpn.directResultsChanged.addListener(_directChanged);
     if (!_vpn.ready.value) unawaited(_vpn.retry());
     unawaited(_preview());
   }
@@ -246,8 +249,59 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         )
         .whenComplete(() {
           _resumeLogos();
-          if (mounted) _scheduleRefresh();
+          if (mounted) {
+            setState(() {});
+            _scheduleRefresh();
+          }
         });
+  }
+
+  void _directChanged() {
+    if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+      setState(() {});
+    }
+  }
+
+  Future<void> _toggleVpn() async {
+    final wasEnabled = _vpn.vpnRequested;
+    if (wasEnabled) {
+      final allow = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('VPN ausschalten?'),
+          content: const Text(
+            'Die Verbindung läuft dann direkt über Ihren Internetanschluss. '
+            'Ihre öffentliche IP-Adresse ist für die Dienste sichtbar. '
+            'Manche Sender können nicht verfügbar sein.',
+          ),
+          actions: [
+            TextButton(
+              autofocus: true,
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Abbrechen'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Ausschalten'),
+            ),
+          ],
+        ),
+      );
+      if (allow != true) return;
+    }
+    if (!mounted || _vpn.vpnRequested != wasEnabled) return;
+    _cancelWarm(reset: true);
+    _cancelRefresh();
+    setState(() {
+      _pending = null;
+      _holdLogos = false;
+      _directOnly = false;
+      _entry = '';
+      _login
+        ..reset()
+        ..start();
+    });
+    unawaited(_vpn.setVpnEnabled(!wasEnabled));
   }
 
   void _markEntry() {
@@ -311,6 +365,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _cancelWarm(reset: true);
     _vpn.ready.removeListener(_changed);
+    _vpn.directResultsChanged.removeListener(_directChanged);
     _playlist.close();
     super.dispose();
   }
@@ -324,6 +379,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _error = null;
     });
     try {
+      await _vpn.verify();
+      if (!mounted || id != _revision || !_vpn.ready.value) return;
       List<Channel> items;
       try {
         items = await _playlist
@@ -356,6 +413,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Future<void> _loadGuide() async {
     if (!_vpn.ready.value || !_canWarm() || _loading) return;
     _cancelRefresh();
+    try {
+      await _vpn.verify();
+    } catch (_) {
+      return;
+    }
+    if (!mounted || !_vpn.ready.value || !_canWarm()) return;
     await EpgService.instance.load();
     if (mounted && _canWarm() && _vpn.ready.value) {
       setState(() {});

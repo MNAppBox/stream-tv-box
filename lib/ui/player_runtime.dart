@@ -84,6 +84,9 @@ extension _PlayerRuntime on _PlayerScreenState {
   void _finishFailure(String reason) {
     _failTimer?.cancel();
     _progress.reset();
+    if (!_runtime.rendered && !_userPaused) {
+      unawaited(_vpn.noteDirect(_key, started: false));
+    }
     if (_index == widget.index && !_changed) {
       widget.onAlternateFailed?.call(_key);
     }
