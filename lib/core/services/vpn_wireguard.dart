@@ -11,7 +11,11 @@ extension _VpnWireGuard on VpnService {
     final state = await _wireGuardStatus();
     if (epoch != _wgEpoch) throw const VpnFailure('WireGuard getrennt');
     if (!_wgOwned ||
-        !WireGuardPolicy.matches(state, _wgNetwork, requireHandshake: requireHandshake)) {
+        !WireGuardPolicy.matches(
+          state,
+          _wgNetwork,
+          requireHandshake: requireHandshake,
+        )) {
       _wgUp = false;
       throw const VpnFailure('WireGuard getrennt');
     }
@@ -24,7 +28,11 @@ extension _VpnWireGuard on VpnService {
     try {
       final status = await _wireGuardStatus();
       if (epoch != _wgEpoch || !_wgOwned || !ready.value) return;
-      if (!WireGuardPolicy.matches(status, _wgNetwork, requireHandshake: true)) {
+      if (!WireGuardPolicy.matches(
+        status,
+        _wgNetwork,
+        requireHandshake: true,
+      )) {
         _wgUp = false;
         _lost();
       }
@@ -61,8 +69,11 @@ extension _VpnWireGuard on VpnService {
     final epoch = _wgEpoch;
     final clock = Stopwatch()..start();
     final wallStart = DateTime.now().millisecondsSinceEpoch;
-    log.add(Event.vpnAttempt, tag: Tag.wireGuard,
-        data: {Metric.attempt: _attempts});
+    log.add(
+      Event.vpnAttempt,
+      tag: Tag.wireGuard,
+      data: {Metric.attempt: _attempts},
+    );
     message.value = 'WireGuard · Verbindung …';
     // Native operations are awaited to completion, including the Android
     // permission dialog. A timeout must not allow a concurrent OpenVPN start.
@@ -72,8 +83,11 @@ extension _VpnWireGuard on VpnService {
       await _stopWireGuard();
       _guardVpn(revision);
       _enabled = false;
-      log.add(Event.vpnFailure, tag: Tag.wireGuard,
-          failure: const Failure(Fault.permission));
+      log.add(
+        Event.vpnFailure,
+        tag: Tag.wireGuard,
+        failure: const Failure(Fault.permission),
+      );
       message.value = 'VPN-Freigabe abgelehnt. Zum Wiederholen OK drücken.';
       // The cycle has been handled. Never request another VPN permission
       // automatically after the user just declined it.
@@ -102,6 +116,7 @@ extension _VpnWireGuard on VpnService {
           generation == _connectionGeneration &&
           epoch == _wgEpoch,
       delay: const Duration(milliseconds: 350),
+      maxRetryElapsed: const Duration(milliseconds: 1200),
     );
     final state = await _wireGuardStatus();
     _guardVpn(revision);
@@ -121,11 +136,16 @@ extension _VpnWireGuard on VpnService {
     // The country request triggers the handshake. Split the elapsed time at
     // its actual timestamp instead of counting overlapping phases twice.
     final geo = clock.elapsedMilliseconds - tunnel;
-    log.add(Event.vpnHandshake, tag: Tag.wireGuard,
-        data: {Metric.tunnelMs: tunnel, Metric.attempt: _attempts});
-    log.add(Event.vpnGeo,
-        tag: _provider == 'IPinfo' ? Tag.ipInfo : Tag.countryIs,
-        data: {Metric.geoMs: geo});
+    log.add(
+      Event.vpnHandshake,
+      tag: Tag.wireGuard,
+      data: {Metric.tunnelMs: tunnel, Metric.attempt: _attempts},
+    );
+    log.add(
+      Event.vpnGeo,
+      tag: _provider == 'IPinfo' ? Tag.ipInfo : Tag.countryIs,
+      data: {Metric.geoMs: geo},
+    );
     _guardVerified(VpnConnectionStamp(revision, generation));
     _failures.clear();
     _advanceRoute();
@@ -138,13 +158,17 @@ extension _VpnWireGuard on VpnService {
         'WireGuard $vpnTime · ×$_attempts\n'
         'Handshake ${_seconds(tunnel)} s · Geo ${_seconds(geo)} s';
     _lostWhileBusy = false;
-    log.add(Event.vpnReady, tag: Tag.wireGuard, data: {
-      Metric.totalMs: _elapsed.elapsedMilliseconds,
-      Metric.tunnelMs: tunnel,
-      Metric.geoMs: geo,
-      Metric.disconnectMs: _disconnects.elapsedMilliseconds,
-      Metric.count: _attempts,
-    });
+    log.add(
+      Event.vpnReady,
+      tag: Tag.wireGuard,
+      data: {
+        Metric.totalMs: _elapsed.elapsedMilliseconds,
+        Metric.tunnelMs: tunnel,
+        Metric.geoMs: geo,
+        Metric.disconnectMs: _disconnects.elapsedMilliseconds,
+        Metric.count: _attempts,
+      },
+    );
     message.value = 'DE · WireGuard';
     _guardVerified(VpnConnectionStamp(revision, generation));
     _wgTimer = Timer.periodic(const Duration(seconds: 1), (_) {

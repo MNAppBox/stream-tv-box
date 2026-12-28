@@ -3,21 +3,65 @@ part of 'vpn_service.dart';
 extension _VpnConnection on VpnService {
   Future<void> _check() async {
     final generation = _connectionGeneration;
+    final revision = _intent.revision;
+    bool current() =>
+        _intent.current(revision, vpn: true) &&
+        _isConnected &&
+        generation == _connectionGeneration;
     if (_wgOwned) await _assertWireGuard();
-    if (!_isConnected) throw const VpnFailure('Tunnel getrennt');
-    var provider = '';
-    final code = await VpnNetwork.locate(
-      preferBackup: _routeQuality.preferBackupGeo(_now),
-      onProvider: (name) => provider = name,
-      scope: _requestScope,
+    if (!current()) throw const VpnFailure('Tunnel getrennt');
+
+    // A Connected callback alone does not prove that the app's HTTP
+    // sockets are using the VPN. Do not query either country provider
+    // until Android confirms the VPN as this app's default network.
+    var last = const VpnRouteState();
+    final wait = Stopwatch()..start();
+    final route = await VpnRouteBarrier.wait(
+      read: () async => last = await _readVpnRoute(),
+      accept: (state) => state.isVpn,
+      stillCurrent: current,
     );
-    if (_wgOwned) await _assertWireGuard();
-    if (!_isConnected || generation != _connectionGeneration)
-      throw const VpnFailure('Tunnel getrennt');
-    if (code != 'DE') throw VpnFailure('Standort $code statt DE');
-    _provider = provider;
-    if (_routeQuality.recordGeoProvider(provider, _now)) {
-      unawaited(_saveQuality());
+    _logRoute(last, wait.elapsedMilliseconds, phase: 1);
+    if (!current()) throw const VpnFailure('Tunnel getrennt');
+    if (route == null) {
+      throw const VpnFailure('Android-VPN-Netzwerk nicht verfügbar');
+    }
+
+    var provider = '';
+    var outcome = 3; // no usable country reply
+    final watch = Stopwatch()..start();
+    try {
+      final code = await VpnNetwork.locate(
+        preferBackup: _routeQuality.preferBackupGeo(_now),
+        onProvider: (name) => provider = name,
+        scope: _requestScope,
+      );
+      if (_wgOwned) await _assertWireGuard();
+      final after = await _readVpnRoute();
+      if (!current() || !route.sameVpn(after)) {
+        outcome = 4; // stale route; do not use the reply
+        throw const VpnFailure('Tunnel getrennt');
+      }
+      outcome = code == 'DE' ? 1 : 2;
+      if (code != 'DE') throw VpnFailure('Standort $code statt DE');
+      _provider = provider;
+      if (_routeQuality.recordGeoProvider(provider, _now)) {
+        unawaited(_saveQuality());
+      }
+    } finally {
+      DiagnosticLog.instance.add(
+        Event.vpnGeoCheck,
+        tag: provider == 'IPinfo'
+            ? Tag.ipInfo
+            : provider == 'Country.is'
+            ? Tag.countryIs
+            : Tag.unknown,
+        data: {
+          Metric.attempt: _attempts,
+          Metric.durationMs: watch.elapsedMilliseconds,
+          Metric.geoResult: outcome,
+        },
+      );
     }
   }
 
@@ -113,6 +157,7 @@ extension _VpnConnection on VpnService {
             _isConnected &&
             generation == _connectionGeneration,
         delay: const Duration(milliseconds: 350),
+        maxRetryElapsed: const Duration(milliseconds: 1200),
       );
     } catch (e) {
       throw VpnFailure('L01 · ${_reason(e)}');

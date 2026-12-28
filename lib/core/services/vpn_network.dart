@@ -69,7 +69,9 @@ class GeoRecheck {
     Future<void> Function() check, {
     required bool Function() stillCurrent,
     Duration delay = const Duration(milliseconds: 750),
+    Duration? maxRetryElapsed,
   }) async {
+    final watch = Stopwatch()..start();
     void guard() {
       if (!stillCurrent()) throw const VpnFailure('Tunnel getrennt');
     }
@@ -79,7 +81,10 @@ class GeoRecheck {
       await check();
     } catch (error) {
       guard();
-      if (!temporary(error)) rethrow;
+      if (!temporary(error) ||
+          (maxRetryElapsed != null && watch.elapsed >= maxRetryElapsed)) {
+        rethrow;
+      }
       await Future<void>.delayed(delay);
       guard();
       await check();

@@ -17,6 +17,8 @@ enum Event {
   vpnRouteTrial,
   vpnHandshake,
   vpnGeo,
+  vpnGeoCheck,
+  vpnRouteState,
   vpnReady,
   vpnFailure,
   vpnDisconnect,
@@ -133,6 +135,11 @@ enum Metric {
   tunnelMs,
   slowDnsCount,
   geoMs,
+  geoResult,
+  vpnTransport,
+  vpnRoutePhase,
+  privateDnsActive,
+  privateDnsStrict,
   disconnectMs,
   durationMs,
   count,
@@ -227,6 +234,7 @@ class Failure {
       'hängt': Fault.frozen,
       'standort': Fault.geo,
       'getrennt': Fault.disconnected,
+      'tunnel noch aktiv': Fault.disconnected,
       'unterbrochen': Fault.disconnected,
       'network': Fault.network,
       'netzwerk': Fault.network,
@@ -438,6 +446,9 @@ class DiagnosticLog {
     'HTTP-Phasen: erster Manifest-Aufruf sowie bis zu vier weitere Start-Aufrufe je Versuch; 0=offen, 1=beendet, 2=fehlgeschlagen (httpResult). '
         'httpStage: 1=Aufruf, 2=DNS, 3=Verbindung, 4=TLS, 5=Socket, 6=Anfrage, 7=Header, 8=Body. '
         'Headerzeit ist kein reiner Serverwert. Fehlende Phasen sind unbekannt.',
+    'VPN-Routenprüfung: vpnRoutePhase=1 vor Länderprüfung, 2 nach Trennen; '
+        'vpnTransport=1 VPN, 0 direkt; privateDnsActive und privateDnsStrict basieren auf Android-LinkProperties. '
+        'geoResult=1 DE, 2 nicht DE, 3 keine gültige Antwort, 4 Route gewechselt. Fehlende Werte sind unbekannt.',
     'Ältere Detailzeilen verworfen: $_dropped',
     'Zähler: ${_counts.entries.map((e) => "${e.key.name}=${e.value}").join(", ")}',
     'Player: playerState=3 bereit, playIntent=1 Wiedergabe angefordert, '

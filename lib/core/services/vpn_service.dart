@@ -332,6 +332,35 @@ class VpnService {
     }
   }
 
+  static const _routeBridge = MethodChannel('stream_box_tv/diagnostics');
+
+  Future<VpnRouteState> _readVpnRoute() async {
+    try {
+      final state = await _routeBridge
+          .invokeMapMethod<String, Object?>('vpnRouteState')
+          .timeout(const Duration(milliseconds: 750));
+      return VpnRouteState.from(state);
+    } catch (_) {
+      return const VpnRouteState();
+    }
+  }
+
+  void _logRoute(VpnRouteState state, int durationMs, {required int phase}) {
+    int? bit(bool? value) => value == null ? null : (value ? 1 : 0);
+    DiagnosticLog.instance.add(
+      Event.vpnRouteState,
+      data: {
+        Metric.attempt: _attempts,
+        Metric.durationMs: durationMs,
+        Metric.vpnRoutePhase: phase,
+        Metric.vpnTransport: bit(state.vpn),
+        Metric.validated: bit(state.validated),
+        Metric.privateDnsActive: bit(state.privateDnsActive),
+        Metric.privateDnsStrict: bit(state.privateDnsStrict),
+      },
+    );
+  }
+
   Future<void> _disconnectNative() => _disconnection.run(() async {
     await _vpn.disconnect();
   }, timeout: const Duration(seconds: 20));
@@ -348,6 +377,22 @@ class VpnService {
     final before = _disconnects.elapsedMilliseconds;
     try {
       await _disconnectNative();
+      // The plugin can return just before its disconnected callback, and
+      // Android can withdraw the VPN default network slightly later still.
+      // Keep the entire sequence serialized under _busy; never connect
+      // another server while either observation is missing.
+      var last = const VpnRouteState();
+      final settle = Stopwatch()..start();
+      final stopped = await VpnRouteBarrier.wait(
+        read: () async => last = await _readVpnRoute(),
+        accept: (state) =>
+            !_disconnection.pending && _isDisconnected && state.isDirect,
+        stillCurrent: () => true,
+      );
+      _logRoute(last, settle.elapsedMilliseconds, phase: 2);
+      if (stopped == null) {
+        throw const VpnFailure('Tunnel noch aktiv oder Netzwerk unklar');
+      }
     } finally {
       _disconnects.stop();
       DiagnosticLog.instance.add(

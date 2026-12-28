@@ -43,6 +43,7 @@ class MainActivity : FlutterActivity() {
             try {
                 when (call.method) {
                     "snapshot" -> result.success(diagnosticSnapshot())
+                    "vpnRouteState" -> result.success(vpnRouteState())
                     "share" -> {
                         val report = requireNotNull(call.argument<String>("report"))
                         require(report.isNotBlank() && report.length <= 220000)
@@ -93,6 +94,32 @@ class MainActivity : FlutterActivity() {
                     result.error("UPDATE", e.message, null)
                 }
             }
+    }
+
+    // Per-app route, not the physical Wi-Fi/cellular bearer. The handle is
+    // returned only to the in-memory VPN verifier and is never logged.
+    private fun vpnRouteState(): Map<String, Any?> {
+        val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val network = manager.activeNetwork ?: return emptyMap()
+        val caps = manager.getNetworkCapabilities(network) ?: return emptyMap()
+        val isVpn = caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+        val isDirect = !isVpn && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+        val link = manager.getLinkProperties(network)
+        // Reject inconsistent data if the default network changed mid-read.
+        if (manager.activeNetwork != network) return emptyMap()
+        return mapOf(
+            "network" to network.networkHandle.toString(),
+            "vpn" to when {
+                isVpn -> true
+                isDirect -> false
+                else -> null
+            },
+            "validated" to caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+            "privateDnsActive" to if (Build.VERSION.SDK_INT >= 28) link?.isPrivateDnsActive else null,
+            // Record only whether a strict name exists, never the name itself.
+            "privateDnsStrict" to if (Build.VERSION.SDK_INT >= 28 && link != null)
+                (link.privateDnsServerName != null) else null
+        )
     }
 
     private fun diagnosticSnapshot(): Map<String, Any> {
