@@ -3,6 +3,16 @@ part of 'adaptive_screen.dart';
 extension _AdaptiveRecovery on _AdaptiveScreenState {
   Future<void> _recover(int id, String problem) async {
     if (!_current(id) || _moving || _background) return;
+    if (!_recoveryGate.enter(id)) return;
+    try {
+      await _recoverOwned(id, problem);
+    } finally {
+      _recoveryGate.leave(id);
+    }
+  }
+
+  Future<void> _recoverOwned(int id, String problem) async {
+    if (!_current(id) || _moving || _background) return;
     if (problem.isEmpty &&
         !_frame &&
         !_runtime.rendered &&

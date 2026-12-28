@@ -78,3 +78,19 @@ class PlaybackRecovery {
     return normal > 550000 ? 550000 : normal;
   }
 }
+
+/// Serialize recovery for the same playback owner without blocking a newer
+/// owner. A late completion must not release the newer owner's lease.
+class RecoveryGate {
+  int? _owner;
+
+  bool enter(int owner) {
+    if (owner <= 0 || _owner == owner) return false;
+    _owner = owner;
+    return true;
+  }
+
+  void leave(int owner) {
+    if (_owner == owner) _owner = null;
+  }
+}

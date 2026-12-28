@@ -28,6 +28,21 @@ extension _VpnConnection on VpnService {
     }
 
     final token = '$generation:$revision:${_clock.elapsedMicroseconds}';
+    final scope = _requestScope;
+    Future<void>? cancellation;
+    Future<void> cancelNative() async {
+      try {
+        await VpnService._routeBridge.invokeMethod<void>(
+          'vpnGeoCancel', {'token': token},
+        );
+      } catch (_) {
+        // Native route verification remains mandatory even if cleanup fails.
+      }
+    }
+    void abortNative() {
+      cancellation ??= cancelNative();
+    }
+    scope.attach(abortNative);
     var provider = '';
     var outcome = 3; // no usable country reply
     final watch = Stopwatch()..start();
@@ -62,7 +77,7 @@ extension _VpnConnection on VpnService {
           );
         },
         onProvider: (name) => provider = name,
-        scope: _requestScope,
+        scope: scope,
       );
       if (_wgOwned) await _assertWireGuard();
       final after = await _readVpnRoute();
@@ -77,11 +92,9 @@ extension _VpnConnection on VpnService {
         unawaited(_saveQuality());
       }
     } finally {
-      try {
-        await VpnService._routeBridge.invokeMethod<void>(
-          'vpnGeoCancel', {'token': token},
-        );
-      } catch (_) {}
+      scope.detach(abortNative);
+      abortNative();
+      await cancellation;
       DiagnosticLog.instance.add(
         Event.vpnGeoCheck,
         tag: provider == 'IPinfo'

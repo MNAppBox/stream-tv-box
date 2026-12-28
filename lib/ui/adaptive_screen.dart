@@ -80,6 +80,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   final _clock = Stopwatch()..start();
   final _stalls = StallWindow();
   final _retry = StartupRetry();
+  final _recoveryGate = RecoveryGate();
   final _requestGuard = RequestGuard();
   final _probe = TrackProbe(_trackHistory);
   int _probeTunnel = 0, _selectionRevision = 0;
