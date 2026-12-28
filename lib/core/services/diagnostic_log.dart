@@ -448,7 +448,8 @@ class DiagnosticLog {
         '${e.key.name}=${e.value is int ? e.value : e.value.toStringAsFixed(2)}',
     ].join(' | ');
     if (event == Event.playerIssue || event == Event.appError ||
-        event == Event.vpnFailure || event == Event.playerFailure ||\n        event == Event.vpnAttemptDeferred) {
+        event == Event.vpnFailure || event == Event.playerFailure ||
+        event == Event.vpnAttemptDeferred) {
       while (_critical.isNotEmpty &&
           (_critical.length >= 160 || _criticalChars + line.length > 24000)) {
         _criticalChars -= _critical.removeFirst().length;
