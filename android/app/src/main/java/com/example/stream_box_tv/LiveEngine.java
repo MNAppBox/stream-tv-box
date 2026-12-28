@@ -36,6 +36,8 @@ import io.flutter.plugin.common.MethodCall;
 import io.flutter.plugin.common.MethodChannel;
 import io.flutter.view.TextureRegistry;
 import java.util.HashMap;
+import java.util.List;
+import java.util.ArrayList;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import javax.net.ssl.SSLException;
@@ -63,6 +65,30 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
     private long manifestRequestMs, manifestLoadMs, mediaCompleteMs, firstPlayingMs;
     private final OriginWarmup warmup = new OriginWarmup();
     private ManifestTiming manifestTiming;
+    private final NeighborWarmGate neighborGate = new NeighborWarmGate();
+    private final List<String> neighborOrigins = new ArrayList<>();
+
+    private void resetNeighborWarm() {
+        neighborGate.reset();
+        neighborOrigins.clear();
+        warmup.cancel();
+    }
+
+    private void observeNeighborWarm() {
+        boolean healthy = error.isEmpty() && neighborGate.healthy(
+                player.isPlaying(), frame, player.getPlaybackState() == Player.STATE_READY,
+                player.getTotalBufferedDuration());
+        int index = neighborGate.observe(SystemClock.elapsedRealtime(), healthy,
+                neighborOrigins.size());
+        if (!healthy) warmup.cancel();
+        if (index >= 0 && client != null) {
+            try {
+                warmup.start(client, neighborOrigins.get(index));
+            } catch (RuntimeException ignored) {
+                warmup.cancel();
+            }
+        }
+    }
 
     private void ensureClient() {
         // Keep connections for consecutive segments, never across VPN switches.
@@ -158,6 +184,16 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
                     clearPool();
                     tunnel = network.longValue();
                 }
+                resetNeighborWarm();
+                List<?> origins = call.argument("neighborOrigins");
+                if (origins != null) {
+                    for (Object origin : origins) {
+                        if (neighborOrigins.size() >= 2) break;
+                        if (origin instanceof String && !neighborOrigins.contains(origin)) {
+                            neighborOrigins.add((String) origin);
+                        }
+                    }
+                }
                 open(id.longValue(), url, initial.longValue(),
                         Boolean.TRUE.equals(call.argument("inspectTracks")), resilient);
                 result.success(texture.id());
@@ -167,7 +203,8 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
                 switch (call.method) {
                     case "stop": release(); break;
                     case "park": park(); break;
-                    case "pause": player.pause(); screen(false); break;
+                    case "pause": warmup.cancel(); neighborGate.observe(0, false, 0);
+                        player.pause(); screen(false); break;
                     case "play": player.play(); screen(true); break;
                     default: result.notImplemented(); return;
                 }
@@ -359,6 +396,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
 
     private void emit() {
         if (player == null || parked) return;
+        observeNeighborWarm();
         if (firstPlayingMs < 0 && frame && player.isPlaying()) {
             firstPlayingMs = SystemClock.elapsedRealtime() - opened;
         }
@@ -409,6 +447,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
 
     private void park() {
         if (parked) return;
+        resetNeighborWarm();
         manifestTiming = null;
         parked = true;
         handler.removeCallbacks(tick);
@@ -425,6 +464,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
     }
 
     private void release() {
+        resetNeighborWarm();
         manifestTiming = null;
         handler.removeCallbacks(expirePark);
         parked = false;

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../core/models/channel.dart';
 import '../core/services/channel_playback.dart';
 import '../core/services/live_health.dart';
+import '../core/services/neighbor_origins.dart';
 import '../core/services/playback_recovery.dart';
 import '../core/services/request_guard.dart';
 import '../core/services/manifest_attempt.dart';
@@ -320,6 +321,11 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       final texture = await _bridge.invokeMethod<int>('open', {
         'id': id,
         'url': _channel.url,
+        'neighborOrigins': neighborOrigins(
+          widget.channels.map((channel) => channel.url).toList(),
+          _index,
+          _channel.url,
+        ),
         'inspectTracks': _probe.active,
         'tunnel': _vpn.tunnelId,
         'initial': initial,
