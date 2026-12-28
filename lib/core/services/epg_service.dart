@@ -22,7 +22,17 @@ class EpgService {
   HttpClient? _client;
   int _generation = 0;
 
+  bool get needsLoad {
+    final now = DateTime.now();
+    return _running == null &&
+        (_loaded == null || now.difference(_loaded!).inHours >= 6) &&
+        (_tried == null || now.difference(_tried!).inMinutes >= 5);
+  }
+
   void cancel() {
+    // A canceled optional download is not a provider failure. Allow it to
+    // restart once home is idle on the verified direct route.
+    if (_running != null && _loaded != _tried) _tried = null;
     _generation++;
     _client?.close(force: true);
     _client = null;

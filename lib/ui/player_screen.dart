@@ -15,11 +15,14 @@ import '../core/services/tunnel_resume.dart';
 import '../core/services/vpn_service.dart';
 import '../core/services/stream_speed.dart';
 import 'player_widgets.dart';
+import '../core/services/smart_vpn.dart';
+import 'vpn_switch.dart';
 
 part 'player_view.dart';
 part 'player_runtime.dart';
 part 'player_connection.dart';
 part 'player_diagnostics.dart';
+part 'player_smart.dart';
 
 class PlayerScreen extends StatefulWidget {
   const PlayerScreen({
@@ -31,7 +34,9 @@ class PlayerScreen extends StatefulWidget {
     this.onAlternateFailed,
     this.onChannelSelected,
     this.diagnosticSelection,
+    required this.smartSelection,
   });
+  final SmartSelection smartSelection;
   final bool mediaStuck;
   final int? diagnosticSelection;
   final ValueChanged<String>? onAlternateStarted;
@@ -69,6 +74,10 @@ class _PlayerScreenState extends State<PlayerScreen>
   bool _failed = false;
 
   final _vpn = VpnService.instance;
+  final _smart = SmartVpn.instance;
+  late SmartSelection _smartSelection = widget.smartSelection;
+  int _smartTunnel = -1;
+  bool _smartStarted = false;
   late final StreamSubscription<String> _errors;
   int _generation = 0;
   bool _low = false, _changed = false, _recovering = false;
@@ -133,6 +142,17 @@ class _PlayerScreenState extends State<PlayerScreen>
     _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
     _controller = VideoController(_player);
     _position = _player.stream.position.listen((p) {
+      if (mounted &&
+          !_switching &&
+          !_returning &&
+          !_smartStarted &&
+          _vpn.ready.value &&
+          p > Duration.zero &&
+          _player.state.playing &&
+          !_player.state.buffering) {
+        _smartStarted = true;
+        _smart.started(_smartSelection, _key, _smartTunnel);
+      }
       if (mounted &&
           !_switching &&
           _vpn.ready.value &&
@@ -223,11 +243,16 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   Future<void> _start() async {
     if (!mounted || _networkStopping || _reconnect.pending) return;
+    if (_smart.desired(_smartSelection) != _vpn.vpnRequested) {
+      await _switchSmart();
+      return;
+    }
     if (!_vpn.ready.value) {
       _connection();
       return;
     }
     final id = ++_generation;
+    _smartStarted = false;
     _failTimer?.cancel();
     _switching = true;
     _error = '';
@@ -275,6 +300,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       if (!mounted || id != _generation) return;
       await _vpn.verify();
       if (!mounted || id != _generation) return;
+      _smartTunnel = _vpn.tunnelId;
       _switching = false;
       _opened = true;
       _armStartupTimeout(id);
@@ -332,6 +358,17 @@ class _PlayerScreenState extends State<PlayerScreen>
       await _start();
       return;
     }
+    if (!_userPaused &&
+        _smart.compare(
+          _smartSelection,
+          _key,
+          rendered: _runtime.rendered,
+          beforeMedia: false,
+          error: _error,
+        )) {
+      await _switchSmart();
+      return;
+    }
     _finishFailure(_error.isEmpty ? 'Kein Wiedergabestart' : _error);
   }
 
@@ -346,9 +383,10 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   void _zap(int step) {
-    if (_recovering || _returning || _reconnect.pending) return;
+    if (_recovering || _returning || _networkStopping) return;
     final next = (_index + step) % widget.channels.length;
     if (next == _index) return;
+    _reconnect.reset();
     _zapTimer?.cancel();
     final id = ++_generation;
     _switching = true;
@@ -369,6 +407,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     _diagClose();
     _index = next;
     _diagSelection = DiagnosticLog.instance.select(next, zap: true);
+    _smartSelection = _smart.select(_key, diagnosticSelection: _diagSelection);
     _info();
     _zapTimer = Timer(const Duration(milliseconds: 95), _open);
   }
@@ -387,7 +426,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     var handedOff = false;
     try {
       await _player.stop();
-      if (!mounted || id != _generation || !_vpn.ready.value) return;
+      if (!mounted || id != _generation) return;
       _diagClose();
       select(next, selection);
       handedOff = true;
@@ -471,7 +510,8 @@ class _PlayerScreenState extends State<PlayerScreen>
     _zapTimer?.cancel();
     _errors.cancel();
     _position.cancel();
-    _player.dispose();
+    final disposed = _player.dispose();
+    _smart.legacyDisposed(_smartSelection, disposed);
     _focus.dispose();
     _itemFocus.dispose();
     _scroll?.dispose();

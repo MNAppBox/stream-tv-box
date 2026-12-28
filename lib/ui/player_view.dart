@@ -34,6 +34,11 @@ extension _PlayerView on _PlayerScreenState {
                       Text(_status, textAlign: TextAlign.center),
                       if (_reconnect.pending) ...[
                         const Text('Verbindung wird wiederhergestellt …'),
+                        VpnSwitch(
+                          onToggle: _toggleSmart,
+                          enabled:
+                              !_recovering && !_networkStopping && !_returning,
+                        ),
                         TextButton(
                           onPressed: _retryConnection,
                           child: const Text('Erneut versuchen'),
@@ -59,6 +64,11 @@ extension _PlayerView on _PlayerScreenState {
                           style: const TextStyle(fontSize: 20),
                         ),
                         NowNext(widget.channels[_index]),
+                        VpnSwitch(
+                          onToggle: _toggleSmart,
+                          enabled:
+                              !_recovering && !_networkStopping && !_returning,
+                        ),
                         PlayerControls(
                           buttons: [
                             (Icons.skip_previous, 'Zurück', () => _zap(-1)),
@@ -95,6 +105,17 @@ extension _PlayerView on _PlayerScreenState {
                                 : 'Zu Favoriten',
                           ),
                           onTap: _favorite,
+                        ),
+                        VpnSwitch(
+                          onToggle: _toggleSmart,
+                          enabled:
+                              !_recovering && !_networkStopping && !_returning,
+                        ),
+                        VpnAutoButton(
+                          onPressed:
+                              _recovering || _networkStopping || _returning
+                              ? null
+                              : () => _changeSmartMode(SmartMode.automatic),
                         ),
                         ListTile(
                           focusColor: Colors.blue.shade700,

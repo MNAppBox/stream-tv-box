@@ -10,6 +10,8 @@ import '../core/models/channel.dart';
 import '../core/services/playlist_service.dart';
 import '../core/services/vpn_service.dart';
 import 'adaptive_screen.dart';
+import '../core/services/smart_vpn.dart';
+import 'vpn_switch.dart';
 import '../core/services/epg_service.dart';
 import 'update_button.dart';
 import 'settings_screen.dart';
@@ -60,6 +62,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         !_canWarm() ||
         _navigationClock.elapsedMilliseconds - _lastNavigation > 450)
       return;
+    if (_smart.mode.value == SmartMode.automatic &&
+        (_smart.preference(channel.url) == SmartPreference.vpn) !=
+            _vpn.vpnRequested) {
+      return;
+    }
     final tunnel = _vpn.tunnelId;
     final target = AdaptiveScreen.preferredSource(tunnel, channel, _channels);
     if (!LiveHealth.handles(target.url)) return;
@@ -122,6 +129,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final _login = Stopwatch()..start();
   String _entry = "";
   final _vpn = VpnService.instance;
+  final _smart = SmartVpn.instance;
 
   List<Channel> _channels = const [];
   String _category = _all;
@@ -136,7 +144,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _vpn.ready.addListener(_changed);
     _vpn.directResultsChanged.addListener(_directChanged);
-    if (!_vpn.ready.value) unawaited(_vpn.retry());
+    _smart.changes.addListener(_directChanged);
+    _smart.mode.addListener(_directChanged);
+    _smart.initialized.addListener(_directChanged);
+    unawaited(_smart.start());
     unawaited(_preview());
   }
 
@@ -144,7 +155,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   bool _previewing = false;
   bool _holdLogos = false;
   bool _previewPending = true, _refreshWanted = false, _refreshing = false;
-  Timer? _refreshTimer;
+  Timer? _refreshTimer, _guideTimer;
 
   void _resumeLogos() {
     if (mounted && _holdLogos) setState(() => _holdLogos = false);
@@ -174,6 +185,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   void _cancelRefresh() {
+    _guideTimer?.cancel();
     _refreshTimer?.cancel();
     if (!_refreshing) return;
     _refreshing = false;
@@ -184,6 +196,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   void _scheduleRefresh() {
     _refreshTimer?.cancel();
+    _scheduleGuide();
     if (!_refreshWanted ||
         _refreshing ||
         _loading ||
@@ -234,12 +247,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _playlist = PlaylistService();
       }
     } finally {
-      if (mounted && id == _revision) _refreshing = false;
+      if (mounted && id == _revision) {
+        _refreshing = false;
+        _scheduleGuide();
+      }
     }
   }
 
   void _select(List<Channel> items, int index) {
-    if (!_vpn.ready.value) {
+    if (!_smart.initialized.value ||
+        (!_vpn.ready.value && _smart.mode.value != SmartMode.automatic)) {
       if (_previewing) setState(() => _pending = (items: items, index: index));
       return;
     }
@@ -247,6 +264,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _resumeLogos();
       return;
     }
+    _pending = null;
     _cancelWarm();
     _cancelRefresh();
     EpgService.instance.cancel();
@@ -277,36 +295,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _toggleVpn() async {
-    final wasEnabled = _vpn.vpnRequested;
-    if (wasEnabled) {
-      final allow = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('VPN ausschalten?'),
-          content: const Text(
-            'Die Verbindung läuft dann direkt über Ihren Internetanschluss. '
-            'Ihre öffentliche IP-Adresse ist für die Dienste sichtbar. '
-            'Manche Sender können nicht verfügbar sein.',
-          ),
-          actions: [
-            TextButton(
-              autofocus: true,
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Abbrechen'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('Ausschalten'),
-            ),
-          ],
-        ),
-      );
-      if (allow != true) return;
-    }
-    if (!mounted || _vpn.vpnRequested != wasEnabled) return;
+  Future<void> _toggleVpn() =>
+      _chooseVpnMode(_vpn.vpnRequested ? SmartMode.direct : SmartMode.always);
+
+  Future<void> _chooseVpnMode(SmartMode mode) async {
+    if (!_smart.initialized.value) return;
+    if (mode != SmartMode.always &&
+        _vpn.vpnRequested &&
+        !await confirmDirect(context))
+      return;
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
     _cancelWarm(reset: true);
     _cancelRefresh();
+    EpgService.instance.cancel();
     setState(() {
       _pending = null;
       _holdLogos = false;
@@ -316,7 +317,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         ..reset()
         ..start();
     });
-    unawaited(_vpn.setVpnEnabled(!wasEnabled));
+    _smart.setMode(mode);
+    _scheduleRefresh();
   }
 
   void _markEntry() {
@@ -385,6 +387,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _cancelWarm(reset: true);
     _vpn.ready.removeListener(_changed);
     _vpn.directResultsChanged.removeListener(_directChanged);
+    _smart.changes.removeListener(_directChanged);
+    _smart.mode.removeListener(_directChanged);
+    _smart.initialized.removeListener(_directChanged);
     _playlist.close();
     super.dispose();
   }
@@ -432,19 +437,52 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _error = 'Senderliste nicht verfügbar.';
       }
     } finally {
-      if (mounted && id == _revision) setState(() => _loading = false);
+      if (mounted && id == _revision) {
+        setState(() => _loading = false);
+        _scheduleGuide();
+      }
     }
   }
 
-  Future<void> _loadGuide() async {
-    if (!_vpn.ready.value || !_canWarm() || _loading) return;
+  void _scheduleGuide() {
+    _guideTimer?.cancel();
+    if (!_vpn.directMode ||
+        !_canWarm() ||
+        _loading ||
+        _refreshing ||
+        _channels.isEmpty ||
+        !EpgService.instance.needsLoad)
+      return;
+    _guideTimer = Timer(const Duration(seconds: 8), () {
+      if (_vpn.directMode &&
+          _canWarm() &&
+          !_loading &&
+          !_refreshing &&
+          EpgService.instance.needsLoad) {
+        unawaited(_loadGuide(directOnly: true));
+      }
+    });
+  }
+
+  Future<void> _loadGuide({bool directOnly = false}) async {
+    if (!_vpn.ready.value ||
+        !_canWarm() ||
+        _loading ||
+        (directOnly && !_vpn.directMode))
+      return;
+    final tunnel = _vpn.tunnelId;
     _cancelRefresh();
     try {
       await _vpn.verify();
     } catch (_) {
       return;
     }
-    if (!mounted || !_vpn.ready.value || !_canWarm()) return;
+    if (!mounted ||
+        !_vpn.ready.value ||
+        !_canWarm() ||
+        tunnel != _vpn.tunnelId ||
+        (directOnly && !_vpn.directMode))
+      return;
     final timer = Stopwatch()..start();
     await EpgService.instance.load();
     DiagnosticLog.instance.add(

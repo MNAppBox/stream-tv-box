@@ -11,7 +11,8 @@ extension _HomeView on _HomeScreenState {
                   _groups(c).contains(_category)) &&
               c.name.toLowerCase().contains(_query.toLowerCase()) &&
               (!_directOnly ||
-                  _vpn.directStatus(c.url) == DirectStatus.started),
+                  (_vpn.directStatus(c.url) == DirectStatus.started ||
+                      _smart.preference(c.url) == SmartPreference.direct)),
         )
         .toList();
 
@@ -37,18 +38,14 @@ extension _HomeView on _HomeScreenState {
                   const SizedBox(height: 16),
                   ElevatedButton(
                     autofocus: true,
-                    onPressed: _vpn.retry,
+                    onPressed: _smart.initialized.value ? _vpn.retry : null,
                     child: const Text('Erneut versuchen'),
                   ),
                   const SizedBox(height: 10),
-                  OutlinedButton.icon(
-                    onPressed: _toggleVpn,
-                    icon: Icon(
-                      _vpn.vpnRequested ? Icons.vpn_lock : Icons.public,
-                    ),
-                    label: Text(
-                      _vpn.vpnRequested ? 'VPN ausschalten' : 'VPN einschalten',
-                    ),
+                  VpnSwitch(onToggle: _toggleVpn),
+                  TextButton(
+                    onPressed: () => _chooseVpnMode(SmartMode.automatic),
+                    child: Text('Modus: ${smartModeLabel(_smart.mode.value)}'),
                   ),
                   const SizedBox(height: 10),
                   TextButton.icon(
@@ -107,13 +104,10 @@ extension _HomeView on _HomeScreenState {
               crossAxisAlignment: WrapCrossAlignment.center,
               spacing: 6,
               children: [
-                TextButton.icon(
-                  onPressed: _toggleVpn,
-                  icon: Icon(
-                    _vpn.vpnRequested ? Icons.vpn_lock : Icons.public,
-                    size: 18,
-                  ),
-                  label: Text(_vpn.vpnRequested ? 'VPN EIN' : 'VPN AUS'),
+                VpnSwitch(onToggle: _toggleVpn),
+                TextButton(
+                  onPressed: () => _chooseVpnMode(SmartMode.automatic),
+                  child: Text(smartModeLabel(_smart.mode.value)),
                 ),
                 if (_vpn.ready.value)
                   TextButton(
@@ -129,7 +123,7 @@ extension _HomeView on _HomeScreenState {
                   )
                 else
                   TextButton(
-                    onPressed: _vpn.retry,
+                    onPressed: _smart.initialized.value ? _vpn.retry : null,
                     child: const Text('Erneut versuchen'),
                   ),
                 FilterChip(
@@ -241,6 +235,7 @@ extension _HomeView on _HomeScreenState {
             final channel = shown[i];
             final programme = EpgService.instance.now(channel);
             final direct = _vpn.directStatus(channel.url);
+            final preference = _smart.preference(channel.url);
             return Card(
               clipBehavior: Clip.antiAlias,
               child: InkWell(
@@ -260,9 +255,19 @@ extension _HomeView on _HomeScreenState {
                         textAlign: TextAlign.center,
                         overflow: TextOverflow.ellipsis,
                       ),
-                      if (direct != DirectStatus.unknown || !_vpn.vpnRequested)
+                      if (preference == SmartPreference.vpn)
+                        const Text(
+                          'VPN erprobt',
+                          style: TextStyle(fontSize: 10),
+                        ),
+                      if (preference != SmartPreference.vpn &&
+                          (direct != DirectStatus.unknown ||
+                              !_vpn.vpnRequested ||
+                              preference == SmartPreference.direct))
                         Text(
-                          switch (direct) {
+                          switch (preference == SmartPreference.direct
+                              ? DirectStatus.started
+                              : direct) {
                             DirectStatus.started => 'Direkt gestartet ✓',
                             DirectStatus.failed => 'Direkt: Fehlversuch',
                             DirectStatus.unknown => 'Direkt: ungetestet',

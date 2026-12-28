@@ -53,6 +53,9 @@ enum Event {
   pause,
   play,
   networkLost,
+  smartSelection,
+  smartComparison,
+  smartConfirmed,
 }
 
 enum Tag {

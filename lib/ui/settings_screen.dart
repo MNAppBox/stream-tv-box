@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 
 import '../core/services/diagnostic_runtime.dart';
 import '../core/services/vpn_service.dart';
+import '../core/services/smart_vpn.dart';
+import 'vpn_switch.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -11,6 +13,7 @@ class SettingsScreen extends StatelessWidget {
     appBar: AppBar(title: const Text('Einstellungen')),
     body: ListView(
       children: [
+        const _RoutingSettings(),
         ListTile(
           leading: const Icon(Icons.vpn_lock),
           title: const Text('WireGuard VPN'),
@@ -33,6 +36,43 @@ class SettingsScreen extends StatelessWidget {
       ],
     ),
   );
+}
+
+class _RoutingSettings extends StatelessWidget {
+  const _RoutingSettings();
+  @override
+  Widget build(BuildContext context) {
+    final smart = SmartVpn.instance;
+    return ValueListenableBuilder<SmartMode>(
+      valueListenable: smart.mode,
+      builder: (context, mode, _) => Column(
+        children: [
+          for (final option in SmartMode.values)
+            ListTile(
+              leading: Icon(
+                option == mode ? Icons.check_circle : Icons.circle_outlined,
+              ),
+              title: Text(smartModeLabel(option)),
+              subtitle: Text(switch (option) {
+                SmartMode.automatic => 'Direkt zuerst · VPN nur bei Bedarf',
+                SmartMode.always => 'Alle Verbindungen über VPN',
+                SmartMode.direct => 'Keine automatische VPN-Verbindung',
+              }),
+              onTap: () async {
+                if (!smart.initialized.value || option == mode) return;
+                if (option != SmartMode.always &&
+                    VpnService.instance.vpnRequested &&
+                    !await confirmDirect(context))
+                  return;
+                if (!context.mounted) return;
+                smart.setMode(option);
+              },
+            ),
+          const Divider(),
+        ],
+      ),
+    );
+  }
 }
 
 class ErrorReportScreen extends StatefulWidget {
@@ -194,11 +234,14 @@ class _WireGuardSettingsState extends State<WireGuardSettings> {
     try {
       if (remove) {
         await _vpn.removeWireGuardProfile();
-        if (mounted) setState(() => _message = 'Profil entfernt. App neu starten.');
+        if (mounted)
+          setState(() => _message = 'Profil entfernt. App neu starten.');
       } else {
         final imported = await _vpn.importWireGuardProfile();
         if (imported && mounted) {
-          setState(() => _message = 'Profil gespeichert. App vollständig neu starten.');
+          setState(
+            () => _message = 'Profil gespeichert. App vollständig neu starten.',
+          );
         }
       }
     } catch (_) {

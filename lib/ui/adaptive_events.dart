@@ -92,6 +92,14 @@ extension _AdaptiveEvents on _AdaptiveScreenState {
       wasWaiting,
       stall,
     );
+    if (!_smartStarted &&
+        _frame &&
+        data['playing'] == true &&
+        !_waiting &&
+        !_paused) {
+      _smartStarted = true;
+      _smart.started(_smartSelection, _channel.url, _diagTunnel);
+    }
     final observed = _playback.observe(
       _clock.elapsedMilliseconds,
       _segments,

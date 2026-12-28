@@ -14,6 +14,10 @@ class TunnelResume {
     return true;
   }
 
+  void reset() {
+    _pending = _automatic = false;
+  }
+
   void requestPlay() {
     if (_pending) _automatic = true;
   }

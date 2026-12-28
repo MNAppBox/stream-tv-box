@@ -17,6 +17,8 @@ import '../core/services/tunnel_resume.dart';
 import '../core/services/stream_speed.dart';
 import '../core/services/vpn_service.dart';
 import 'player_screen.dart';
+import '../core/services/smart_vpn.dart';
+import 'vpn_switch.dart';
 import 'player_widgets.dart';
 
 part 'adaptive_overlay.dart';
@@ -24,6 +26,7 @@ part 'adaptive_recovery.dart';
 part 'adaptive_events.dart';
 part 'adaptive_connection.dart';
 part 'adaptive_diagnostics.dart';
+part 'adaptive_smart.dart';
 
 class AdaptiveScreen extends StatefulWidget {
   const AdaptiveScreen({
@@ -68,6 +71,12 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   String get _keyId => _channel.url;
   static _AdaptiveScreenState? _owner;
   final _vpn = VpnService.instance;
+  final _smart = SmartVpn.instance;
+  late SmartSelection _smartSelection;
+  final _vpnFocus = FocusNode();
+  final _autoFocus = FocusNode();
+  final _playerFocus = FocusNode();
+  bool _smartStarted = false;
   final _clock = Stopwatch()..start();
   final _stalls = StallWindow();
   final _retry = StartupRetry();
@@ -100,6 +109,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   int _id = 0, _segments = 0, _height = 0, _diagTunnel = -1;
   int? _texture;
   int _parkedId = 0;
+  Future<void> _nativeStops = Future.value();
   int _manifest = -1, _media = -1;
   double _ratio = 16 / 9, _rate = 0, _buffer = 0;
   bool _frame = false, _waiting = true, _paused = false;
@@ -117,6 +127,10 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     _owner = this;
     _diagSelection =
         widget.diagnosticSelection ?? DiagnosticLog.instance.select(_index);
+    _smartSelection = _smart.select(
+      _primary.url,
+      diagnosticSelection: _diagSelection,
+    );
     WidgetsBinding.instance.addObserver(this);
     _vpn.ready.addListener(_connection);
     _bridge.setMethodCallHandler(_event);
@@ -137,6 +151,13 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     }
   }
 
+  Future<void> _trackStop(Future<void> operation) {
+    final pending = Future.wait<void>([_nativeStops, operation])
+        .then<void>((_) {});
+    _nativeStops = pending;
+    return pending;
+  }
+
   Future<void> _stop({bool park = false, bool keepParked = false}) {
     _progress.reset();
     _firstFrame.reset();
@@ -154,13 +175,15 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     _attempt.stop();
     if (park && old != 0) {
       _parkedId = old;
-      return _command('park', old);
+      return _trackStop(_command('park', old));
     }
-    if (keepParked || park) return _command('stop', old);
+    if (keepParked || park) return _trackStop(_command('stop', old));
     final parked = _parkedId;
     _parkedId = 0;
-    return Future.wait<void>([_command('stop', old), _command('stop', parked)])
-        .then<void>((_) {});
+    return _trackStop(
+      Future.wait<void>([_command('stop', old), _command('stop', parked)])
+          .then<void>((_) {}),
+    );
   }
 
   @override
@@ -202,6 +225,10 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
         _networkStopping ||
         _reconnect.pending)
       return;
+    if (_smart.desired(_smartSelection) != _vpn.vpnRequested) {
+      await _switchSmart();
+      return;
+    }
     if (!_vpn.ready.value) {
       _connection();
       return;
@@ -269,6 +296,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       _rate = _buffer = 0;
       _ratio = 16 / 9;
     });
+    _smartStarted = false;
     _diagReset();
     _diag(
       Event.playerOpen,
@@ -381,7 +409,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   }
 
   void _fromLegacy(int index, int selection) {
-    if (!mounted || !_legacy || !_vpn.ready.value) return;
+    if (!mounted || !_legacy) return;
     _selectionRevision++;
     _probeTunnel = 0;
     _sources.reset();
@@ -404,14 +432,21 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       _manifest = _media = _nativeSetup = _nativeFrame = -1;
       _rate = _buffer = 0;
     });
+    _smartSelection = _smart.select(
+      _primary.url,
+      diagnosticSelection: _diagSelection,
+    );
+    _reconnect.reset();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && !_legacy && _index == index) unawaited(_open());
     });
   }
 
   void _zap(int delta) {
-    if (_moving || _legacy || _reconnect.pending || widget.channels.length < 2)
+    if (_moving || _legacy || _networkStopping || widget.channels.length < 2)
       return;
+    _playerFocus.requestFocus();
+    _reconnect.reset();
     _selectionRevision++;
     _start
       ..reset()
@@ -430,6 +465,10 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       _manifest = _media = _nativeSetup = _nativeFrame = -1;
       _rate = _buffer = 0;
     });
+    _smartSelection = _smart.select(
+      _primary.url,
+      diagnosticSelection: _diagSelection,
+    );
     _retry.reset();
     _zapTimer = Timer(const Duration(milliseconds: 60), _open);
   }
@@ -476,7 +515,15 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
         k == LogicalKeyboardKey.channelDown) {
       _zap(-1);
     } else if (k == LogicalKeyboardKey.arrowRight) {
+      final target = _autoFocus.hasFocus
+          ? _playerFocus
+          : _vpnFocus.hasFocus
+          ? _autoFocus
+          : _vpnFocus;
       _info();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_legacy) target.requestFocus();
+      });
     } else if (k == LogicalKeyboardKey.arrowLeft) {
       unawaited(_compatibility());
     } else if (k == LogicalKeyboardKey.select ||
@@ -498,7 +545,11 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       _owner = null;
       _bridge.setMethodCallHandler(null);
     }
-    unawaited(_stop());
+    final stopped = _stop();
+    unawaited(_smart.leave(_smartSelection, stopped));
+    _vpnFocus.dispose();
+    _autoFocus.dispose();
+    _playerFocus.dispose();
     super.dispose();
   }
 

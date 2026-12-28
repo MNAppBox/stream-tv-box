@@ -11,7 +11,8 @@ extension _AdaptiveOverlay on _AdaptiveScreenState {
     _infoTimer?.cancel();
     _redraw(() => _overlay = true);
     _infoTimer = Timer(const Duration(seconds: 5), () {
-      if (mounted) _redraw(() => _overlay = false);
+      if (mounted && !_vpnFocus.hasFocus && !_autoFocus.hasFocus)
+        _redraw(() => _overlay = false);
     });
   }
 
@@ -52,6 +53,17 @@ extension _AdaptiveOverlay on _AdaptiveScreenState {
                     },
                   ),
                 ],
+              ),
+              VpnSwitch(
+                onToggle: _toggleSmart,
+                focusNode: _vpnFocus,
+                enabled: !_moving && !_networkStopping,
+              ),
+              VpnAutoButton(
+                focusNode: _autoFocus,
+                onPressed: _moving || _networkStopping
+                    ? null
+                    : () => _changeSmartMode(SmartMode.automatic),
               ),
               if (pending && _error.isEmpty && (!_paused || _reconnect.pending))
                 const Padding(
@@ -101,6 +113,7 @@ extension _AdaptiveView on _AdaptiveScreenState {
         ],
         index: _index,
         diagnosticSelection: _diagSelection,
+        smartSelection: _smartSelection,
         mediaStuck: _legacyMode == AlternateMode.low,
         onChannelSelected: _fromLegacy,
         onAlternateFailed: (url) {
@@ -131,6 +144,7 @@ extension _AdaptiveView on _AdaptiveScreenState {
     return Scaffold(
       backgroundColor: Colors.black,
       body: Focus(
+        focusNode: _playerFocus,
         autofocus: true,
         onKeyEvent: _key,
         child: GestureDetector(
