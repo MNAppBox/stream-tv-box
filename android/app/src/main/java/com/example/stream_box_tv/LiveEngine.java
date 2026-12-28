@@ -44,6 +44,8 @@ import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLPeerUnverifiedException;
 import java.security.cert.CertificateException;
 import okhttp3.OkHttpClient;
+import okhttp3.Call;
+import android.util.Log;
 
 @UnstableApi
 public final class LiveEngine implements MethodChannel.MethodCallHandler {
@@ -54,7 +56,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
     private ExoPlayer player;
     private Player.Listener playbackListener;
     private AnalyticsListener analyticsListener;
-    private boolean parked, playerResilient;
+    private boolean parked, playerResilient, releaseFailed;
     private int lastIntentReason, openStage;
     private boolean userWantsPlay, focusRetryUsed;
     private long playerSeed;
@@ -66,7 +68,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
     private OkHttpClient client;
     private long session, tunnel, opened, manifestMs, mediaMs, setupMs, frameMs;
     private long manifestRequestMs, manifestLoadMs, mediaCompleteMs, firstPlayingMs;
-    private final OriginWarmup warmup = new OriginWarmup();
+    private final OriginWarmup warmup = new OriginWarmup(this::cleanupFailure);
     private ManifestTiming manifestTiming;
     private final NeighborWarmGate neighborGate = new NeighborWarmGate();
     private final List<String> neighborOrigins = new ArrayList<>();
@@ -87,7 +89,8 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         if (index >= 0 && client != null) {
             try {
                 warmup.start(client, neighborOrigins.get(index));
-            } catch (RuntimeException ignored) {
+            } catch (RuntimeException failure) {
+                cleanupFailure(5, failure, 0);
                 warmup.cancel();
             }
         }
@@ -102,13 +105,58 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
                 .build();
     }
 
-    private void clearPool() {
-        warmup.cancel();
-        if (client != null) {
-            client.dispatcher().cancelAll();
-            client.connectionPool().evictAll();
-            client = null;
+    private void cleanupFailure(int stage, RuntimeException error, long ms) {
+        // Never log exception messages, URLs or request objects.
+        StringBuilder safe = new StringBuilder(error.getClass().getName());
+        int count = 0;
+        for (StackTraceElement frame : error.getStackTrace()) {
+            String name = frame.getClassName();
+            if (name.startsWith("com.example.stream_box_tv.")
+                    || name.startsWith("okhttp3.") || name.startsWith("okio.")) {
+                safe.append(" ").append(name).append(".").append(frame.getMethodName())
+                        .append(":").append(frame.getLineNumber());
+                if (++count == 3) break;
+            }
         }
+        Log.w("StreamBoxNative", "stage=" + stage + " ms=" + ms + " " + safe);
+        Map<String, Object> data = new HashMap<>();
+        data.put("stage", stage);
+        data.put("ms", ms);
+        data.put("type", error instanceof NullPointerException ? 1
+                : error instanceof java.util.ConcurrentModificationException ? 2
+                : error instanceof ClassCastException ? 3
+                : error instanceof IllegalStateException ? 4 : 5);
+        // Numeric-only persistent report; stack details remain in logcat.
+        handler.post(() -> channel.invokeMethod("nativeCleanup", data));
+    }
+
+    private boolean clean(int stage, Runnable action) {
+        long start = SystemClock.elapsedRealtime();
+        try { action.run(); return true; }
+        catch (RuntimeException error) {
+            cleanupFailure(stage, error, SystemClock.elapsedRealtime() - start);
+            return false;
+        }
+    }
+
+    private void cancelCalls(OkHttpClient old) {
+        if (old == null) return;
+        if (!clean(2, () -> old.dispatcher().cancelAll())) {
+            clean(3, () -> {
+                List<Call> calls = new ArrayList<>(old.dispatcher().queuedCalls());
+                calls.addAll(old.dispatcher().runningCalls());
+                for (Call call : calls) clean(3, call::cancel);
+            });
+        }
+    }
+
+    private void clearPool() {
+        final OkHttpClient old = client;
+        client = null;
+        warmup.cancel();
+        if (old == null) return;
+        cancelCalls(old);
+        clean(4, () -> old.connectionPool().evictAll());
     }
     private boolean frame, addedScreenFlag;
     private int height, segments;
@@ -159,7 +207,8 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
                         warmup.start(client, origin);
                     }
                 }
-            } catch (RuntimeException ignored) {
+            } catch (RuntimeException failure) {
+                cleanupFailure(5, failure, 0);
                 warmup.cancel();
             }
             result.success(null);
@@ -174,6 +223,10 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         try {
             if ("open".equals(call.method)) {
                 openStage = 1;
+                if (releaseFailed) {
+                    result.error("PLAYER", "Player nicht verfügbar", 1105);
+                    return;
+                }
                 String url = call.argument("url");
                 Number initial = call.argument("initial");
                 Number network = call.argument("tunnel");
@@ -225,7 +278,11 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
             int type = e instanceof NullPointerException ? 1
                     : e instanceof UnsupportedOperationException ? 2
                     : e instanceof IndexOutOfBoundsException ? 3 : 0;
-            try { release(); } catch (RuntimeException cleanup) { kind = 5; }
+            cleanupFailure(20 + stage, e, 0);
+            try { release(); } catch (RuntimeException cleanup) {
+                cleanupFailure(19, cleanup, 0);
+            }
+            clearPool();
             result.error("PLAYER", "Player nicht verfügbar",
                     1000 + stage * 100 + type * 10 + kind);
         }
@@ -504,48 +561,45 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         player.stop();
         player.clearMediaItems();
         warmup.cancel();
-        if (client != null) client.dispatcher().cancelAll();
+        cancelCalls(client);
         handler.postDelayed(expirePark, 3000);
     }
 
     private void release() {
-        resetNeighborWarm();
-        manifestTiming = null;
-        handler.removeCallbacks(expirePark);
-        parked = false;
-        Player.Listener oldListener = playbackListener;
-        AnalyticsListener oldAnalytics = analyticsListener;
+        final ExoPlayer old = player;
+        final Player.Listener oldListener = playbackListener;
+        final AnalyticsListener oldAnalytics = analyticsListener;
+        final Surface oldSurface = surface;
+        final TextureRegistry.SurfaceTextureEntry oldTexture = texture;
+        player = null;
         playbackListener = null;
         analyticsListener = null;
-        handler.removeCallbacks(tick);
-        screen(false);
-        userWantsPlay = false;
-        ExoPlayer old = player;
-        player = null;
-        playerSeed = 0;
-        playerResilient = false;
-        warmup.cancel();
-        if (client != null) client.dispatcher().cancelAll();
-        Surface oldSurface = surface;
-        TextureRegistry.SurfaceTextureEntry oldTexture = texture;
         surface = null;
         texture = null;
-        try {
-            if (old != null) {
-                try {
-                    if (oldListener != null) old.removeListener(oldListener);
-                    if (oldAnalytics != null) old.removeAnalyticsListener(oldAnalytics);
-                    old.clearVideoSurface();
-                } finally {
-                    old.release();
-                }
-            }
-        } finally {
-            try {
-                if (oldSurface != null) oldSurface.release();
-            } finally {
-                if (oldTexture != null) oldTexture.release();
-            }
+        manifestTiming = null;
+        parked = false;
+        userWantsPlay = false;
+        playerSeed = 0;
+        playerResilient = false;
+        handler.removeCallbacks(expirePark);
+        handler.removeCallbacks(tick);
+        resetNeighborWarm();
+        clean(6, () -> screen(false));
+        boolean released = true;
+        if (old != null) {
+            if (oldListener != null) clean(7, () -> old.removeListener(oldListener));
+            if (oldAnalytics != null) clean(8, () -> old.removeAnalyticsListener(oldAnalytics));
+            clean(9, old::clearVideoSurface);
+            released = clean(10, old::release);
+        }
+        if (oldSurface != null) clean(11, oldSurface::release);
+        if (oldTexture != null) clean(12, oldTexture::release);
+        cancelCalls(client);
+        if (!released) {
+            releaseFailed = true;
+            clearPool();
+            // Do not immediately create another native decoder after failed release.
+            throw new IllegalStateException("Native release failed");
         }
     }
 

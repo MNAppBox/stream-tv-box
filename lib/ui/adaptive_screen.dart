@@ -383,12 +383,13 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
           if (encoded != null) Metric.nativeOpenType: (encoded ~/ 10) % 10,
         });
         // Retry only an invalid native state, once, on the same verified route.
-        if (kind != 1 || _background || !_vpn.ready.value ||
+        if ((kind != 1 && kind != 4) || _background || !_vpn.ready.value ||
             _vpn.tunnelId != tunnel) rethrow;
         await _command('stop', id);
         await _vpn.verify();
         if (!_current(id) || _background || !_vpn.ready.value ||
-            _vpn.tunnelId != tunnel) return;
+            _vpn.tunnelId != tunnel ||
+            _smart.desired(_smartSelection) != _vpn.vpnRequested) return;
         texture = await _bridge.invokeMethod<int>('open',
             {...arguments, 'freshEstimate': true});
       }

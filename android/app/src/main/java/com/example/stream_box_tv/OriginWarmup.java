@@ -11,16 +11,20 @@ import okhttp3.Response;
 
 // Prime the player's existing pool without requesting a playlist or media.
 final class OriginWarmup implements Callback {
+    interface FailureSink {
+        void record(int stage, RuntimeException error, long ms);
+    }
+    private final FailureSink failures;
+    OriginWarmup(FailureSink failures) { this.failures = failures; }
     private Call active;
 
-    synchronized void start(OkHttpClient player, String origin) {
+    void start(OkHttpClient player, String origin) {
         HttpUrl url = HttpUrl.parse(origin);
         if (url == null || !url.isHttps() || url.port() != 443
                 || !url.username().isEmpty() || !url.password().isEmpty()
                 || !url.encodedPath().equals("/") || url.query() != null
                 || url.fragment() != null || !url.host().matches("[a-z0-9.-]+[.][a-z]{2,}")
                 || url.host().endsWith(".local") || url.host().endsWith(".localhost")) return;
-        cancel();
         OkHttpClient fast = player.newBuilder()
                 .followRedirects(false).followSslRedirects(false)
                 .retryOnConnectionFailure(false)
@@ -28,13 +32,37 @@ final class OriginWarmup implements Callback {
                 .build();
         Request request = new Request.Builder().url(url).head()
                 .header("User-Agent", "StreamBoxTV/1.5 (Android)").build();
-        active = fast.newCall(request);
-        active.enqueue(this);
+        Call next = fast.newCall(request);
+        Call previous;
+        synchronized (this) {
+            previous = active;
+            active = next;
+        }
+        cancelCall(previous);
+        try { next.enqueue(this); }
+        catch (RuntimeException error) {
+            finish(next);
+            cancelCall(next);
+            failures.record(5, error, 0);
+        }
     }
 
-    synchronized void cancel() {
-        if (active != null) active.cancel();
-        active = null;
+    void cancel() {
+        Call old;
+        synchronized (this) {
+            old = active;
+            active = null;
+        }
+        cancelCall(old);
+    }
+
+    private void cancelCall(Call old) {
+        if (old == null) return;
+        long start = android.os.SystemClock.elapsedRealtime();
+        try { old.cancel(); }
+        catch (RuntimeException error) {
+            failures.record(1, error, android.os.SystemClock.elapsedRealtime() - start);
+        }
     }
 
     private synchronized void finish(Call call) {

@@ -185,6 +185,9 @@ enum Metric {
   nativeOpenStage,
   nativeOpenType,
   geoProbeResult,
+  nativeCleanupStage,
+  nativeCleanupMs,
+  nativeCleanupType,
 }
 
 enum AppErrorKind {

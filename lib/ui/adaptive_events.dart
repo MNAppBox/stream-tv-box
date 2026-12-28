@@ -2,6 +2,17 @@ part of 'adaptive_screen.dart';
 
 extension _AdaptiveEvents on _AdaptiveScreenState {
   Future<void> _event(MethodCall call) async {
+    if (call.method == 'nativeCleanup') {
+      final data = call.arguments;
+      if (data is Map) {
+        _diag(Event.playerIssue, tag: Tag.native, data: {
+          Metric.nativeCleanupStage: data['stage'] as num?,
+          Metric.nativeCleanupMs: data['ms'] as num?,
+          Metric.nativeCleanupType: data['type'] as num?,
+        });
+      }
+      return;
+    }
     if (call.method != 'status') return;
     final data = call.arguments as Map;
     final id = data['id'] as int;
