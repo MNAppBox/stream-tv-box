@@ -167,7 +167,7 @@ class LiveHealth {
     int? sinceMediaMs,
     bool awaitingManifest = false,
   }) {
-    if (error.startsWith('HTTP 4') ||
+    if (error == 'HTTP 204' || error.startsWith('HTTP 4') ||
         error.startsWith('HTTP 5') ||
         error == 'DRM' ||
         error == 'TLS' ||

@@ -372,10 +372,16 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       } on PlatformException catch (error) {
         if (!_current(id)) return;
         final detail = error.details;
-        final kind = error.code == 'PLAYER' && detail is int &&
+        final encoded = error.code == 'PLAYER' && detail is int &&
+            detail >= 1000 && detail < 1900 ? detail : null;
+        final kind = encoded != null ? encoded % 10 :
+            error.code == 'PLAYER' && detail is int &&
                 detail >= 1 && detail <= 5 ? detail : 6;
-        _diag(Event.playerIssue, tag: Tag.native,
-            data: {Metric.nativeOpenFault: kind});
+        _diag(Event.playerIssue, tag: Tag.native, data: {
+          Metric.nativeOpenFault: kind,
+          if (encoded != null) Metric.nativeOpenStage: (encoded - 1000) ~/ 100,
+          if (encoded != null) Metric.nativeOpenType: (encoded ~/ 10) % 10,
+        });
         // Retry only an invalid native state, once, on the same verified route.
         if (kind != 1 || _background || !_vpn.ready.value ||
             _vpn.tunnelId != tunnel) rethrow;
@@ -584,4 +590,3 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   @override
   Widget build(BuildContext context) => _buildView(context);
 }
-

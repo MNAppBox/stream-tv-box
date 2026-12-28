@@ -26,7 +26,10 @@ class UpdateProvider : FileProvider()
 
 class MainActivity : FlutterActivity() {
     private val verifier = Executors.newSingleThreadExecutor()
-    private val geoExecutor = Executors.newFixedThreadPool(2)
+    private val geoExecutor = java.util.concurrent.ThreadPoolExecutor(
+        2, 2, 0L, java.util.concurrent.TimeUnit.MILLISECONDS,
+        java.util.concurrent.SynchronousQueue<Runnable>()
+    )
     private var updates: MethodChannel? = null
     private var diagnostics: MethodChannel? = null
     private var live: LiveEngine? = null
@@ -76,9 +79,13 @@ class MainActivity : FlutterActivity() {
                     "vpnGeoBound" -> {
                         val handle = requireNotNull(call.argument<String>("network"))
                         val backup = call.argument<Boolean>("backup") == true
-                        geoExecutor.execute {
-                            val reply = boundGeo(handle, backup)
-                            runOnUiThread { result.success(reply) }
+                        try {
+                            geoExecutor.execute {
+                                val reply = boundGeo(handle, backup)
+                                runOnUiThread { result.success(reply) }
+                            }
+                        } catch (_: java.util.concurrent.RejectedExecutionException) {
+                            result.success(mapOf("error" to "Geo-Prüfung belegt"))
                         }
                     }
                     "share" -> {
@@ -193,7 +200,7 @@ class MainActivity : FlutterActivity() {
             if (!current()) mapOf("error" to "Tunnel getrennt")
             else mapOf("body" to bytes.toString("UTF-8"))
         } catch (_: java.net.UnknownHostException) {
-            mapOf("error" to "DNS oder Netzwerk")
+            mapOf("error" to "DNS")
         } catch (_: java.net.SocketTimeoutException) {
             mapOf("error" to "Zeitüberschreitung")
         } catch (_: javax.net.ssl.SSLException) {

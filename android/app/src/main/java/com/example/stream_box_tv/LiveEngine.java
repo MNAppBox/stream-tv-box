@@ -55,10 +55,12 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
     private Player.Listener playbackListener;
     private AnalyticsListener analyticsListener;
     private boolean parked, playerResilient;
-    private int lastIntentReason;
+    private int lastIntentReason, openStage;
     private boolean userWantsPlay, focusRetryUsed;
     private long playerSeed;
-    private final Runnable expirePark = this::release;
+    private final Runnable expirePark = () -> {
+        try { release(); } catch (RuntimeException ignored) { /* Already detached. */ }
+    };
     private TextureRegistry.SurfaceTextureEntry texture;
     private Surface surface;
     private OkHttpClient client;
@@ -168,8 +170,10 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
             result.error("INPUT", "Sitzung fehlt", null);
             return;
         }
+        openStage = 0;
         try {
             if ("open".equals(call.method)) {
+                openStage = 1;
                 String url = call.argument("url");
                 Number initial = call.argument("initial");
                 Number network = call.argument("tunnel");
@@ -182,6 +186,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
                         || resilient != playerResilient
                         || initial.longValue() < playerSeed
                         || Boolean.TRUE.equals(call.argument("freshEstimate"))) release();
+                openStage = 2;
                 if (tunnel != network.longValue()) {
                     clearPool();
                     tunnel = network.longValue();
@@ -216,8 +221,13 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
             int kind = e instanceof IllegalStateException ? 1
                     : e instanceof IllegalArgumentException ? 2
                     : e instanceof SecurityException ? 3 : 4;
+            int stage = openStage;
+            int type = e instanceof NullPointerException ? 1
+                    : e instanceof UnsupportedOperationException ? 2
+                    : e instanceof IndexOutOfBoundsException ? 3 : 0;
             try { release(); } catch (RuntimeException cleanup) { kind = 5; }
-            result.error("PLAYER", "Player nicht verfügbar", kind);
+            result.error("PLAYER", "Player nicht verfügbar",
+                    1000 + stage * 100 + type * 10 + kind);
         }
     }
 
@@ -236,10 +246,12 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         Context context = activity.getApplicationContext();
         handler.removeCallbacks(expirePark);
         parked = false;
+        openStage = 3;
         if (texture == null) {
             texture = registry.createSurfaceTexture();
             surface = new Surface(texture.surfaceTexture());
         }
+        openStage = 4;
         ensureClient();
         OkHttpDataSource.Factory http = new OkHttpDataSource.Factory(client)
                 .setUserAgent("StreamBoxTV/1.5 (Android)");
@@ -252,6 +264,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
                 .setUserAgent("StreamBoxTV/1.5 (Android)");
         HlsDataSourceFactory hls = type -> type == C.DATA_TYPE_MANIFEST
                 ? timedManifest.createDataSource() : http.createDataSource();
+        openStage = 5;
         if (player == null) {
             DefaultBandwidthMeter meter = new DefaultBandwidthMeter.Builder(context)
                     .setInitialBitrateEstimate(initial).build();
@@ -265,6 +278,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
             playerSeed = initial;
             playerResilient = resilient;
         }
+        openStage = 6;
         final ExoPlayer p = player;
         p.setVideoSurface(surface);
         p.setAudioAttributes(AudioAttributes.DEFAULT, true);
@@ -314,7 +328,9 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
             }
             @Override public void onPlayerError(PlaybackException e) {
                 if (p != player || parked || session != id) return;
-                error = classify(e);
+                error = manifestMs < 0 && manifestTiming != null
+                        && manifestTiming.responseStatus() == 204
+                        ? "HTTP 204" : classify(e);
                 emit();
             }
         };
@@ -363,11 +379,13 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
             }
         };
         p.addAnalyticsListener(analyticsListener);
+        openStage = 7;
         p.setMediaSource(new HlsMediaSource.Factory(hls)
                 .setLoadErrorHandlingPolicy(new PlaylistPolicy())
                 .setAllowChunklessPreparation(!inspectTracks)
                 .createMediaSource(MediaItem.fromUri(url)));
         setupMs = SystemClock.elapsedRealtime() - opened;
+        openStage = 8;
         p.prepare();
         p.play();
         screen(true);
@@ -495,6 +513,8 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         manifestTiming = null;
         handler.removeCallbacks(expirePark);
         parked = false;
+        Player.Listener oldListener = playbackListener;
+        AnalyticsListener oldAnalytics = analyticsListener;
         playbackListener = null;
         analyticsListener = null;
         handler.removeCallbacks(tick);
@@ -506,14 +526,26 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         playerResilient = false;
         warmup.cancel();
         if (client != null) client.dispatcher().cancelAll();
+        Surface oldSurface = surface;
+        TextureRegistry.SurfaceTextureEntry oldTexture = texture;
+        surface = null;
+        texture = null;
         try {
-            if (old != null) old.release();
+            if (old != null) {
+                try {
+                    if (oldListener != null) old.removeListener(oldListener);
+                    if (oldAnalytics != null) old.removeAnalyticsListener(oldAnalytics);
+                    old.clearVideoSurface();
+                } finally {
+                    old.release();
+                }
+            }
         } finally {
-            if (surface != null) surface.release();
-            if (texture != null) texture.release();
-
-            surface = null;
-            texture = null;
+            try {
+                if (oldSurface != null) oldSurface.release();
+            } finally {
+                if (oldTexture != null) oldTexture.release();
+            }
         }
     }
 
@@ -522,4 +554,3 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         try { release(); } finally { clearPool(); }
     }
 }
-

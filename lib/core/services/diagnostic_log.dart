@@ -182,6 +182,9 @@ enum Metric {
   ramAvailableMiB,
   httpStatus,
   nativeOpenFault,
+  nativeOpenStage,
+  nativeOpenType,
+  geoProbeResult,
 }
 
 enum AppErrorKind {
@@ -227,7 +230,7 @@ class Failure {
   static Failure classify(Object error) {
     final s = error.toString().toLowerCase();
     final m = RegExp(
-      r'\b(?:http(?: error| status)?(?: code)?[: /]+|server returned )([45]\d\d)\b',
+      r'\b(?:http(?: error| status)?(?: code)?[: /]+|server returned )(204|[45]\d\d)\b',
     ).firstMatch(s);
     if (m != null) {
       final code = int.parse(m[1]!);
@@ -534,4 +537,3 @@ class TrafficDelta {
     };
   }
 }
-

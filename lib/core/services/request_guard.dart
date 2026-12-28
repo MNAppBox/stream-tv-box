@@ -8,7 +8,7 @@ class RequestGuard {
 
   static int? status(String message) {
     final match = RegExp(
-      r'\b(?:http(?:/\d+(?:\.\d+)?)?(?: error| status)?(?: code)?[: /]+|server returned )([45]\d\d)\b',
+      r'\b(?:http(?:/\d+(?:\.\d+)?)?(?: error| status)?(?: code)?[: /]+|server returned )(204|[45]\d\d)\b',
       caseSensitive: false,
     ).firstMatch(message);
     if (match != null) return int.tryParse(match[1]!);
@@ -26,12 +26,13 @@ class RequestGuard {
 
   static int delayFor(String message) => switch (status(message)) {
     429 => 60000,
-    401 || 403 || 404 || 410 || 441 => 10000,
+    204 || 401 || 403 || 404 || 410 || 441 => 10000,
     _ => 0,
   };
 
   static String description(String message) => switch (status(message)) {
     401 || 403 => 'Zugriff vom Anbieter abgelehnt · OK nach 10 s',
+    204 => 'Leere Senderantwort · OK nach 10 s',
     404 || 410 => 'Senderquelle nicht verfügbar · OK nach 10 s',
     429 => 'Zu viele Anfragen · Bitte eine Minute warten',
     441 => 'Anbieterfehler (HTTP 441) · OK nach 10 s',

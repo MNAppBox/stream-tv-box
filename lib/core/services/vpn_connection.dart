@@ -41,6 +41,18 @@ extension _VpnConnection on VpnService {
           );
           if (!current()) throw const VpnFailure('Tunnel getrennt');
           final body = reply?['body'];
+          final problem = reply?['error'];
+          final probe = body is String ? 1 : switch (problem) {
+            'DNS' => 2,
+            'Zeitüberschreitung' => 3,
+            'TLS-Fehler' => 4,
+            'Tunnel getrennt' => 5,
+            'Geo-Prüfung belegt' => 6,
+            _ => 7,
+          };
+          DiagnosticLog.instance.add(Event.vpnGeo,
+            tag: uri == VpnNetwork.backup ? Tag.countryIs : Tag.ipInfo,
+            data: {Metric.attempt: _attempts, Metric.geoProbeResult: probe});
           if (body is String) return body;
           throw VpnFailure(
             reply?['error'] as String? ?? 'ungültige Antwort',
@@ -526,4 +538,3 @@ extension _VpnConnection on VpnService {
     }
   }
 }
-

@@ -33,6 +33,8 @@ final class ManifestTiming extends EventListener implements EventListener.Factor
     private long dnsMs = -1, connectMs = -1, tlsMs = -1, headersMs = -1, bodyMs = -1;
     private int stage, result, status, reused = -1, responses;
 
+    synchronized int responseStatus() { return status; }
+
     @Override public synchronized EventListener create(Call call) {
         if (!assigned) {
             assigned = true;
