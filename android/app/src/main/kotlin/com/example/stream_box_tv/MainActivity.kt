@@ -106,7 +106,10 @@ class MainActivity : FlutterActivity() {
                                 .url(if (backup) "https://api.country.is/" else "https://ipinfo.io/json")
                                 .header("Cache-Control", "no-cache").build()
                             val probe = geoClient.newBuilder().socketFactory(network.socketFactory)
-                                .dns { host -> network.getAllByName(host).toList() }
+                                .dns(object : okhttp3.Dns {
+                                    override fun lookup(hostname: String): List<java.net.InetAddress> =
+                                        network.getAllByName(hostname).toList()
+                                })
                                 .build().newCall(request)
                             geoCalls.put(key, probe)?.cancel()
                             try {
