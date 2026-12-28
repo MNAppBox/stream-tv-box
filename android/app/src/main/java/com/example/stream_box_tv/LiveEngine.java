@@ -241,7 +241,9 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         // Only track the first actual manifest call; no extra requests.
         manifestTiming = new ManifestTiming();
         OkHttpDataSource.Factory timedManifest = new OkHttpDataSource.Factory(
-                client.newBuilder().eventListenerFactory(manifestTiming).build())
+                client.newBuilder()
+                        .connectTimeout(4, TimeUnit.SECONDS)
+                        .eventListenerFactory(manifestTiming).build())
                 .setUserAgent("StreamBoxTV/1.5 (Android)");
         HlsDataSourceFactory hls = type -> type == C.DATA_TYPE_MANIFEST
                 ? timedManifest.createDataSource() : http.createDataSource();
@@ -361,7 +363,8 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
                             || cause instanceof CertificateException) return C.TIME_UNSET;
                     if (cause instanceof HttpDataSource.InvalidResponseCodeException) {
                         int code = ((HttpDataSource.InvalidResponseCodeException) cause).responseCode;
-                        if (code == 401 || code == 403 || code == 410 || code == 429 || code == 441) {
+                        if (code == 401 || code == 403 || code == 410 || code == 429 || code == 441
+                                || (code == 404 && info.errorCount >= 2)) {
                             return C.TIME_UNSET;
                         }
                         break;

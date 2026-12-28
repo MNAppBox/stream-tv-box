@@ -274,7 +274,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       await _compatibility();
       return;
     }
-    unawaited(_stop(keepParked: true));
+    final stopped = _stop(keepParked: true);
     final id = _id = ++_next;
     if (!_start.isRunning || _frame) {
       _start
@@ -304,6 +304,8 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       data: {Metric.vpnEnabled: _vpn.vpnRequested ? 1 : 0},
     );
     try {
+      await stopped;
+      if (!_current(id) || _background || !_vpn.ready.value) return;
       await _vpn.verify();
     } catch (_) {
       if (_current(id)) {
@@ -315,7 +317,11 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       }
       return;
     }
-    if (!_current(id) || !_vpn.ready.value) return;
+    if (!_current(id) || _background || !_vpn.ready.value ||
+        _vpn.tunnelId != tunnel ||
+        _smart.desired(_smartSelection) != _vpn.vpnRequested) {
+      return;
+    }
     _deadline = Timer.periodic(const Duration(seconds: 1), (_) {
       if (_current(id) && _waiting && !_paused) {
         unawaited(_recover(id, ''));

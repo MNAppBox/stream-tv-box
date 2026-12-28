@@ -135,6 +135,18 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
     if (_paused) action = LiveAction.stop;
     if (!_paused &&
         !_runtime.rendered &&
+        _smart.compare(
+          _smartSelection,
+          _channel.url,
+          rendered: _frame,
+          beforeMedia: _manifest < 0 && _media < 0,
+          error: problem,
+        )) {
+      await _switchSmart();
+      return;
+    }
+    if (!_paused &&
+        !_runtime.rendered &&
         _vpn.ready.value &&
         !_learnedSource &&
         !_probe.active &&
@@ -148,18 +160,6 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
         )) {
       _diagRecovery(Tag.startupRetry, problem);
       await _open(resume: true);
-      return;
-    }
-    if (!_paused &&
-        !_runtime.rendered &&
-        _smart.compare(
-          _smartSelection,
-          _channel.url,
-          rendered: _frame,
-          beforeMedia: _manifest < 0 && _media < 0,
-          error: problem,
-        )) {
-      await _switchSmart();
       return;
     }
     _AdaptiveScreenState._sourceHistory.failed(
