@@ -84,7 +84,7 @@ class ErrorReportScreen extends StatefulWidget {
 class _ErrorReportScreenState extends State<ErrorReportScreen> {
   final _runtime = DiagnosticRuntime.instance;
   String _report = '';
-  bool _loading = true, _previous = false, _sharing = false;
+  bool _loading = true, _previous = true, _sharing = false;
   @override
   void initState() {
     super.initState();
@@ -141,7 +141,7 @@ class _ErrorReportScreenState extends State<ErrorReportScreen> {
             if (_runtime.previous != null)
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Vorherige Sitzung einbeziehen'),
+                title: const Text('Vorherige Sitzungen einbeziehen'),
                 value: _previous,
                 onChanged: _loading
                     ? null

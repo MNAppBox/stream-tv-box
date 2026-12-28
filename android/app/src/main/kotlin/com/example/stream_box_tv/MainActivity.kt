@@ -34,6 +34,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        val journal = runCatching { DiagnosticJournal.get(this) }.getOrNull()
         live?.dispose()
         live = LiveEngine(this, flutterEngine)
         wireGuard?.close()
@@ -44,6 +45,33 @@ class MainActivity : FlutterActivity() {
             try {
                 when (call.method) {
                     "snapshot" -> result.success(diagnosticSnapshot())
+                    "journalBegin", "journalSave", "journalHistory", "journalDartError" -> {
+                        val method = call.method
+                        val token = call.argument<String>("token")
+                        val revision = call.argument<Number>("revision")?.toLong()
+                        val report = call.argument<String>("report")
+                        val kind = call.argument<String>("kind")
+                        val source = call.argument<String>("source")
+                        val store = requireNotNull(journal)
+                        store.execute {
+                            try {
+                                val reply: Any = when (method) {
+                                    "journalBegin" -> store.begin(
+                                        requireNotNull(token), requireNotNull(revision), requireNotNull(report))
+                                    "journalSave" -> store.save(
+                                        requireNotNull(token), requireNotNull(revision), requireNotNull(report))
+                                    "journalDartError" -> store.noteDartError(
+                                        requireNotNull(token), requireNotNull(kind), source)
+                                    else -> store.history()
+                                }
+                                runOnUiThread { result.success(reply) }
+                            } catch (_: Exception) {
+                                runOnUiThread {
+                                    result.error("JOURNAL", "Lokaler Bericht nicht gespeichert", null)
+                                }
+                            }
+                        }
+                    }
                     "vpnRouteState" -> result.success(vpnRouteState())
                     "vpnGeoBound" -> {
                         val handle = requireNotNull(call.argument<String>("network"))

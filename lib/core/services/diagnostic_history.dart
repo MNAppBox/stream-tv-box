@@ -1,0 +1,75 @@
+/// Report export is bounded separately from the five on-disk sessions.
+/// Keep the headings (including exit reasons) and latest events of each.
+const diagnosticExportLimit = 200000;
+const _timeline = '\nZEITVERLAUF';
+
+String composeDiagnosticReport(
+  String current,
+  List<String> previous, {
+  required bool persisted,
+}) {
+  final state = persisted
+      ? 'Journal: lokal gespeichert'
+      : 'Journal: Speicherung nicht bestätigt (aktueller Bericht nur im Speicher)';
+  final sections = previous.take(4).toList();
+  final summary = StringBuffer(state);
+  for (var i = 0; i < sections.length; i++) {
+    final lines = sections[i].split('\n').take(3);
+    for (final line in lines) {
+      if (line.startsWith('Beendigungsgrund:') ||
+          line.startsWith('Java/Kotlin:') ||
+          line.startsWith('Dart/Flutter Fehlerhinweis')) {
+        summary.write(
+          '\nSitzung -${i + 1}: ${line.length > 500 ? line.substring(0, 500) : line}',
+        );
+      }
+    }
+  }
+  final report = _clip(current, 110000);
+  final firstLine = report.indexOf('\n');
+  final prefix = firstLine < 0
+      ? '$report\n$summary'
+      : '${report.substring(0, firstLine)}\n$summary${report.substring(firstLine)}';
+  if (sections.isEmpty) return prefix;
+  final budget = diagnosticExportLimit - prefix.length - 200;
+  if (budget <= 0) return prefix;
+  final result = StringBuffer(prefix);
+  // Allocate fairly, reusing spare capacity from short sessions.
+  var remaining = budget;
+  for (var i = 0; i < sections.length; i++) {
+    final available = remaining ~/ (sections.length - i);
+    final part = _clip(sections[i], available);
+    result.write('\n\n--- VORHERIGE SITZUNG ${i + 1} ---\n$part');
+    remaining -= part.length;
+  }
+  return result.toString();
+}
+
+String _clip(String text, int limit) {
+  if (limit <= 0) return '';
+  if (text.length <= limit) return text;
+  const notice = '\n[Ältere Detailzeilen für Export gekürzt]\n';
+  if (limit <= notice.length + 2) return text.substring(0, limit);
+  final timeline = text.indexOf(_timeline);
+  final headBudget = (limit - notice.length) ~/ 2;
+  final headEnd = timeline >= 0 && timeline < headBudget
+      ? timeline
+      : text.lastIndexOf('\n', headBudget);
+  final head = text.substring(0, headEnd > 0 ? headEnd : headBudget);
+  final tailStart = text.length - (limit - head.length - notice.length);
+  final nextLine = text.indexOf('\n', tailStart);
+  final tail = nextLine < 0
+      ? text.substring(tailStart)
+      : text.substring(nextLine + 1);
+  return '$head$notice$tail';
+}
+
+/// Only source locations in our own Dart package, never arbitrary stack text.
+String? diagnosticDartFrame(StackTrace? stack) {
+  if (stack == null) return null;
+  final match = RegExp(
+    r'\(package:stream_box_tv/([a-zA-Z0-9_/]{1,160}\.dart):(\d{1,7}):\d{1,7}\)',
+  ).firstMatch(stack.toString());
+  if (match == null) return null;
+  return '${match[1]}:${match[2]}';
+}

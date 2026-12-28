@@ -79,6 +79,7 @@ enum Tag {
   unknown,
   android,
   flutter,
+  dart,
   vpnBook,
   vpnGate,
   de20Tcp,
@@ -182,6 +183,21 @@ enum Metric {
   httpStatus,
 }
 
+enum AppErrorKind {
+  state,
+  argument,
+  range,
+  type,
+  assertion,
+  format,
+  timeout,
+  platform,
+  missingPlugin,
+  unsupported,
+  flutter,
+  other,
+}
+
 enum Fault {
   unknown,
   http,
@@ -274,6 +290,9 @@ class DiagnosticLog {
   int get now => _clock?.call() ?? _watch.elapsedMilliseconds;
   int get revision => _revision;
 
+  /// Single process-runtime listener; never allowed to break playback.
+  void Function(Event)? onRecorded;
+
   static int? counter(String? s) =>
       s != null && RegExp(r'^\d{1,15}$').hasMatch(s) ? int.tryParse(s) : null;
   static Tag stage(String s) => switch (s) {
@@ -331,6 +350,8 @@ class DiagnosticLog {
     Tag? tag,
     Failure? failure,
     Map<Metric, num?> data = const {},
+    AppErrorKind? appErrorKind,
+    String? appFrame,
   }) {
     final time = now;
     final values = <Metric, num>{};
@@ -402,6 +423,12 @@ class DiagnosticLog {
       event.name,
       if (tag != null) tag.name,
       if (failure != null) 'error=${failure.kind.name}',
+      if (event == Event.appError && appErrorKind != null)
+        'exception=${appErrorKind.name}',
+      if (event == Event.appError &&
+          appFrame != null &&
+          RegExp(r'^[a-zA-Z0-9_/]{1,160}\.dart:\d{1,7}$').hasMatch(appFrame))
+        'source=$appFrame',
       for (final e in values.entries)
         '${e.key.name}=${e.value is int ? e.value : e.value.toStringAsFixed(2)}',
     ].join(' | ');
@@ -413,6 +440,11 @@ class DiagnosticLog {
     _lines.addLast(line);
     _chars += line.length;
     _revision++;
+    try {
+      onRecorded?.call(event);
+    } catch (_) {
+      // Diagnostics must not cause another application error.
+    }
   }
 
   String _summary(String title, List<int>? list) {

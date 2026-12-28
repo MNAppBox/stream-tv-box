@@ -1,76 +1,195 @@
 import 'dart:async';
+import 'dart:math';
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'diagnostic_history.dart';
 import 'diagnostic_log.dart';
 
 class DiagnosticRuntime with WidgetsBindingObserver {
   DiagnosticRuntime._();
   static final instance = DiagnosticRuntime._();
   static const channel = MethodChannel('stream_box_tv/diagnostics');
-  static const _key = 'diagnostics.session.35';
+  static const _legacyKey = 'diagnostics.session.35';
   final log = DiagnosticLog.instance;
   final _traffic = TrafficDelta();
   Timer? _timer;
-  SharedPreferences? _prefs;
-  String? previous;
-  bool _started = false, _sampling = false, _saving = false;
-  int _lastSave = -30000;
+  Timer? _scheduled;
+  Future<void>? _pending, _historyRead;
+  List<String> _history = const [];
+  String? _legacy;
+  late final String _token;
+  bool _started = false, _sampling = false, _opened = false;
+  bool _urgent = false, _writeFailed = false;
+  bool _background = false, _errorWriting = false;
+  int _savedRevision = -1;
+
+  String? get previous => _history.isNotEmpty ? _history.first : _legacy;
+
   void start() {
     if (_started) return;
     _started = true;
+    final random = Random.secure();
+    _token = List.generate(
+      16,
+      (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ).join();
+    log.onRecorded = _recorded;
     log.add(Event.appStart);
     final handler = FlutterError.onError;
     FlutterError.onError = (details) {
-      log.add(
-        Event.appError,
-        tag: Tag.flutter,
-        failure: Failure.classify(details.exception),
-      );
+      _error(details.exception, details.stack, Tag.flutter);
       handler?.call(details);
     };
     final onError = PlatformDispatcher.instance.onError;
     PlatformDispatcher.instance.onError = (error, stack) {
-      log.add(Event.appError, failure: Failure.classify(error));
+      _error(error, stack, Tag.dart);
       return onError?.call(error, stack) ?? false;
     };
     WidgetsBinding.instance.addObserver(this);
-    unawaited(_restore());
+    unawaited(_restoreLegacy());
+    unawaited(checkpoint(force: true));
     unawaited(sample());
     _arm();
   }
 
-  Future<void> _restore() async {
+  void _error(Object error, StackTrace? stack, Tag tag) {
+    try {
+      final kind = switch (error) {
+        RangeError() => AppErrorKind.range,
+        ArgumentError() => AppErrorKind.argument,
+        StateError() => AppErrorKind.state,
+        TypeError() => AppErrorKind.type,
+        AssertionError() => AppErrorKind.assertion,
+        FormatException() => AppErrorKind.format,
+        TimeoutException() => AppErrorKind.timeout,
+        PlatformException() => AppErrorKind.platform,
+        MissingPluginException() => AppErrorKind.missingPlugin,
+        UnsupportedError() => AppErrorKind.unsupported,
+        FlutterError() => AppErrorKind.flutter,
+        _ => AppErrorKind.other,
+      };
+      // Never retain an exception message or a raw stack trace.
+      final frame = diagnosticDartFrame(stack);
+      log.add(
+        Event.appError,
+        tag: tag,
+        failure: const Failure(Fault.unknown),
+        appErrorKind: kind,
+        appFrame: frame,
+      );
+      // Send a small error marker immediately, independently of a full snapshot.
+      if (_opened && !_errorWriting) {
+        _errorWriting = true;
+        unawaited(_noteError(kind, frame));
+      }
+      unawaited(checkpoint(force: true));
+    } catch (_) {
+      // Preserve the original Flutter / platform error handler in all cases.
+    }
+  }
+
+  Future<void> _noteError(AppErrorKind kind, String? frame) async {
+    try {
+      await channel.invokeMethod<bool>('journalDartError', {
+        'token': _token,
+        'kind': kind.name,
+        'source': frame,
+      });
+    } catch (_) {
+    } finally {
+      _errorWriting = false;
+    }
+  }
+
+  Future<void> _restoreLegacy() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final old = prefs.getString(_key);
+      final old = prefs.getString(_legacyKey);
       if (old != null &&
           old.length <= 110000 &&
-          old.startsWith('Stream Box TV – Hilfe & Fehlerbericht'))
-        previous = old;
-      _prefs = prefs;
+          old.startsWith('Stream Box TV – Hilfe & Fehlerbericht')) {
+        _legacy = 'Beendigungsgrund: unbekannt (Bericht vor Build 63)\n$old';
+      }
     } catch (_) {}
   }
 
   void _arm() {
     _timer?.cancel();
-    _timer = Timer.periodic(const Duration(seconds: 10), (_) async {
-      await sample();
-      await checkpoint();
+    _timer = Timer.periodic(const Duration(seconds: 10), (_) {
+      unawaited(sample());
+      unawaited(checkpoint());
+    });
+  }
+
+  static const _critical = {
+    Event.appStart,
+    Event.appError,
+    Event.appReady,
+    Event.foreground,
+    Event.background,
+    Event.vpnMode,
+    Event.vpnRun,
+    Event.vpnAttempt,
+    Event.vpnStage,
+    Event.vpnHandshake,
+    Event.vpnGeoCheck,
+    Event.vpnReady,
+    Event.vpnFailure,
+    Event.vpnDisconnect,
+    Event.directReady,
+    Event.channelSelect,
+    Event.channelZap,
+    Event.playerOpen,
+    Event.playerFailure,
+    Event.playerIssue,
+    Event.firstPlaying,
+    Event.recovery,
+    Event.networkLost,
+    Event.smartComparison,
+  };
+
+  void _recorded(Event event) {
+    if (_critical.contains(event)) {
+      _urgent = true;
+      if (_pending != null) return;
+      if (_writeFailed &&
+          event != Event.appError &&
+          event != Event.background) {
+        if (!_background) _schedule();
+        return;
+      }
+      _scheduled?.cancel();
+      // Coalesce bursts but never postpone an already urgent checkpoint.
+      _scheduled = null;
+      unawaited(checkpoint(force: true));
+    } else {
+      _schedule();
+    }
+  }
+
+  void _schedule() {
+    if (_scheduled != null || _pending != null) return;
+    // Ordinary playback and traffic events share a two-second checkpoint.
+    _scheduled = Timer(Duration(seconds: _writeFailed ? 10 : 2), () {
+      _scheduled = null;
+      unawaited(checkpoint());
     });
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      _background = false;
       log.add(Event.foreground);
       _arm();
       unawaited(sample());
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
+      _background = true;
       _timer?.cancel();
       log.add(Event.background);
       unawaited(checkpoint(force: true));
@@ -115,26 +234,99 @@ class DiagnosticRuntime with WidgetsBindingObserver {
     }
   }
 
-  Future<void> checkpoint({bool force = false}) async {
-    if (_saving || _prefs == null || (!force && log.now - _lastSave < 30000))
-      return;
-    _saving = true;
+  Future<void> checkpoint({bool force = false}) {
+    if (_pending != null) {
+      if (force) _urgent = true;
+      return _pending!;
+    }
+    if (_opened && log.revision == _savedRevision) {
+      return Future.value();
+    }
+    _scheduled?.cancel();
+    _scheduled = null;
+    // Only one snapshot in flight. No queue of full reports during rapid zapping.
+    final operation = Future<void>.microtask(_write);
+    _pending = operation;
+    return operation;
+  }
+
+  Future<void> _write() async {
     try {
-      await _prefs!.setString(_key, log.report());
-      _lastSave = log.now;
+      _urgent = false;
+      final revision = log.revision;
+      final args = {
+        'token': _token,
+        'revision': revision,
+        'report': log.report(),
+      };
+      if (!_opened) {
+        final history = await channel.invokeListMethod<String>(
+          'journalBegin',
+          args,
+        );
+        if (history == null) throw StateError('journal unavailable');
+        _history = history.take(4).toList();
+        _opened = true;
+      } else {
+        final saved = await channel.invokeMethod<bool>('journalSave', args);
+        if (saved != true) throw StateError('journal not saved');
+      }
+      _savedRevision = revision;
+      _writeFailed = false;
     } catch (_) {
+      _writeFailed = true;
     } finally {
-      _saving = false;
+      _pending = null;
+      if (_savedRevision != log.revision && !(_writeFailed && _background)) {
+        // Retry transient disk/bridge failures without a tight retry loop.
+        if (_urgent && !_writeFailed) {
+          unawaited(checkpoint(force: true));
+        } else {
+          _schedule();
+        }
+      }
     }
   }
 
-  Future<String> report({bool includePrevious = false}) async {
+  Future<void> _refreshHistory() {
+    if (_historyRead != null) return _historyRead!;
+    if (!_opened || _pending != null) return Future.value();
+    final operation = Future<void>.microtask(() async {
+      try {
+        final history = await channel.invokeListMethod<String>(
+          'journalHistory',
+        );
+        if (history != null) _history = history.take(4).toList();
+      } catch (_) {
+        // Keep the already loaded history on an unavailable bridge.
+      } finally {
+        _historyRead = null;
+      }
+    });
+    _historyRead = operation;
+    return operation;
+  }
+
+  Future<String> report({bool includePrevious = true}) async {
     await sample();
-    await checkpoint(force: true);
-    final old = previous;
-    return includePrevious && old != null
-        ? '${log.report()}\n\n--- VORHERIGE SITZUNG ---\n$old'
-        : log.report();
+    try {
+      await checkpoint(force: true).timeout(const Duration(seconds: 3));
+    } catch (_) {}
+    if (includePrevious) {
+      // Android can publish exit records after the next process has started.
+      try {
+        await _refreshHistory().timeout(const Duration(seconds: 1));
+      } catch (_) {}
+    }
+    // Do not block opening/copying the report if the writer is stalled.
+    final old = includePrevious
+        ? (_history.isNotEmpty ? _history : [if (_legacy != null) _legacy!])
+        : const <String>[];
+    return composeDiagnosticReport(
+      log.report(),
+      old,
+      persisted: _opened && !_writeFailed && _savedRevision == log.revision,
+    );
   }
 
   Future<void> share(String report) =>
