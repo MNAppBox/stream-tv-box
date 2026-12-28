@@ -75,7 +75,7 @@ class VpnService {
   final message = ValueNotifier('VPN wird vorbereitet …');
   bool _busy = false, _enabled = true, _initialized = false;
   Timer? _timer;
-  final _geoCooldown = <String, int>{};
+  final _geoCooldown = GeoCandidateCooldown();
   bool get _foreground => WidgetsBinding.instance.lifecycleState == null ||
       WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
   final _retryWindow = VpnRetryWindow();

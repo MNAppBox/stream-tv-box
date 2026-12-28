@@ -97,6 +97,11 @@ class VpnNetwork {
   static final feed = Uri.https('www.vpngate.net', '/api/iphone/');
   static final location = Uri.https('ipinfo.io', '/json');
 
+  // The native call limit is 3600 ms. Launch the hedge early enough to
+  // give both calls that window inside the shared 4500 ms deadline.
+  static const geoHedge = Duration(milliseconds: 600);
+  static const geoDeadline = Duration(milliseconds: 4500);
+
   static final backup = Uri.https('api.country.is', '/');
 
   static Uri redirect(Uri current, String? target) {
@@ -132,8 +137,8 @@ class VpnNetwork {
       return await firstCountry(
         () => boundRequest?.call(location) ??
             _once(location, active: active, scope: scope),
-        delay: const Duration(milliseconds: 1800),
-        deadline: const Duration(milliseconds: 4500),
+        delay: geoHedge,
+        deadline: geoDeadline,
         fallback: () => boundRequest?.call(backup) ??
             _once(backup, active: active, scope: scope),
         onProvider: onProvider,

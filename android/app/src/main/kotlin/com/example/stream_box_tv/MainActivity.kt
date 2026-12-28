@@ -106,6 +106,7 @@ class MainActivity : FlutterActivity() {
                                 .url(if (backup) "https://api.country.is/" else "https://ipinfo.io/json")
                                 .header("Cache-Control", "no-cache").build()
                             val phase = java.util.concurrent.atomic.AtomicInteger(1)
+                            val httpStatus = java.util.concurrent.atomic.AtomicInteger(0)
                             val startedAt = android.os.SystemClock.elapsedRealtime()
                             val listener = object : okhttp3.EventListener() {
                                 override fun dnsStart(call: okhttp3.Call, domainName: String) {
@@ -121,6 +122,7 @@ class MainActivity : FlutterActivity() {
                                     phase.set(6)
                                 }
                                 override fun responseHeadersEnd(call: okhttp3.Call, response: okhttp3.Response) {
+                                    httpStatus.set(response.code)
                                     phase.set(7)
                                 }
                                 override fun responseBodyStart(call: okhttp3.Call) { phase.set(8) }
@@ -138,6 +140,7 @@ class MainActivity : FlutterActivity() {
                                     val reply = boundGeo(probe)
                                     val timing = mapOf(
                                         "geoHttpStage" to phase.get(),
+                                        "geoHttpStatus" to httpStatus.get(),
                                         "geoProbeMs" to android.os.SystemClock.elapsedRealtime() - startedAt
                                     )
                                     runOnUiThread {

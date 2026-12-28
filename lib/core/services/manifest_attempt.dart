@@ -61,6 +61,15 @@ class ManifestAttempt {
     _observedAt = now;
   }
 
+  /// Failed connection attempt with explicit zero response headers.
+  /// This is not a terminal Media3 error; the existing watchdog still owns
+  /// its full startup window, including subsequent address/load attempts.
+  bool get tcpFailureWithoutResponse =>
+      _values['httpStage'] == 3 &&
+      _values['httpResult'] == 2 &&
+      _values['httpResponses'] == 0 &&
+      (_values['httpStatus'] ?? 0) == 0;
+
   /// Never extend a refusal, a silent transport, or an expired request.
   /// Only actual response progress or a previously slow successful exact
   /// source waiting for headers can use the 8..12 second window.

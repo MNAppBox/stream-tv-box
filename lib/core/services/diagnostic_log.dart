@@ -58,6 +58,7 @@ enum Event {
   smartConfirmed,
   vpnAttemptDeferred,
   vpnRetryDeferred,
+  startupRetrySuppressed,
 }
 
 enum Tag {
@@ -194,6 +195,7 @@ enum Metric {
   nativeOriginTunnel,
   recoveryReason,
   geoHttpStage,
+  geoHttpStatus,
 }
 
 enum AppErrorKind {
@@ -449,7 +451,8 @@ class DiagnosticLog {
     ].join(' | ');
     if (event == Event.playerIssue || event == Event.appError ||
         event == Event.vpnFailure || event == Event.playerFailure ||
-        event == Event.vpnAttemptDeferred) {
+        event == Event.vpnAttemptDeferred ||
+        event == Event.startupRetrySuppressed) {
       while (_critical.isNotEmpty &&
           (_critical.length >= 160 || _criticalChars + line.length > 24000)) {
         _criticalChars -= _critical.removeFirst().length;
@@ -509,7 +512,7 @@ class DiagnosticLog {
         'Headerzeit ist kein reiner Serverwert. Fehlende Phasen sind unbekannt.',
     'VPN-Routenprüfung: vpnRoutePhase=1 vor Länderprüfung, 2 nach Trennen; '
         'vpnTransport=1 VPN, 0 direkt; privateDnsActive und privateDnsStrict basieren auf Android-LinkProperties. '
-        'geoResult=1 DE, 2 nicht DE, 3 keine gültige Antwort, 4 Route gewechselt, 5 lokale Geo-Prüfung belegt. vpnAttemptDeferred=kein Zeitfenster für einen weiteren Versuch; vpnRetryDeferred=automatische Wiederholung verzögert; geoHttpStage wie httpStage. Fehlende Werte sind unbekannt.',
+        'geoResult=1 DE, 2 nicht DE, 3 keine gültige Antwort, 4 Route gewechselt, 5 lokale Geo-Prüfung belegt. vpnAttemptDeferred=Versuchslimit erreicht; vpnRetryDeferred=automatische Wiederholung verzögert; geoHttpStage wie httpStage; geoHttpStatus=HTTP-Code; geoProbeResult=9 HTTP-Fehler. Fehlende Werte sind unbekannt.',
     'Ältere Detailzeilen verworfen: $_dropped',
     'Zähler: ${_counts.entries.map((e) => "${e.key.name}=${e.value}").join(", ")}',
     'Player: playerState=3 bereit, playIntent=1 Wiedergabe angefordert, '

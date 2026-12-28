@@ -100,6 +100,7 @@ class SmartSelection {
   SmartPreference _preference;
   SmartPreference get preference => _preference;
   bool _trial = false;
+  bool _directTcpFailure = false;
   bool _directRetry = false;
   bool _learned = false;
 
@@ -138,6 +139,24 @@ class SmartSelection {
     return false;
   }
 
+  void noteDirectTcpComparison(bool failed) {
+    if (_trial) _directTcpFailure = failed;
+  }
+
+  bool skipDuplicateVpnRetry({
+    required SmartMode mode,
+    required String source,
+    required bool vpn,
+    required bool tcpFailure,
+  }) =>
+      mode == SmartMode.automatic &&
+      source == url &&
+      vpn &&
+      _trial &&
+      !_learned &&
+      _directTcpFailure &&
+      tcpFailure;
+
   static bool _eligible(String error, bool beforeMedia) {
     if (RequestGuard.status(error) == 403) return true;
     return beforeMedia && (error == 'Netzwerk' || error.isEmpty);
@@ -159,6 +178,6 @@ class SmartSelection {
   }
 
   void resetComparison() {
-    _trial = _directRetry = _learned = false;
+    _trial = _directRetry = _learned = _directTcpFailure = false;
   }
 }

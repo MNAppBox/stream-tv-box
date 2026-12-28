@@ -152,9 +152,23 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
           beforeMedia: _manifest < 0 && _media < 0,
           error: problem,
         )) {
+      if (!_vpn.vpnRequested) {
+        _smartSelection.noteDirectTcpComparison(
+          _manifestAttempt.tcpFailureWithoutResponse &&
+              _manifest < 0 && _media < 0,
+        );
+      }
       await _switchSmart();
       return;
     }
+    final duplicateTcpRetry = _smartSelection.skipDuplicateVpnRetry(
+      mode: _smart.mode.value,
+      source: _channel.url,
+      vpn: _vpn.vpnRequested,
+      tcpFailure: _manifestAttempt.tcpFailureWithoutResponse &&
+          _manifest < 0 && _media < 0 &&
+          (problem.isEmpty || problem == 'Netzwerk'),
+    );
     if (!_paused &&
         !_runtime.rendered &&
         _vpn.ready.value &&
@@ -168,9 +182,13 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
           waitingMs: _stall.elapsedMilliseconds,
           changedRoute: _changed,
         )) {
-      _diagRecovery(Tag.startupRetry, problem);
-      await _open(resume: true);
-      return;
+      if (duplicateTcpRetry) {
+        _diag(Event.startupRetrySuppressed, tag: Tag.startupRetry);
+      } else {
+        _diagRecovery(Tag.startupRetry, problem);
+        await _open(resume: true);
+        return;
+      }
     }
     _AdaptiveScreenState._sourceHistory.failed(
       _vpn.tunnelId,

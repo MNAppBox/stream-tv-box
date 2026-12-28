@@ -131,22 +131,65 @@ class VpnRouteBarrier {
 /// Separate attempt admission from the lifetime of an admitted tunnel.
 class VpnAttemptBudget {
   static const handshakeMs = 12000;
-  static const fallbackAdmissionMs = 3000;
   static const maxAttempts = 2;
-  int? _firstAt;
+  int? _lastAt;
   int _count = 0;
+  bool _active = false;
 
-  bool allows(int now) {
-    final first = _firstAt;
-    return _count < maxAttempts &&
-        (first == null || (now >= first && now - first <= fallbackAdmissionMs));
-  }
+  bool allows(int now) =>
+      !_active && _count < maxAttempts && now >= (_lastAt ?? 0);
 
   bool start(int now) {
     if (!allows(now)) return false;
-    _firstAt ??= now;
+    _lastAt = now;
     _count++;
+    _active = true;
     return true;
+  }
+
+  /// Call only after the actual native stop and Android route barrier.
+  void stopped(int now) {
+    if (!_active || now < (_lastAt ?? 0)) return;
+    _active = false;
+    _lastAt = now;
+  }
+}
+
+/// Session-only demotion. An inconclusive country-service lookup is not
+/// durable evidence that the tunnel is bad. Never discard the last route.
+class GeoCandidateCooldown {
+  static const durationMs = 60000;
+  static const capacity = 64;
+  final _until = <String, int>{};
+
+  void failed(String label, int now) {
+    _until.removeWhere((_, until) => until <= now);
+    _until.remove(label);
+    if (_until.length >= capacity) _until.remove(_until.keys.first);
+    _until[label] = now + durationMs;
+  }
+
+  void verified(String label) => _until.remove(label);
+
+  List<String> order(List<String> labels, int now) {
+    _until.removeWhere((_, until) => until <= now);
+    return [
+      for (final label in labels)
+        if (!_until.containsKey(label)) label,
+      for (final label in labels)
+        if (_until.containsKey(label)) label,
+    ];
+  }
+
+  /// Prefer a different known VPNBook host before repeating its protocol.
+  static List<String> alternate(List<String> labels, String previous) {
+    String host(String label) => label.split(' / ').first;
+    return [
+      for (final label in labels)
+        if (host(label) != host(previous)) label,
+      for (final label in labels)
+        if (host(label) == host(previous) && label != previous) label,
+    ];
   }
 }
 

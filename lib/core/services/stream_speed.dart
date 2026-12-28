@@ -341,9 +341,7 @@ class RouteMemory {
       !detail.contains('Geo-Prüfung abgebrochen') &&
       (detail.startsWith('V05') ||
           (detail.startsWith('L01') &&
-              !detail.contains('HTTP 429') &&
-              !detail.contains('HTTP 5') &&
-              !detail.contains('HTTP 4')));
+              RegExp(r'Standort [A-Z]{2} statt DE').hasMatch(detail)));
 
   List<String> rank(List<String> labels, String? last, int now) {
     final list = StreamSpeed.order(labels, last);

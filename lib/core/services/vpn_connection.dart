@@ -62,6 +62,7 @@ extension _VpnConnection on VpnService {
           final body = reply?['body'];
           final problem = reply?['error'];
           if (problem == 'Geo-Prüfung belegt') busy = true;
+          final status = reply?['geoHttpStatus'] as int?;
           final probe = body is String ? 1 : switch (problem) {
             'DNS' => 2,
             'Zeitüberschreitung' => 3,
@@ -69,7 +70,7 @@ extension _VpnConnection on VpnService {
             'Tunnel getrennt' => 5,
             'Geo-Prüfung belegt' => 6,
             'Geo-Prüfung abgebrochen' => 8,
-            _ => 7,
+            _ => status != null && status >= 100 && status != 200 ? 9 : 7,
           };
           DiagnosticLog.instance.add(
             Event.vpnGeo,
@@ -78,6 +79,7 @@ extension _VpnConnection on VpnService {
               Metric.attempt: attempt,
               Metric.geoProbeResult: probe,
               Metric.geoHttpStage: reply?['geoHttpStage'] as int?,
+              Metric.geoHttpStatus: status != null && status > 0 ? status : null,
               Metric.durationMs: reply?['geoProbeMs'] as int?,
             },
           );
@@ -305,6 +307,7 @@ extension _VpnConnection on VpnService {
       },
     );
     _retryWindow.clear();
+    _geoCooldown.verified(server.label);
     _memory.verified(server.label, _now);
     unawaited(_save());
     _last = server.label;
@@ -430,13 +433,9 @@ extension _VpnConnection on VpnService {
       sources.bookStatus = '';
       sources.gateStatus = '';
       var providerIndex = 0;
-      var geoTimeouts = 0;
       final budget = VpnAttemptBudget();
       providers: for (final fetch in [sources.book, sources.gate]) {
-        // A repeated failure of both country endpoints is unlikely to
-        // improve by spending another 30 seconds downloading public profiles.
-        if (!budget.allows(_clock.elapsedMilliseconds) ||
-            (providerIndex > 0 && geoTimeouts > 0)) break;
+        if (!budget.allows(_clock.elapsedMilliseconds)) break;
         final watch = Stopwatch()..start();
         final tag = providerIndex++ == 0 ? Tag.vpnBook : Tag.vpnGate;
         final group = await _intent.untilChanged(fetch());
@@ -482,11 +481,11 @@ extension _VpnConnection on VpnService {
           );
         }
         DeServer lookup(String id) => group.firstWhere((s) => s.label == id);
-        final pending = labels.map(lookup).toList();
-        _geoCooldown.removeWhere((_, until) => until <= _clock.elapsedMilliseconds);
-        if (!rotate) {
-          pending.removeWhere((s) => _geoCooldown.containsKey(s.label));
-        }
+        final pending = (rotate
+                ? labels
+                : _geoCooldown.order(labels, _clock.elapsedMilliseconds))
+            .map(lookup)
+            .toList();
         var refreshedLogin = false;
         while (pending.isNotEmpty) {
           _guardVpn(revision);
@@ -527,9 +526,10 @@ extension _VpnConnection on VpnService {
             );
             failures[server.source] =
                 '${server.source} · ${server.label} · $why';
-            if (why.startsWith('L01') && why.contains('Zeitüberschreitung')) {
-              geoTimeouts++;
-              _geoCooldown[server.label] = _clock.elapsedMilliseconds + 30000;
+            if (why.startsWith('L01') &&
+                !why.contains('Geo-Prüfung belegt') &&
+                !why.contains('Tunnel getrennt')) {
+              _geoCooldown.failed(server.label, _clock.elapsedMilliseconds);
             }
             badLogin = server.user != null && why.contains('auth_failed');
             final failed = '${server.label} · $why';
@@ -546,6 +546,7 @@ extension _VpnConnection on VpnService {
           step = 'V02 · Trennen';
           await _stop();
           _guardVpn(revision);
+          budget.stopped(_clock.elapsedMilliseconds);
           if (!budget.allows(_clock.elapsedMilliseconds)) {
             log.add(Event.vpnAttemptDeferred,
               data: {Metric.attempt: _attempts + 1,
@@ -569,6 +570,13 @@ extension _VpnConnection on VpnService {
             }
             break;
           }
+          final alternatives = GeoCandidateCooldown.alternate(
+            pending.map((s) => s.label).toList(),
+            server.label,
+          );
+          pending
+            ..clear()
+            ..addAll(alternatives.map(lookup));
         }
         message.value = 'Weitere DE-Server werden gesucht …';
       }

@@ -1,19 +1,67 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stream_box_tv/core/services/tunnel_wait.dart';
 import 'package:stream_box_tv/core/services/vpn_lifecycle.dart';
+import 'package:stream_box_tv/core/services/vpn_network.dart';
 
 void main() {
-  test('build 70: do not launch fallback after 9 seconds of authentication', () {
-    final budget = VpnAttemptBudget();
-    expect(budget.start(313634), isTrue);
-    expect(budget.start(322795), isFalse);
+  test('build 72: slow failed attempt still admits an independent fallback', () {
+    for (final stoppedAt in [8173, 13661]) {
+      final budget = VpnAttemptBudget();
+      expect(budget.start(0), isTrue);
+      expect(budget.start(stoppedAt), isFalse);
+      budget.stopped(stoppedAt);
+      expect(budget.start(stoppedAt), isTrue);
+      budget.stopped(stoppedAt + 15000);
+      expect(budget.start(stoppedAt + 15000), isFalse);
+    }
   });
 
-  test('quick failure permits exactly one full fallback', () {
+  test('quick failure permits exactly one full fallback after stop', () {
     final budget = VpnAttemptBudget();
     expect(budget.start(50000), isTrue);
+    expect(budget.allows(53000), isFalse);
+    budget.stopped(53000);
     expect(budget.start(53000), isTrue);
     expect(budget.start(53001), isFalse);
+    budget.stopped(65000);
+    expect(budget.start(65000), isFalse);
+  });
+
+  test('stale stop or clock rollback cannot admit another attempt', () {
+    final budget = VpnAttemptBudget();
+    expect(budget.start(100), isTrue);
+    budget.stopped(99);
+    expect(budget.start(1000), isFalse);
+    budget.stopped(1000);
+    expect(budget.start(999), isFalse);
+    expect(budget.start(1000), isTrue);
+  });
+
+  test('geo demotion is temporary, bounded and never removes candidates', () {
+    const a = 'DE220 / 443', b = 'DE20 / 443';
+    final cooldown = GeoCandidateCooldown()..failed(a, 1000);
+    expect(cooldown.order([a, b], 1001), [b, a]);
+    expect(cooldown.order([a], 1001), [a]);
+    cooldown.failed(b, 1002);
+    expect(cooldown.order([a, b], 1003), [a, b]);
+    cooldown.verified(b);
+    expect(cooldown.order([a, b], 1004), [b, a]);
+    expect(cooldown.order([a, b], 61000), [a, b]);
+    for (var i = 0; i < 65; i++) {
+      cooldown.failed('route$i', 62000);
+    }
+    expect(cooldown.order(['route64', 'route0'], 62001),
+        ['route0', 'route64']);
+  });
+
+  test('fallback prefers different host and excludes exact former route', () {
+    expect(
+      GeoCandidateCooldown.alternate(
+        ['DE220 / 25000', 'DE20 / 443', 'DE220 / 443'],
+        'DE220 / 443',
+      ),
+      ['DE20 / 443', 'DE220 / 25000'],
+    );
   });
 
   test('preparation does not consume the first handshake window', () {
@@ -38,6 +86,11 @@ void main() {
         TunnelWaitAction.wait);
     expect(wait.observe(elapsedMs: 12000, stage: 'routes', connected: false),
         TunnelWaitAction.timeout);
+  });
+
+  test('geo hedge fits two native 3600 ms windows inside group deadline', () {
+    expect(VpnNetwork.geoHedge.inMilliseconds + 3600,
+        lessThan(VpnNetwork.geoDeadline.inMilliseconds));
   });
 
   test('retry window survives repeated automatic selection requests', () {
