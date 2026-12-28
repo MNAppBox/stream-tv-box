@@ -116,7 +116,15 @@ extension _VpnMode on VpnService {
         if (_isDisconnected) {
           network = await _readDirectNetwork();
           if (!current()) return;
-          if (network != null && _isDisconnected) break;
+          if (network != null && _isDisconnected) {
+            // Require a second stable, validated direct snapshot only on
+            // route transitions, never on ordinary channel changes.
+            await Future<void>.delayed(const Duration(milliseconds: 200));
+            if (!current()) return;
+            final confirmed = await _readDirectNetwork();
+            if (!current()) return;
+            if (confirmed == network && _isDisconnected) break;
+          }
           network = null;
         }
         await Future<void>.delayed(const Duration(milliseconds: 200));

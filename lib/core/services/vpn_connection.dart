@@ -33,6 +33,20 @@ extension _VpnConnection on VpnService {
     try {
       final code = await VpnNetwork.locate(
         preferBackup: _routeQuality.preferBackupGeo(_now),
+        boundRequest: (uri) async {
+          if (!current()) throw const VpnFailure('Tunnel getrennt');
+          final reply = await VpnService._routeBridge.invokeMapMethod<String, Object?>(
+            'vpnGeoBound',
+            {'network': route.network, 'backup': uri == VpnNetwork.backup},
+          );
+          if (!current()) throw const VpnFailure('Tunnel getrennt');
+          final body = reply?['body'];
+          if (body is String) return body;
+          throw VpnFailure(
+            reply?['error'] as String? ?? 'ungültige Antwort',
+            transient: true,
+          );
+        },
         onProvider: (name) => provider = name,
         scope: _requestScope,
       );
@@ -346,7 +360,11 @@ extension _VpnConnection on VpnService {
       sources.bookStatus = '';
       sources.gateStatus = '';
       var providerIndex = 0;
+      var geoTimeouts = 0;
       for (final fetch in [sources.book, sources.gate]) {
+        // A repeated failure of both country endpoints is unlikely to
+        // improve by spending another 30 seconds downloading public profiles.
+        if (providerIndex > 0 && geoTimeouts >= 3) break;
         final watch = Stopwatch()..start();
         final tag = providerIndex++ == 0 ? Tag.vpnBook : Tag.vpnGate;
         final group = await _intent.untilChanged(fetch());
@@ -424,6 +442,9 @@ extension _VpnConnection on VpnService {
             );
             failures[server.source] =
                 '${server.source} · ${server.label} · $why';
+            if (why.startsWith('L01') && why.contains('Zeitüberschreitung')) {
+              geoTimeouts++;
+            }
             badLogin = server.user != null && why.contains('auth_failed');
             final failed = '${server.label} · $why';
             _previous = _previous.isEmpty ? failed : '$_previous\n$failed';

@@ -26,6 +26,7 @@ class UpdateProvider : FileProvider()
 
 class MainActivity : FlutterActivity() {
     private val verifier = Executors.newSingleThreadExecutor()
+    private val geoExecutor = Executors.newFixedThreadPool(2)
     private var updates: MethodChannel? = null
     private var diagnostics: MethodChannel? = null
     private var live: LiveEngine? = null
@@ -44,6 +45,14 @@ class MainActivity : FlutterActivity() {
                 when (call.method) {
                     "snapshot" -> result.success(diagnosticSnapshot())
                     "vpnRouteState" -> result.success(vpnRouteState())
+                    "vpnGeoBound" -> {
+                        val handle = requireNotNull(call.argument<String>("network"))
+                        val backup = call.argument<Boolean>("backup") == true
+                        geoExecutor.execute {
+                            val reply = boundGeo(handle, backup)
+                            runOnUiThread { result.success(reply) }
+                        }
+                    }
                     "share" -> {
                         val report = requireNotNull(call.argument<String>("report"))
                         require(report.isNotBlank() && report.length <= 220000)
@@ -120,6 +129,52 @@ class MainActivity : FlutterActivity() {
             "privateDnsStrict" to if (Build.VERSION.SDK_INT >= 28 && link != null)
                 (link.privateDnsServerName != null) else null
         )
+    }
+
+    // Use Android's per-network DNS and sockets, not the process default
+    // resolver. Only fixed HTTPS endpoints are allowed; never follow redirects.
+    private fun boundGeo(handle: String, backup: Boolean): Map<String, String> {
+        val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val network = manager.activeNetwork ?: return mapOf("error" to "Tunnel getrennt")
+        fun current(): Boolean = manager.activeNetwork == network &&
+            network.networkHandle.toString() == handle &&
+            manager.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+        if (!current()) return mapOf("error" to "Tunnel getrennt")
+        var connection: javax.net.ssl.HttpsURLConnection? = null
+        return try {
+            val url = java.net.URL(if (backup) "https://api.country.is/" else "https://ipinfo.io/json")
+            val https = network.openConnection(url) as javax.net.ssl.HttpsURLConnection
+            connection = https
+            https.instanceFollowRedirects = false
+            https.connectTimeout = 1800
+            https.readTimeout = 1800
+            https.useCaches = false
+            https.setRequestProperty("Cache-Control", "no-cache")
+            val status = https.responseCode
+            if (status != 200) return mapOf("error" to "HTTP $status")
+            val bytes = java.io.ByteArrayOutputStream()
+            https.inputStream.use { input ->
+                val buffer = ByteArray(4096)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    if (bytes.size() + count > 32768) return mapOf("error" to "Antwort zu groß")
+                    bytes.write(buffer, 0, count)
+                }
+            }
+            if (!current()) mapOf("error" to "Tunnel getrennt")
+            else mapOf("body" to bytes.toString("UTF-8"))
+        } catch (_: java.net.UnknownHostException) {
+            mapOf("error" to "DNS oder Netzwerk")
+        } catch (_: java.net.SocketTimeoutException) {
+            mapOf("error" to "Zeitüberschreitung")
+        } catch (_: javax.net.ssl.SSLException) {
+            mapOf("error" to "TLS-Fehler")
+        } catch (_: Exception) {
+            mapOf("error" to "DNS oder Netzwerk")
+        } finally {
+            connection?.disconnect()
+        }
     }
 
     private fun diagnosticSnapshot(): Map<String, Any> {
@@ -213,6 +268,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         verifier.shutdownNow()
+        geoExecutor.shutdownNow()
         super.onDestroy()
     }
 }

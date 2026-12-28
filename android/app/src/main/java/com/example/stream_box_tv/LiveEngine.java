@@ -56,6 +56,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
     private AnalyticsListener analyticsListener;
     private boolean parked, playerResilient;
     private int lastIntentReason;
+    private boolean userWantsPlay, focusRetryUsed;
     private long playerSeed;
     private final Runnable expirePark = this::release;
     private TextureRegistry.SurfaceTextureEntry texture;
@@ -131,6 +132,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
                         ? null : manager.getNetworkCapabilities(network);
                 boolean direct = caps != null
                         && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                        && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
                         && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
                         && !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN);
                 result.success(direct ? Long.toString(network.getNetworkHandle()) : null);
@@ -203,9 +205,9 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
                 switch (call.method) {
                     case "stop": release(); break;
                     case "park": park(); break;
-                    case "pause": warmup.cancel(); neighborGate.observe(0, false, 0);
+                    case "pause": userWantsPlay = false; warmup.cancel(); neighborGate.observe(0, false, 0);
                         player.pause(); screen(false); break;
-                    case "play": player.play(); screen(true); break;
+                    case "play": userWantsPlay = true; player.play(); screen(true); break;
                     default: result.notImplemented(); return;
                 }
             }
@@ -263,10 +265,26 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         final ExoPlayer p = player;
         p.setVideoSurface(surface);
         p.setAudioAttributes(AudioAttributes.DEFAULT, true);
+        userWantsPlay = true;
+        focusRetryUsed = false;
         lastIntentReason = -1;
         playbackListener = new Player.Listener() {
             @Override public void onPlayWhenReadyChanged(boolean ready, int reason) {
-                if (p == player && !parked && session == id) lastIntentReason = reason;
+                if (p != player || parked || session != id) return;
+                lastIntentReason = reason;
+                // A single startup-only retry. Never override an explicit pause,
+                // background activity or a focus loss after playback has begun.
+                if (!ready && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS
+                        && userWantsPlay && !focusRetryUsed && firstPlayingMs < 0) {
+                    focusRetryUsed = true;
+                    handler.postDelayed(() -> {
+                        if (p == player && !parked && session == id && userWantsPlay
+                                && firstPlayingMs < 0 && activity.hasWindowFocus()
+                                && !p.getPlayWhenReady() && error.isEmpty()) {
+                            p.play();
+                        }
+                    }, 250);
+                }
             }
             @Override public void onRenderedFirstFrame() {
                 if (p != player || parked || session != id || frame) return;
@@ -459,6 +477,9 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         if (analyticsListener != null) player.removeAnalyticsListener(analyticsListener);
         playbackListener = null;
         analyticsListener = null;
+        userWantsPlay = false;
+        player.pause();
+        player.setAudioAttributes(AudioAttributes.DEFAULT, false);
         player.stop();
         player.clearMediaItems();
         warmup.cancel();
@@ -475,6 +496,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         analyticsListener = null;
         handler.removeCallbacks(tick);
         screen(false);
+        userWantsPlay = false;
         ExoPlayer old = player;
         player = null;
         playerSeed = 0;

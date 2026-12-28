@@ -39,7 +39,6 @@ extension _AdaptiveEvents on _AdaptiveScreenState {
         );
       }
       _vpn.playbackStarted();
-      unawaited(_vpn.noteDirect(_channel.url, started: true));
       _probe.remember(
         _vpn.tunnelId,
         _channel.url,
@@ -98,6 +97,7 @@ extension _AdaptiveEvents on _AdaptiveScreenState {
         !_waiting &&
         !_paused) {
       _smartStarted = true;
+      unawaited(_vpn.noteDirect(_channel.url, started: true));
       _smart.started(_smartSelection, _channel.url, _diagTunnel);
     }
     final observed = _playback.observe(

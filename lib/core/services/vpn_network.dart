@@ -123,15 +123,18 @@ class VpnNetwork {
   // The deadline covers both requests, including DNS and the stagger.
   static Future<String> locate({
     bool preferBackup = false,
+    Future<String> Function(Uri)? boundRequest,
     void Function(String)? onProvider,
     VpnRequestScope? scope,
   }) async {
     final active = <HttpClient>[];
     try {
       return await firstCountry(
-        () => _once(location, active: active, scope: scope),
+        () => boundRequest?.call(location) ??
+            _once(location, active: active, scope: scope),
         delay: const Duration(milliseconds: 200),
-        fallback: () => _once(backup, active: active, scope: scope),
+        fallback: () => boundRequest?.call(backup) ??
+            _once(backup, active: active, scope: scope),
         onProvider: onProvider,
         preferBackup: preferBackup,
         scope: scope,
