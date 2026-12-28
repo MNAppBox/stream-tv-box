@@ -188,6 +188,9 @@ enum Metric {
   nativeCleanupStage,
   nativeCleanupMs,
   nativeCleanupType,
+  nativeOriginSession,
+  nativeOriginTunnel,
+  recoveryReason,
 }
 
 enum AppErrorKind {
@@ -286,6 +289,8 @@ class DiagnosticLog {
   final int _capacity;
   final _watch = Stopwatch()..start();
   final _lines = ListQueue<String>();
+  final _critical = ListQueue<String>();
+  int _criticalChars = 0, _criticalDropped = 0;
   final _counts = <Event, int>{};
   final _starts = <Event, List<int>>{};
   final _httpTimes = <Metric, List<int>>{};
@@ -439,6 +444,16 @@ class DiagnosticLog {
       for (final e in values.entries)
         '${e.key.name}=${e.value is int ? e.value : e.value.toStringAsFixed(2)}',
     ].join(' | ');
+    if (event == Event.playerIssue || event == Event.appError ||
+        event == Event.vpnFailure || event == Event.playerFailure) {
+      while (_critical.isNotEmpty &&
+          (_critical.length >= 160 || _criticalChars + line.length > 24000)) {
+        _criticalChars -= _critical.removeFirst().length;
+        _criticalDropped++;
+      }
+      _critical.addLast(line);
+      _criticalChars += line.length;
+    }
     while (_lines.isNotEmpty &&
         (_lines.length >= _capacity || _chars + line.length > 96000)) {
       _chars -= _lines.removeFirst().length;
@@ -503,6 +518,8 @@ class DiagnosticLog {
     '',
     'ZEITVERLAUF (ms, Bytes, Mbit/s, sofern verfügbar)',
     ..._lines,
+    'Kritische Ereignisse (separates Archiv, verworfen: $_criticalDropped):',
+    ..._critical,
   ].join('\n');
 }
 

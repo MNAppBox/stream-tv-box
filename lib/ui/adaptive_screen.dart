@@ -267,11 +267,11 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     }
     final mode = _alternate.read(tunnel, _channel.url, now);
     if (mode != null) {
-      await _compatibility(remember: mode);
+      await _compatibility(remember: mode, reason: 1);
       return;
     }
     if (!LiveHealth.handles(_channel.url)) {
-      await _compatibility();
+      await _compatibility(reason: 2);
       return;
     }
     final stopped = _stop(keepParked: true);
@@ -372,6 +372,17 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       } on PlatformException catch (error) {
         if (!_current(id)) return;
         final detail = error.details;
+        if (error.code == 'PLAYER' && detail == 1200) {
+          _diag(Event.playerIssue, tag: Tag.native,
+              data: {Metric.nativeOpenFault: 8});
+          if (_current(id)) {
+            await _stop();
+            if (mounted && _id == 0) {
+              setState(() => _error = 'Player nicht verfügbar. App neu starten.');
+            }
+          }
+          return;
+        }
         final encoded = error.code == 'PLAYER' && detail is int &&
             detail >= 1000 && detail < 1900 ? detail : null;
         final kind = encoded != null ? encoded % 10 :
@@ -406,13 +417,13 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
         setState(() => _texture = texture);
       }
     } catch (_) {
-      if (_current(id)) await _compatibility();
+      if (_current(id)) await _compatibility(reason: 3);
     }
   }
 
   void _redraw(VoidCallback callback) => setState(callback);
 
-  Future<void> _compatibility({AlternateMode? remember}) async {
+  Future<void> _compatibility({AlternateMode? remember, int reason = 0}) async {
     if (_error.isNotEmpty && !_allowManualRetry()) return;
     if (_legacy ||
         _moving ||
@@ -434,7 +445,8 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
         !_background &&
         _vpn.ready.value &&
         tunnel == _vpn.tunnelId) {
-      _diag(Event.recovery, tag: Tag.compatibility);
+      _diag(Event.recovery, tag: Tag.compatibility,
+          data: {Metric.recoveryReason: reason});
       setState(() {
         _legacyMode = remember;
         _legacyTunnel = tunnel;

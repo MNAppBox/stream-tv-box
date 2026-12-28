@@ -9,6 +9,8 @@ extension _AdaptiveEvents on _AdaptiveScreenState {
           Metric.nativeCleanupStage: data['stage'] as num?,
           Metric.nativeCleanupMs: data['ms'] as num?,
           Metric.nativeCleanupType: data['type'] as num?,
+          Metric.nativeOriginSession: data['originSession'] as num?,
+          Metric.nativeOriginTunnel: data['originTunnel'] as num?,
         });
       }
       return;

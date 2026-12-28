@@ -27,6 +27,7 @@ extension _VpnConnection on VpnService {
       throw const VpnFailure('Android-VPN-Netzwerk nicht verfügbar');
     }
 
+    final token = '$generation:$revision:${_clock.elapsedMicroseconds}';
     var provider = '';
     var outcome = 3; // no usable country reply
     final watch = Stopwatch()..start();
@@ -37,7 +38,7 @@ extension _VpnConnection on VpnService {
           if (!current()) throw const VpnFailure('Tunnel getrennt');
           final reply = await VpnService._routeBridge.invokeMapMethod<String, Object?>(
             'vpnGeoBound',
-            {'network': route.network, 'backup': uri == VpnNetwork.backup},
+            {'network': route.network, 'backup': uri == VpnNetwork.backup, 'token': token},
           );
           if (!current()) throw const VpnFailure('Tunnel getrennt');
           final body = reply?['body'];
@@ -48,6 +49,7 @@ extension _VpnConnection on VpnService {
             'TLS-Fehler' => 4,
             'Tunnel getrennt' => 5,
             'Geo-Prüfung belegt' => 6,
+            'Geo-Prüfung abgebrochen' => 8,
             _ => 7,
           };
           DiagnosticLog.instance.add(Event.vpnGeo,
@@ -75,6 +77,11 @@ extension _VpnConnection on VpnService {
         unawaited(_saveQuality());
       }
     } finally {
+      try {
+        await VpnService._routeBridge.invokeMethod<void>(
+          'vpnGeoCancel', {'token': token},
+        );
+      } catch (_) {}
       DiagnosticLog.instance.add(
         Event.vpnGeoCheck,
         tag: provider == 'IPinfo'

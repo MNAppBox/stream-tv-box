@@ -121,11 +121,19 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         Log.w("StreamBoxNative", "stage=" + stage + " ms=" + ms + " " + safe);
         Map<String, Object> data = new HashMap<>();
         data.put("stage", stage);
+        data.put("originSession", session);
+        data.put("originTunnel", tunnel);
         data.put("ms", ms);
         data.put("type", error instanceof NullPointerException ? 1
                 : error instanceof java.util.ConcurrentModificationException ? 2
                 : error instanceof ClassCastException ? 3
-                : error instanceof IllegalStateException ? 4 : 5);
+                : error instanceof IllegalStateException ? 4
+                : error instanceof SecurityException ? 6
+                : error instanceof java.util.concurrent.RejectedExecutionException ? 7
+                : error instanceof IllegalArgumentException ? 8
+                : error instanceof java.io.UncheckedIOException ? 9
+                : error instanceof UnsupportedOperationException ? 10
+                : error instanceof IndexOutOfBoundsException ? 11 : 5);
         // Numeric-only persistent report; stack details remain in logcat.
         handler.post(() -> channel.invokeMethod("nativeCleanup", data));
     }
@@ -224,7 +232,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
             if ("open".equals(call.method)) {
                 openStage = 1;
                 if (releaseFailed) {
-                    result.error("PLAYER", "Player nicht verfügbar", 1105);
+                    result.error("PLAYER", "Player nicht verfügbar", 1200);
                     return;
                 }
                 String url = call.argument("url");

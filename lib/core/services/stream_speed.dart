@@ -337,6 +337,8 @@ class RouteMemory {
 
   static bool rememberFailure(String detail) =>
       !detail.contains('auth_failed') &&
+      !detail.contains('Geo-Prüfung belegt') &&
+      !detail.contains('Geo-Prüfung abgebrochen') &&
       (detail.startsWith('V05') ||
           (detail.startsWith('L01') &&
               !detail.contains('HTTP 429') &&

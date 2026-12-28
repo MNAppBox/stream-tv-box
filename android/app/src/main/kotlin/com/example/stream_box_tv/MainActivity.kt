@@ -30,6 +30,14 @@ class MainActivity : FlutterActivity() {
         2, 2, 0L, java.util.concurrent.TimeUnit.MILLISECONDS,
         java.util.concurrent.SynchronousQueue<Runnable>()
     )
+    private val geoCalls = java.util.concurrent.ConcurrentHashMap<String, okhttp3.Call>()
+    private val geoClient = okhttp3.OkHttpClient.Builder()
+        .connectionPool(okhttp3.ConnectionPool(0, 1, java.util.concurrent.TimeUnit.SECONDS))
+        .connectTimeout(1800, java.util.concurrent.TimeUnit.MILLISECONDS)
+        .readTimeout(1800, java.util.concurrent.TimeUnit.MILLISECONDS)
+        .callTimeout(3600, java.util.concurrent.TimeUnit.MILLISECONDS)
+        .followRedirects(false).followSslRedirects(false)
+        .retryOnConnectionFailure(false).build()
     private var updates: MethodChannel? = null
     private var diagnostics: MethodChannel? = null
     private var live: LiveEngine? = null
@@ -76,16 +84,46 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                     "vpnRouteState" -> result.success(vpnRouteState())
+                    "vpnGeoCancel" -> {
+                        val token = requireNotNull(call.argument<String>("token"))
+                        geoCalls.entries.filter { it.key.startsWith("$token:") }.forEach {
+                            if (geoCalls.remove(it.key, it.value)) it.value.cancel()
+                        }
+                        result.success(null)
+                    }
                     "vpnGeoBound" -> {
                         val handle = requireNotNull(call.argument<String>("network"))
+                        val token = requireNotNull(call.argument<String>("token"))
                         val backup = call.argument<Boolean>("backup") == true
-                        try {
-                            geoExecutor.execute {
-                                val reply = boundGeo(handle, backup)
-                                runOnUiThread { result.success(reply) }
+                        val key = "$token:$backup"
+                        val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                        val network = manager.activeNetwork
+                        if (network == null || network.networkHandle.toString() != handle ||
+                            manager.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) != true) {
+                            result.success(mapOf("error" to "Tunnel getrennt"))
+                        } else {
+                            val request = okhttp3.Request.Builder()
+                                .url(if (backup) "https://api.country.is/" else "https://ipinfo.io/json")
+                                .header("Cache-Control", "no-cache").build()
+                            val probe = geoClient.newBuilder().socketFactory(network.socketFactory)
+                                .dns { host -> network.getAllByName(host).toList() }
+                                .build().newCall(request)
+                            geoCalls.put(key, probe)?.cancel()
+                            try {
+                                geoExecutor.execute {
+                                    val reply = boundGeo(probe)
+                                    runOnUiThread {
+                                        val eligible = geoCalls.remove(key, probe) && !probe.isCanceled() &&
+                                            manager.activeNetwork == network &&
+                                            manager.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+                                        result.success(if (eligible) reply else mapOf("error" to "Geo-Prüfung abgebrochen"))
+                                    }
+                                }
+                            } catch (_: java.util.concurrent.RejectedExecutionException) {
+                                geoCalls.remove(key, probe)
+                                probe.cancel()
+                                result.success(mapOf("error" to "Geo-Prüfung belegt"))
                             }
-                        } catch (_: java.util.concurrent.RejectedExecutionException) {
-                            result.success(mapOf("error" to "Geo-Prüfung belegt"))
                         }
                     }
                     "share" -> {
@@ -168,37 +206,14 @@ class MainActivity : FlutterActivity() {
 
     // Use Android's per-network DNS and sockets, not the process default
     // resolver. Only fixed HTTPS endpoints are allowed; never follow redirects.
-    private fun boundGeo(handle: String, backup: Boolean): Map<String, String> {
-        val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val network = manager.activeNetwork ?: return mapOf("error" to "Tunnel getrennt")
-        fun current(): Boolean = manager.activeNetwork == network &&
-            network.networkHandle.toString() == handle &&
-            manager.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
-        if (!current()) return mapOf("error" to "Tunnel getrennt")
-        var connection: javax.net.ssl.HttpsURLConnection? = null
+    private fun boundGeo(probe: okhttp3.Call): Map<String, String> {
         return try {
-            val url = java.net.URL(if (backup) "https://api.country.is/" else "https://ipinfo.io/json")
-            val https = network.openConnection(url) as javax.net.ssl.HttpsURLConnection
-            connection = https
-            https.instanceFollowRedirects = false
-            https.connectTimeout = 1800
-            https.readTimeout = 1800
-            https.useCaches = false
-            https.setRequestProperty("Cache-Control", "no-cache")
-            val status = https.responseCode
-            if (status != 200) return mapOf("error" to "HTTP $status")
-            val bytes = java.io.ByteArrayOutputStream()
-            https.inputStream.use { input ->
-                val buffer = ByteArray(4096)
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    if (bytes.size() + count > 32768) return mapOf("error" to "Antwort zu groß")
-                    bytes.write(buffer, 0, count)
-                }
+            probe.execute().use { response ->
+                if (response.code != 200) return mapOf("error" to "HTTP ${response.code}")
+                val source = response.body?.source() ?: return mapOf("error" to "ungültige Antwort")
+                if (source.request(32769L)) return mapOf("error" to "Antwort zu groß")
+                mapOf("body" to source.readUtf8())
             }
-            if (!current()) mapOf("error" to "Tunnel getrennt")
-            else mapOf("body" to bytes.toString("UTF-8"))
         } catch (_: java.net.UnknownHostException) {
             mapOf("error" to "DNS")
         } catch (_: java.net.SocketTimeoutException) {
@@ -206,9 +221,7 @@ class MainActivity : FlutterActivity() {
         } catch (_: javax.net.ssl.SSLException) {
             mapOf("error" to "TLS-Fehler")
         } catch (_: Exception) {
-            mapOf("error" to "DNS oder Netzwerk")
-        } finally {
-            connection?.disconnect()
+            mapOf("error" to if (probe.isCanceled()) "Geo-Prüfung abgebrochen" else "DNS oder Netzwerk")
         }
     }
 
@@ -303,6 +316,8 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         verifier.shutdownNow()
+        geoCalls.values.forEach { it.cancel() }
+        geoCalls.clear()
         geoExecutor.shutdownNow()
         super.onDestroy()
     }
