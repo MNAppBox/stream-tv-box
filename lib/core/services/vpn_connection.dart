@@ -4,16 +4,21 @@ extension _VpnConnection on VpnService {
   Future<void> _check() async {
     final generation = _connectionGeneration;
     if (_wgOwned) await _assertWireGuard();
-    if (!_isConnected)
-      throw const VpnFailure('Tunnel getrennt');
+    if (!_isConnected) throw const VpnFailure('Tunnel getrennt');
+    var provider = '';
     final code = await VpnNetwork.locate(
-      onProvider: (name) => _provider = name,
+      preferBackup: _routeQuality.preferBackupGeo(_now),
+      onProvider: (name) => provider = name,
       scope: _requestScope,
     );
     if (_wgOwned) await _assertWireGuard();
     if (!_isConnected || generation != _connectionGeneration)
       throw const VpnFailure('Tunnel getrennt');
     if (code != 'DE') throw VpnFailure('Standort $code statt DE');
+    _provider = provider;
+    if (_routeQuality.recordGeoProvider(provider, _now)) {
+      unawaited(_saveQuality());
+    }
   }
 
   Future<VpnConnectionStamp?> _connect(
@@ -130,6 +135,14 @@ extension _VpnConnection on VpnService {
     _memory.connectedIn(server.label, handshake, now);
     _memory.stageWaitIn(server.label, stageClock.elapsedMilliseconds, now);
     _memory.readyIn(server.label, handshake + check.elapsedMilliseconds, now);
+    if (_routeQuality.recordVerified(
+      server.label,
+      handshake,
+      check.elapsedMilliseconds,
+      now,
+    )) {
+      unawaited(_saveQuality());
+    }
     return stamp;
   }
 
@@ -177,10 +190,6 @@ extension _VpnConnection on VpnService {
       },
     );
     _memory.verified(server.label, _now);
-    if (_attempts == 1 &&
-        _routeQuality.recordTunnel(server.label, open, _now)) {
-      unawaited(_saveQuality());
-    }
     unawaited(_save());
     _last = server.label;
     connectedVia = server.source;
@@ -236,12 +245,21 @@ extension _VpnConnection on VpnService {
       _lostWhileBusy = false;
       log.add(Event.vpnRun, tag: rotate ? Tag.rotation : Tag.automatic);
       step = 'V02 · Trennen';
-      await _stop();
+      final history = _restore();
+      // Wait for history even if native shutdown fails. It must not restore
+      // stale records asynchronously during a subsequent mode transition.
+      try {
+        await _stop();
+      } finally {
+        await history;
+      }
       _guardVpn(revision);
       connectedVia = '';
       // Imported WireGuard is the primary transport. No public-profile
       // discovery or credential fetch is required for it.
-      if (!rotateFromWireGuard && await hasWireGuardProfile()) {
+      if (!rotateFromWireGuard &&
+          _wgRetry.allows(_clock.elapsedMilliseconds) &&
+          await hasWireGuardProfile()) {
         _guardVpn(revision);
         // Ensure that an OpenVPN service left by an earlier activity is down.
         await _initialize();
@@ -249,8 +267,12 @@ extension _VpnConnection on VpnService {
         await _stop();
         _guardVpn(revision);
         step = 'WG01 · WireGuard';
+        final profileRevision = _wgProfileRevision;
         try {
-          if (await _tryWireGuard(revision)) return;
+          if (await _tryWireGuard(revision)) {
+            if (ready.value) _wgRetry.clear();
+            return;
+          }
         } catch (e) {
           _guardVpn(revision);
           log.add(
@@ -265,11 +287,13 @@ extension _VpnConnection on VpnService {
         step = 'V02 · Trennen';
         await _stop();
         _guardVpn(revision);
+        if (profileRevision == _wgProfileRevision) {
+          _wgRetry.failed(_clock.elapsedMilliseconds);
+        }
       }
       message.value = 'Deutsche VPN-Server werden gesucht …';
       final failures = <String, String>{};
       // Fetch public profiles while Android initializes the VPN plugin.
-      final history = _restore();
       final init = initializing = _initialize().then<Object?>(
         (_) => null,
         onError: (Object e) => e,
@@ -299,8 +323,6 @@ extension _VpnConnection on VpnService {
         await _stop();
         _guardVpn(revision);
         canChange = group.length > 1;
-        await history;
-        _guardVpn(revision);
         final ranked = _memory.connectionOrder(
           [for (final s in group) s.label],
           rotate ? _last : null,
@@ -312,6 +334,7 @@ extension _VpnConnection on VpnService {
                 ranked,
                 _now,
                 (id) => _memory.recentFailure(id, _now),
+                weakPlayback: (id) => (_memory.live(id, _now) ?? 2) < 2,
               );
         if (ranked.isNotEmpty && labels.first != ranked.first) {
           log.add(
@@ -360,7 +383,11 @@ extension _VpnConnection on VpnService {
             final failed = '${server.label} · $why';
             _previous = _previous.isEmpty ? failed : '$_previous\n$failed';
             if (RouteMemory.rememberFailure(why)) {
-              _memory.fail(server.label, _now);
+              final now = _now;
+              _memory.fail(server.label, now);
+              if (_routeQuality.recordFailure(server.label, now)) {
+                unawaited(_saveQuality());
+              }
               unawaited(_save());
             }
           }

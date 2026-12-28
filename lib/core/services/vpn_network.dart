@@ -117,6 +117,7 @@ class VpnNetwork {
 
   // The deadline covers both requests, including DNS and the stagger.
   static Future<String> locate({
+    bool preferBackup = false,
     void Function(String)? onProvider,
     VpnRequestScope? scope,
   }) async {
@@ -127,6 +128,7 @@ class VpnNetwork {
         delay: const Duration(milliseconds: 200),
         fallback: () => _once(backup, active: active, scope: scope),
         onProvider: onProvider,
+        preferBackup: preferBackup,
         scope: scope,
       );
     } finally {
@@ -139,6 +141,7 @@ class VpnNetwork {
   static Future<String> firstCountry(
     Future<String> Function() request, {
     Future<String> Function()? fallback,
+    bool preferBackup = false,
     void Function(String)? onProvider,
     Duration delay = const Duration(milliseconds: 600),
     Duration deadline = const Duration(milliseconds: 3800),
@@ -159,11 +162,15 @@ class VpnNetwork {
       if (result.isCompleted || launched >= 2) return;
       final second = ++launched == 2;
       try {
-        final body = await (second ? fallback ?? request : request)();
+        // Both providers remain eligible; the last verified winner simply
+        // gets the head start. A valid non-DE answer still wins and fails
+        // verification, rather than being ignored for a later DE answer.
+        final useBackup = fallback != null && (second != preferBackup);
+        final body = await (useBackup ? fallback : request)();
         if (result.isCompleted) return;
         // First valid country wins, even when it is outside Germany.
         final code = country(body);
-        onProvider?.call(second && fallback != null ? 'Country.is' : 'IPinfo');
+        onProvider?.call(useBackup ? 'Country.is' : 'IPinfo');
         result.complete(code);
       } catch (e, trace) {
         if (result.isCompleted) return;

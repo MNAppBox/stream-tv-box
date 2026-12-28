@@ -38,10 +38,20 @@ class VpnService {
 
   Future<bool> hasWireGuardProfile() async =>
       await _wg.invokeMethod<bool>('hasProfile') ?? false;
-  Future<bool> importWireGuardProfile() async =>
-      await _wg.invokeMethod<bool>('import') ?? false;
+  Future<bool> importWireGuardProfile() async {
+    final imported = await _wg.invokeMethod<bool>('import') ?? false;
+    if (imported) {
+      _wgProfileRevision++;
+      _wgRetry.clear();
+    }
+    return imported;
+  }
+
   Future<void> removeWireGuardProfile() async {
-    await _wg.invokeMethod<bool>('remove');
+    if (await _wg.invokeMethod<bool>('remove') == true) {
+      _wgProfileRevision++;
+      _wgRetry.clear();
+    }
   }
 
   final _failures = SourceFailures();
@@ -70,6 +80,8 @@ class VpnService {
   String? _last;
   final _memory = RouteMemory();
   final _routeQuality = VpnRouteQuality();
+  final _wgRetry = WireGuardRetryWindow();
+  int _wgProfileRevision = 0;
   static const _qualityKey = 'de.route.quality.42';
 
   void recordManifestDns(int tunnel, int milliseconds) {
@@ -263,7 +275,10 @@ class VpnService {
     Tag? last;
     var lastTraffic = -10000;
     _vpn.statusStream.listen((VpnStatus? status) {
-      if (_wgOwned || status == null || !vpnRequested || !_vpn.currentStage.isConnected)
+      if (_wgOwned ||
+          status == null ||
+          !vpnRequested ||
+          !_vpn.currentStage.isConnected)
         return;
       final now = log.now;
       if (now - lastTraffic < 10000) return;
