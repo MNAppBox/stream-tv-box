@@ -78,8 +78,7 @@ class VpnService {
   final _geoCooldown = <String, int>{};
   bool get _foreground => WidgetsBinding.instance.lifecycleState == null ||
       WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
-  static const _publicBudgetMs = 12000;
-  bool get _publicBudgetSpent => _elapsed.elapsedMilliseconds >= _publicBudgetMs;
+  final _retryWindow = VpnRetryWindow();
   final _initialization = VpnNativeOperation();
   final _disconnection = VpnNativeOperation();
   bool _lostWhileBusy = false;
@@ -208,14 +207,18 @@ class VpnService {
   void resumeMonitoring() {
     if (_busy || _timer?.isActive == true) return;
     if (!ready.value) {
-      unawaited(retry());
+      unawaited(retry(manual: false));
     } else {
       _finishMode(_intent.revision);
     }
   }
 
-  Future<void> retry() async {
-    if (vpnRequested) _enabled = true;
+  Future<void> retry({bool manual = true}) async {
+    if (_busy) return;
+    if (vpnRequested && manual) {
+      _enabled = true;
+      _retryWindow.clear();
+    }
     await _driveMode();
   }
 
@@ -384,11 +387,14 @@ class VpnService {
 
   Future<void> _stop() async {
     await _stopWireGuard();
-    if (!_initialized ||
-        (!_disconnection.pending &&
-            !_attempted &&
-            _vpn.currentStage.isDisconnected)) {
-      return;
+    if (!_initialized) return;
+    if (!_disconnection.pending &&
+        !_attempted &&
+        _vpn.currentStage.isDisconnected) {
+      // The plugin's disconnected flag alone is insufficient after an
+      // activity restart or late service callback.
+      final state = await _readVpnRoute();
+      if (state.isDirect && _vpn.currentStage.isDisconnected) return;
     }
     _disconnects.start();
     final before = _disconnects.elapsedMilliseconds;
@@ -405,6 +411,7 @@ class VpnService {
         accept: (state) =>
             !_disconnection.pending && _isDisconnected && state.isDirect,
         stillCurrent: () => true,
+        stableFor: const Duration(milliseconds: 250),
       );
       _logRoute(last, settle.elapsedMilliseconds, phase: 2);
       if (stopped == null) {
@@ -425,4 +432,3 @@ class VpnService {
 
   String _provider = '';
 }
-

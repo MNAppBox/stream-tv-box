@@ -132,7 +132,8 @@ class VpnNetwork {
       return await firstCountry(
         () => boundRequest?.call(location) ??
             _once(location, active: active, scope: scope),
-        delay: const Duration(milliseconds: 200),
+        delay: const Duration(milliseconds: 1800),
+        deadline: const Duration(milliseconds: 4500),
         fallback: () => boundRequest?.call(backup) ??
             _once(backup, active: active, scope: scope),
         onProvider: onProvider,

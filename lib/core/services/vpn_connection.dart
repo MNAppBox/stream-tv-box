@@ -28,21 +28,24 @@ extension _VpnConnection on VpnService {
     }
 
     final token = '$generation:$revision:${_clock.elapsedMicroseconds}';
+    final attempt = _attempts;
     final scope = _requestScope;
+    var closed = false, busy = false;
     Future<void>? cancellation;
-    Future<void> cancelNative() async {
+    Future<void> cancelProbes() => cancellation ??= (() async {
       try {
         await VpnService._routeBridge.invokeMethod<void>(
           'vpnGeoCancel', {'token': token},
-        );
+        ).timeout(const Duration(milliseconds: 750));
       } catch (_) {
-        // Native route verification remains mandatory even if cleanup fails.
+        // Native calls still have their own bounded request timeout.
       }
+    })();
+    void abort() {
+      closed = true;
+      unawaited(cancelProbes());
     }
-    void abortNative() {
-      cancellation ??= cancelNative();
-    }
-    scope.attach(abortNative);
+    scope.attach(abort);
     var provider = '';
     var outcome = 3; // no usable country reply
     final watch = Stopwatch()..start();
@@ -50,14 +53,15 @@ extension _VpnConnection on VpnService {
       final code = await VpnNetwork.locate(
         preferBackup: _routeQuality.preferBackupGeo(_now),
         boundRequest: (uri) async {
-          if (!current()) throw const VpnFailure('Tunnel getrennt');
+          if (closed || !current()) throw const VpnFailure('Tunnel getrennt');
           final reply = await VpnService._routeBridge.invokeMapMethod<String, Object?>(
             'vpnGeoBound',
             {'network': route.network, 'backup': uri == VpnNetwork.backup, 'token': token},
           );
-          if (!current()) throw const VpnFailure('Tunnel getrennt');
+          if (closed || !current()) throw const VpnFailure('Tunnel getrennt');
           final body = reply?['body'];
           final problem = reply?['error'];
+          if (problem == 'Geo-Prüfung belegt') busy = true;
           final probe = body is String ? 1 : switch (problem) {
             'DNS' => 2,
             'Zeitüberschreitung' => 3,
@@ -67,9 +71,16 @@ extension _VpnConnection on VpnService {
             'Geo-Prüfung abgebrochen' => 8,
             _ => 7,
           };
-          DiagnosticLog.instance.add(Event.vpnGeo,
+          DiagnosticLog.instance.add(
+            Event.vpnGeo,
             tag: uri == VpnNetwork.backup ? Tag.countryIs : Tag.ipInfo,
-            data: {Metric.attempt: _attempts, Metric.geoProbeResult: probe});
+            data: {
+              Metric.attempt: attempt,
+              Metric.geoProbeResult: probe,
+              Metric.geoHttpStage: reply?['geoHttpStage'] as int?,
+              Metric.durationMs: reply?['geoProbeMs'] as int?,
+            },
+          );
           if (body is String) return body;
           throw VpnFailure(
             reply?['error'] as String? ?? 'ungültige Antwort',
@@ -79,6 +90,10 @@ extension _VpnConnection on VpnService {
         onProvider: (name) => provider = name,
         scope: scope,
       );
+      // Cancel the losing probe before doing any further native work.
+      abort();
+      await cancelProbes();
+      if (!current()) throw const VpnFailure('Tunnel getrennt');
       if (_wgOwned) await _assertWireGuard();
       final after = await _readVpnRoute();
       if (!current() || !route.sameVpn(after)) {
@@ -91,10 +106,18 @@ extension _VpnConnection on VpnService {
       if (_routeQuality.recordGeoProvider(provider, _now)) {
         unawaited(_saveQuality());
       }
+    } catch (_) {
+      if (!current()) {
+        outcome = 4;
+      } else if (outcome == 3 && busy) {
+        outcome = 5; // local executor saturation, not server evidence
+        throw const VpnFailure('Geo-Prüfung belegt');
+      }
+      rethrow;
     } finally {
-      scope.detach(abortNative);
-      abortNative();
-      await cancellation;
+      abort();
+      scope.detach(abort);
+      await cancelProbes();
       DiagnosticLog.instance.add(
         Event.vpnGeoCheck,
         tag: provider == 'IPinfo'
@@ -103,7 +126,7 @@ extension _VpnConnection on VpnService {
             ? Tag.countryIs
             : Tag.unknown,
         data: {
-          Metric.attempt: _attempts,
+          Metric.attempt: attempt,
           Metric.durationMs: watch.elapsedMilliseconds,
           Metric.geoResult: outcome,
         },
@@ -160,13 +183,11 @@ extension _VpnConnection on VpnService {
     final stageClock = Stopwatch()..start();
     final policy = TunnelWait(
       lastCandidate: lastCandidate,
+      attemptLimitMs: VpnAttemptBudget.handshakeMs,
       recentWaitMs: _memory.recentStageWait(server.label, _now),
     );
     while (true) {
       _guardVpn(revision);
-      if (_publicBudgetSpent) {
-        throw const VpnFailure('V05 · Zeitüberschreitung');
-      }
       final stage = _vpn.currentStage;
       final action = policy.observe(
         elapsedMs: stageClock.elapsedMilliseconds,
@@ -179,7 +200,7 @@ extension _VpnConnection on VpnService {
           _sources.expire();
         }
         throw VpnFailure(
-          'V05 · ${stage.name} (${_seconds(stageClock.elapsedMilliseconds)} s)',
+          'V05 · ${action == TunnelWaitAction.timeout ? 'Zeitüberschreitung · ' : ''}${stage.name} (${_seconds(stageClock.elapsedMilliseconds)} s)',
         );
       }
       await Future<void>.delayed(const Duration(milliseconds: 100));
@@ -215,9 +236,6 @@ extension _VpnConnection on VpnService {
       _checkMs += check.elapsedMilliseconds;
     }
     _guardVerified(stamp);
-    if (_publicBudgetSpent) {
-      throw const VpnFailure('V05 · Zeitüberschreitung');
-    }
     log.add(
       Event.vpnGeo,
       tag: _provider == 'IPinfo'
@@ -286,6 +304,7 @@ extension _VpnConnection on VpnService {
         Metric.count: _attempts,
       },
     );
+    _retryWindow.clear();
     _memory.verified(server.label, _now);
     unawaited(_save());
     _last = server.label;
@@ -296,6 +315,19 @@ extension _VpnConnection on VpnService {
   Future<void> _run({bool rotate = false}) async {
     if (_busy || !_enabled || !vpnRequested) return;
     final revision = _intent.revision;
+    final remaining = _retryWindow.remaining(_clock.elapsedMilliseconds);
+    if (!ready.value && !rotate && remaining > 0) {
+      _timer?.cancel();
+      DiagnosticLog.instance.add(Event.vpnRetryDeferred,
+        data: {Metric.durationMs: remaining});
+      message.value = 'VPN · Nächster Versuch in ${(remaining / 1000).ceil()} s …';
+      _timer = Timer(Duration(milliseconds: remaining), () {
+        if (_foreground && _intent.current(revision, vpn: true)) {
+          unawaited(_run());
+        }
+      });
+      return;
+    }
     final sources = _sources;
     _timer?.cancel();
     _busy = true;
@@ -399,10 +431,11 @@ extension _VpnConnection on VpnService {
       sources.gateStatus = '';
       var providerIndex = 0;
       var geoTimeouts = 0;
-      for (final fetch in [sources.book, sources.gate]) {
+      final budget = VpnAttemptBudget();
+      providers: for (final fetch in [sources.book, sources.gate]) {
         // A repeated failure of both country endpoints is unlikely to
         // improve by spending another 30 seconds downloading public profiles.
-        if (_publicBudgetSpent ||
+        if (!budget.allows(_clock.elapsedMilliseconds) ||
             (providerIndex > 0 && geoTimeouts > 0)) break;
         final watch = Stopwatch()..start();
         final tag = providerIndex++ == 0 ? Tag.vpnBook : Tag.vpnGate;
@@ -416,7 +449,6 @@ extension _VpnConnection on VpnService {
             Metric.count: group?.length ?? 0,
           },
         );
-        if (_publicBudgetSpent) break;
         if (group == null || group.isEmpty) continue;
         step = 'V01 · OpenVPN-Start';
         final error = await init;
@@ -456,12 +488,20 @@ extension _VpnConnection on VpnService {
           pending.removeWhere((s) => _geoCooldown.containsKey(s.label));
         }
         var refreshedLogin = false;
-        while (pending.isNotEmpty && !_publicBudgetSpent && _attempts < 2) {
+        while (pending.isNotEmpty) {
           _guardVpn(revision);
           final server = pending.removeAt(0);
+          if (!budget.start(_clock.elapsedMilliseconds)) {
+            log.add(Event.vpnAttemptDeferred,
+              tag: DiagnosticLog.endpoint(server.label, server.source),
+              data: {Metric.attempt: _attempts + 1,
+                Metric.totalMs: _elapsed.elapsedMilliseconds});
+            break providers;
+          }
           step = 'V03 · ${server.source}';
           message.value = '${server.label} · Versuch ${_attempts + 1} …';
           var badLogin = false;
+          final attemptClock = Stopwatch()..start();
           try {
             // Stop at the first connected tunnel with a verified German exit.
             final stamp = await _connect(
@@ -481,6 +521,7 @@ extension _VpnConnection on VpnService {
               failure: Failure.classify(why),
               data: {
                 Metric.attempt: _attempts,
+                Metric.attemptMs: attemptClock.elapsedMilliseconds,
                 Metric.totalMs: _elapsed.elapsedMilliseconds,
               },
             );
@@ -505,7 +546,12 @@ extension _VpnConnection on VpnService {
           step = 'V02 · Trennen';
           await _stop();
           _guardVpn(revision);
-          if (_publicBudgetSpent || _attempts >= 2) break;
+          if (!budget.allows(_clock.elapsedMilliseconds)) {
+            log.add(Event.vpnAttemptDeferred,
+              data: {Metric.attempt: _attempts + 1,
+                Metric.totalMs: _elapsed.elapsedMilliseconds});
+            break providers;
+          }
           if (badLogin) {
             if (!refreshedLogin && server.cachedLogin) {
               refreshedLogin = true;
@@ -558,6 +604,13 @@ extension _VpnConnection on VpnService {
     } finally {
       // The next mode must never race a still-initializing plugin.
       await initializing;
+      if (_intent.current(revision, vpn: true) && _enabled) {
+        if (ready.value) {
+          _retryWindow.clear();
+        } else {
+          _retryWindow.failed(_clock.elapsedMilliseconds);
+        }
+      }
       _finishMode(revision);
     }
   }

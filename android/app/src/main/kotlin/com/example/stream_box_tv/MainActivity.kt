@@ -105,7 +105,28 @@ class MainActivity : FlutterActivity() {
                             val request = okhttp3.Request.Builder()
                                 .url(if (backup) "https://api.country.is/" else "https://ipinfo.io/json")
                                 .header("Cache-Control", "no-cache").build()
-                            val probe = geoClient.newBuilder().socketFactory(network.socketFactory)
+                            val phase = java.util.concurrent.atomic.AtomicInteger(1)
+                            val startedAt = android.os.SystemClock.elapsedRealtime()
+                            val listener = object : okhttp3.EventListener() {
+                                override fun dnsStart(call: okhttp3.Call, domainName: String) {
+                                    phase.set(2)
+                                }
+                                override fun connectStart(call: okhttp3.Call, inetSocketAddress: java.net.InetSocketAddress,
+                                    proxy: java.net.Proxy) { phase.set(3) }
+                                override fun secureConnectStart(call: okhttp3.Call) { phase.set(4) }
+                                override fun connectionAcquired(call: okhttp3.Call, connection: okhttp3.Connection) {
+                                    phase.set(5)
+                                }
+                                override fun requestHeadersEnd(call: okhttp3.Call, request: okhttp3.Request) {
+                                    phase.set(6)
+                                }
+                                override fun responseHeadersEnd(call: okhttp3.Call, response: okhttp3.Response) {
+                                    phase.set(7)
+                                }
+                                override fun responseBodyStart(call: okhttp3.Call) { phase.set(8) }
+                            }
+                            val probe = geoClient.newBuilder().eventListener(listener)
+                                .socketFactory(network.socketFactory)
                                 .dns(object : okhttp3.Dns {
                                     override fun lookup(hostname: String): List<java.net.InetAddress> =
                                         network.getAllByName(hostname).toList()
@@ -115,11 +136,23 @@ class MainActivity : FlutterActivity() {
                             try {
                                 geoExecutor.execute {
                                     val reply = boundGeo(probe)
+                                    val timing = mapOf(
+                                        "geoHttpStage" to phase.get(),
+                                        "geoProbeMs" to android.os.SystemClock.elapsedRealtime() - startedAt
+                                    )
                                     runOnUiThread {
-                                        val eligible = geoCalls.remove(key, probe) && !probe.isCanceled() &&
+                                        val owned = geoCalls.remove(key, probe)
+                                        val sameRoute = runCatching {
                                             manager.activeNetwork == network &&
-                                            manager.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
-                                        result.success(if (eligible) reply else mapOf("error" to "Geo-Prüfung abgebrochen"))
+                                                manager.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+                                        }.getOrDefault(false)
+                                        // OkHttp's own deadline also cancels a Call.
+                                        val payload = when {
+                                            !owned -> mapOf("error" to "Geo-Prüfung abgebrochen")
+                                            !sameRoute -> mapOf("error" to "Tunnel getrennt")
+                                            else -> reply
+                                        }
+                                        result.success(payload + timing)
                                     }
                                 }
                             } catch (_: java.util.concurrent.RejectedExecutionException) {
@@ -219,12 +252,12 @@ class MainActivity : FlutterActivity() {
             }
         } catch (_: java.net.UnknownHostException) {
             mapOf("error" to "DNS")
-        } catch (_: java.net.SocketTimeoutException) {
+        } catch (_: java.io.InterruptedIOException) {
             mapOf("error" to "Zeitüberschreitung")
         } catch (_: javax.net.ssl.SSLException) {
             mapOf("error" to "TLS-Fehler")
         } catch (_: Exception) {
-            mapOf("error" to if (probe.isCanceled()) "Geo-Prüfung abgebrochen" else "DNS oder Netzwerk")
+            mapOf("error" to "DNS oder Netzwerk")
         }
     }
 
@@ -314,6 +347,9 @@ class MainActivity : FlutterActivity() {
         updates = null
         diagnostics?.setMethodCallHandler(null)
         diagnostics = null
+        geoCalls.entries.forEach {
+            if (geoCalls.remove(it.key, it.value)) it.value.cancel()
+        }
         super.cleanUpFlutterEngine(flutterEngine)
     }
 

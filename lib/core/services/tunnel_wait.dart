@@ -3,18 +3,20 @@
 enum TunnelWaitAction { wait, connected, failed, timeout }
 
 class TunnelWait {
-  TunnelWait({required this.lastCandidate, int? recentWaitMs})
+  TunnelWait({required this.lastCandidate, int? recentWaitMs, this.attemptLimitMs})
     : _recent =
           recentWaitMs != null && recentWaitMs > 0 && recentWaitMs <= 18000
           ? recentWaitMs
           : null;
 
   final bool lastCandidate;
+  final int? attemptLimitMs;
   final int? _recent;
   int? _idleSince;
   int? _previous;
 
   int get totalLimitMs {
+    if (attemptLimitMs != null) return attemptLimitMs!;
     if (lastCandidate) return 18000;
     final recent = _recent;
     if (recent == null || recent <= 7500) return 9000;

@@ -96,8 +96,11 @@ class VpnRouteBarrier {
     required bool Function() stillCurrent,
     Duration timeout = const Duration(milliseconds: 2500),
     Duration poll = const Duration(milliseconds: 100),
+    Duration stableFor = Duration.zero,
   }) async {
     final elapsed = Stopwatch()..start();
+    Duration? acceptedAt;
+    String? acceptedNetwork;
     while (stillCurrent() && elapsed.elapsed < timeout) {
       VpnRouteState state;
       try {
@@ -106,11 +109,59 @@ class VpnRouteBarrier {
         return null;
       }
       if (!stillCurrent() || elapsed.elapsed >= timeout) return null;
-      if (accept(state)) return state;
+      if (accept(state)) {
+        final since = acceptedNetwork == state.network
+            ? acceptedAt ?? elapsed.elapsed
+            : elapsed.elapsed;
+        acceptedAt = since;
+        acceptedNetwork = state.network;
+        if (elapsed.elapsed - since >= stableFor) return state;
+      } else {
+        acceptedAt = null;
+        acceptedNetwork = null;
+      }
       final remaining = timeout - elapsed.elapsed;
       if (remaining <= Duration.zero) return null;
       await Future<void>.delayed(poll < remaining ? poll : remaining);
     }
     return null;
   }
+}
+
+/// Separate attempt admission from the lifetime of an admitted tunnel.
+class VpnAttemptBudget {
+  static const handshakeMs = 12000;
+  static const fallbackAdmissionMs = 3000;
+  static const maxAttempts = 2;
+  int? _firstAt;
+  int _count = 0;
+
+  bool allows(int now) {
+    final first = _firstAt;
+    return _count < maxAttempts &&
+        (first == null || (now >= first && now - first <= fallbackAdmissionMs));
+  }
+
+  bool start(int now) {
+    if (!allows(now)) return false;
+    _firstAt ??= now;
+    _count++;
+    return true;
+  }
+}
+
+/// Monotonic, shared across automatic channel and mode requests.
+class VpnRetryWindow {
+  static const cooldownMs = 10000;
+  int? _failedAt;
+
+  int remaining(int now) {
+    final at = _failedAt;
+    if (at == null || now < at) return 0;
+    final left = cooldownMs - (now - at);
+    return left > 0 ? left : 0;
+  }
+
+  void failed(int now) => _failedAt = now;
+  void clear() => _failedAt = null;
 }

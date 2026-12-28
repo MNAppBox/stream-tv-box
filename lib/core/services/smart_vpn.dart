@@ -74,7 +74,7 @@ class SmartVpn {
     if (_vpn.vpnRequested != vpn) {
       unawaited(_vpn.setVpnEnabled(vpn));
     } else if (!_vpn.ready.value) {
-      unawaited(_vpn.retry());
+      unawaited(_vpn.retry(manual: false));
     }
   }
 
