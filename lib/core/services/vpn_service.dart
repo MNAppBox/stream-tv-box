@@ -164,9 +164,11 @@ class VpnService {
     await _run(rotate: true);
   }
 
-  static DeCandidates _newSources(VpnRequestScope scope) => DeCandidates(
+  final _discoveryCache = DeDiscoveryCache();
+  DeCandidates _newSources(VpnRequestScope scope) => DeCandidates(
+    cache: _discoveryCache,
     profiles: () => rootBundle.loadString(VpnBook.asset),
-    fetch: (uri) => VpnNetwork.fetch(uri, scope: scope),
+    fetch: (uri) => VpnNetwork.fetch(uri, scope: scope, discovery: true),
   );
   VpnRequestScope _requestScope = VpnRequestScope();
   late DeCandidates _sources = _newSources(_requestScope);

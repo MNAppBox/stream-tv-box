@@ -210,17 +210,20 @@ class VpnNetwork {
     }
   }
 
-  static Future<String> fetch(Uri uri, {VpnRequestScope? scope}) async {
+  static Future<String> fetch(Uri uri, {
+    VpnRequestScope? scope,
+    bool discovery = false,
+  }) async {
     final owner = scope ?? VpnRequestScope();
     for (var n = 0; ; n++) {
       owner.guard();
       try {
-        final body = await _once(uri, scope: owner);
+        final body = await _once(uri, scope: owner, discovery: discovery);
         owner.guard();
         return body;
       } on VpnFailure catch (e) {
         owner.guard();
-        if (n != 0 || !e.transient) rethrow;
+        if (discovery || n != 0 || !e.transient) rethrow;
         await owner.wait(Duration(milliseconds: uri == location ? 350 : 2000));
       }
     }
@@ -230,6 +233,7 @@ class VpnNetwork {
     Uri uri, {
     List<HttpClient>? active,
     VpnRequestScope? scope,
+    bool discovery = false,
   }) async {
     scope?.guard();
     final isFeed = uri == feed;
@@ -277,7 +281,9 @@ class VpnNetwork {
         throw const VpnFailure('zu viele Weiterleitungen');
       })().timeout(
         Duration(
-          seconds: isFeed
+          seconds: discovery
+              ? (isFeed ? 4 : 3)
+              : isFeed
               ? 30
               : uri == location
               ? 5

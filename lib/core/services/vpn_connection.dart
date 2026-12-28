@@ -195,6 +195,9 @@ extension _VpnConnection on VpnService {
       _checkMs += check.elapsedMilliseconds;
     }
     _guardVerified(stamp);
+    if (_publicBudgetSpent) {
+      throw const VpnFailure('V05 · Zeitüberschreitung');
+    }
     log.add(
       Event.vpnGeo,
       tag: _provider == 'IPinfo'
@@ -393,6 +396,7 @@ extension _VpnConnection on VpnService {
             Metric.count: group?.length ?? 0,
           },
         );
+        if (_publicBudgetSpent) break;
         if (group == null || group.isEmpty) continue;
         step = 'V01 · OpenVPN-Start';
         final error = await init;

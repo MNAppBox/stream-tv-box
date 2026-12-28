@@ -208,21 +208,31 @@ class VpnBook {
   }
 }
 
+/// Session-local discovery cache, independent of the current request scope.
+/// Public credentials are never written to disk.
+class DeDiscoveryCache {
+  String? password;
+  DateTime? fetchedAt;
+  List<DeServer>? gateServers;
+  DateTime? gateAt;
+}
+
 class DeCandidates {
   DeCandidates({
     required this.profiles,
     required this.fetch,
     DateTime Function()? now,
-  }) : _now = now ?? DateTime.now;
+    DeDiscoveryCache? cache,
+  }) : _now = now ?? DateTime.now,
+       _cache = cache ?? DeDiscoveryCache();
   final Future<String> Function() profiles;
   final Future<String> Function(Uri) fetch;
   final DateTime Function() _now;
-  String? _password;
-  DateTime? _fetchedAt;
+  final DeDiscoveryCache _cache;
   String bookStatus = '', gateStatus = '';
   void expire() {
-    _password = null;
-    _fetchedAt = null;
+    _cache.password = null;
+    _cache.fetchedAt = null;
   }
 
   Future<List<DeServer>> book() async {
@@ -235,16 +245,16 @@ class DeCandidates {
       if (parsed.isEmpty) return [];
       bookStatus = 'B03 · VPNBook';
       final now = _now();
-      final fetched = _fetchedAt;
+      final fetched = _cache.fetchedAt;
       final cached =
-          _password != null &&
+          _cache.password != null &&
           fetched != null &&
           !now.isBefore(fetched) &&
           now.difference(fetched) < const Duration(minutes: 30);
       if (!cached) {
         expire();
-        _password = VpnBook.publishedPassword(await fetch(VpnBook.page));
-        _fetchedAt = _now();
+        _cache.password = VpnBook.publishedPassword(await fetch(VpnBook.page));
+        _cache.fetchedAt = _now();
       }
       final values = [
         for (final server in parsed)
@@ -252,7 +262,7 @@ class DeCandidates {
             server.source,
             server.label,
             server.profile,
-            password: _password!,
+            password: _cache.password!,
             cachedLogin: cached,
           ),
       ];
@@ -291,6 +301,14 @@ class DeCandidates {
 
   Future<List<DeServer>> gate() async {
     gateStatus = 'G01 · VPN Gate';
+    final now = _now();
+    final at = _cache.gateAt;
+    final cached = _cache.gateServers;
+    if (at != null && cached != null && !now.isBefore(at) &&
+        now.difference(at) < Duration(minutes: cached.isEmpty ? 1 : 5)) {
+      gateStatus = 'VPN Gate · ${cached.length} DE-Server (Cache)';
+      return List.of(cached);
+    }
     try {
       final data = await fetch(VpnNetwork.feed);
       final report = Gate.inspect(data);
@@ -301,14 +319,17 @@ class DeCandidates {
           : report.servers.isEmpty
           ? 'G04 · Keine passenden Profile'
           : 'VPN Gate · ${report.servers.length} DE-Server';
-      return [
+      final values = [
         for (final gate in report.servers.take(4))
           DeServer(
             'VPN Gate',
-            'DE #${report.servers.indexOf(gate) + 1}',
+            'DE Gate ${gate.ip}',
             gate.config,
           ),
       ];
+      _cache.gateServers = List.unmodifiable(values);
+      _cache.gateAt = _now();
+      return values;
     } catch (e) {
       if (e is VpnFailure) gateStatus += ': ${e.detail}';
       return [];
