@@ -32,15 +32,23 @@ void main() {
     expect(m.connectionOrder(all, c, 4).first, b);
   });
   test('authentication and HTTP service errors are not route failures', () {
-    for (final s in ['L01 · HTTP 429', 'L01 · HTTP 503', 'V05 · auth_failed']) {
-      expect(RouteMemory.rememberFailure(s), false);
+    for (final s in [
+      'L01 · HTTP 429',
+      'L01 · HTTP 503',
+      'V05 · auth_failed',
+      'L01 · Zeitüberschreitung',
+      'L01 · DNS',
+      'L01 · Geo-Prüfung belegt',
+      'L01 · ungültige Antwort',
+      'L01 · Tunnel getrennt',
+    ]) {
+      expect(RouteMemory.rememberFailure(s), false, reason: s);
     }
     for (final s in [
       'L01 · Standort PL statt DE',
-      'L01 · Zeitüberschreitung',
       'V05 · error',
     ]) {
-      expect(RouteMemory.rememberFailure(s), true);
+      expect(RouteMemory.rememberFailure(s), true, reason: s);
     }
   });
 }
