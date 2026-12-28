@@ -31,11 +31,13 @@ extension _VpnMode on VpnService {
               : lost
               ? const Duration(milliseconds: 250)
               : const Duration(minutes: 2),
-          _run,
+          () { if (_foreground) unawaited(_run()); },
         );
       }
     } else {
-      _timer = Timer(const Duration(seconds: 15), _runDirect);
+      _timer = Timer(const Duration(seconds: 15), () {
+        if (_foreground) unawaited(_runDirect());
+      });
     }
   }
 
@@ -175,3 +177,4 @@ extension _VpnMode on VpnService {
     }
   }
 }
+

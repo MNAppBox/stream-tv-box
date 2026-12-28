@@ -213,8 +213,11 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
             }
             result.success(null);
         } catch (RuntimeException e) {
-            release();
-            result.error("PLAYER", "Player nicht verfügbar", null);
+            int kind = e instanceof IllegalStateException ? 1
+                    : e instanceof IllegalArgumentException ? 2
+                    : e instanceof SecurityException ? 3 : 4;
+            try { release(); } catch (RuntimeException cleanup) { kind = 5; }
+            result.error("PLAYER", "Player nicht verfügbar", kind);
         }
     }
 
@@ -519,3 +522,4 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         try { release(); } finally { clearPool(); }
     }
 }
+

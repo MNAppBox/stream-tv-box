@@ -181,6 +181,7 @@ enum Metric {
   ramTotalMiB,
   ramAvailableMiB,
   httpStatus,
+  nativeOpenFault,
 }
 
 enum AppErrorKind {
@@ -533,3 +534,4 @@ class TrafficDelta {
     };
   }
 }
+

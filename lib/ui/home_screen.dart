@@ -120,6 +120,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _cancelRefresh();
       EpgService.instance.cancel();
     } else {
+      _vpn.resumeMonitoring();
       _scheduleRefresh();
     }
   }
@@ -532,3 +533,4 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) => _buildView(context);
 }
+

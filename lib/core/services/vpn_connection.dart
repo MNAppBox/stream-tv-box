@@ -132,6 +132,9 @@ extension _VpnConnection on VpnService {
     );
     while (true) {
       _guardVpn(revision);
+      if (_publicBudgetSpent) {
+        throw const VpnFailure('V05 · Zeitüberschreitung');
+      }
       final stage = _vpn.currentStage;
       final action = policy.observe(
         elapsedMs: stageClock.elapsedMilliseconds,
@@ -364,7 +367,8 @@ extension _VpnConnection on VpnService {
       for (final fetch in [sources.book, sources.gate]) {
         // A repeated failure of both country endpoints is unlikely to
         // improve by spending another 30 seconds downloading public profiles.
-        if (providerIndex > 0 && geoTimeouts >= 3) break;
+        if (_publicBudgetSpent ||
+            (providerIndex > 0 && geoTimeouts > 0)) break;
         final watch = Stopwatch()..start();
         final tag = providerIndex++ == 0 ? Tag.vpnBook : Tag.vpnGate;
         final group = await _intent.untilChanged(fetch());
@@ -411,8 +415,12 @@ extension _VpnConnection on VpnService {
         }
         DeServer lookup(String id) => group.firstWhere((s) => s.label == id);
         final pending = labels.map(lookup).toList();
+        _geoCooldown.removeWhere((_, until) => until <= _clock.elapsedMilliseconds);
+        if (!rotate) {
+          pending.removeWhere((s) => _geoCooldown.containsKey(s.label));
+        }
         var refreshedLogin = false;
-        while (pending.isNotEmpty) {
+        while (pending.isNotEmpty && !_publicBudgetSpent && _attempts < 2) {
           _guardVpn(revision);
           final server = pending.removeAt(0);
           step = 'V03 · ${server.source}';
@@ -444,6 +452,7 @@ extension _VpnConnection on VpnService {
                 '${server.source} · ${server.label} · $why';
             if (why.startsWith('L01') && why.contains('Zeitüberschreitung')) {
               geoTimeouts++;
+              _geoCooldown[server.label] = _clock.elapsedMilliseconds + 30000;
             }
             badLogin = server.user != null && why.contains('auth_failed');
             final failed = '${server.label} · $why';
@@ -460,6 +469,7 @@ extension _VpnConnection on VpnService {
           step = 'V02 · Trennen';
           await _stop();
           _guardVpn(revision);
+          if (_publicBudgetSpent || _attempts >= 2) break;
           if (badLogin) {
             if (!refreshedLogin && server.cachedLogin) {
               refreshedLogin = true;
@@ -516,3 +526,4 @@ extension _VpnConnection on VpnService {
     }
   }
 }
+

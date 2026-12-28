@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show WidgetsBinding, AppLifecycleState;
 import 'package:openvpn_flutter/openvpn_flutter.dart';
 
 import 'de_provider.dart';
@@ -74,6 +75,11 @@ class VpnService {
   final message = ValueNotifier('VPN wird vorbereitet …');
   bool _busy = false, _enabled = true, _initialized = false;
   Timer? _timer;
+  final _geoCooldown = <String, int>{};
+  bool get _foreground => WidgetsBinding.instance.lifecycleState == null ||
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+  static const _publicBudgetMs = 12000;
+  bool get _publicBudgetSpent => _elapsed.elapsedMilliseconds >= _publicBudgetMs;
   final _initialization = VpnNativeOperation();
   final _disconnection = VpnNativeOperation();
   bool _lostWhileBusy = false;
@@ -194,6 +200,15 @@ class VpnService {
         if (ready.value && !_isConnected) _lost();
       }
       throw 'VPN nicht verfügbar.';
+    }
+  }
+
+  void resumeMonitoring() {
+    if (_busy || _timer?.isActive == true) return;
+    if (!ready.value) {
+      unawaited(retry());
+    } else {
+      _finishMode(_intent.revision);
     }
   }
 
@@ -408,3 +423,4 @@ class VpnService {
 
   String _provider = '';
 }
+

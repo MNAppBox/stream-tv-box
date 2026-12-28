@@ -352,7 +352,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
         },
       );
       _diagTunnel = _vpn.tunnelId;
-      final texture = await _bridge.invokeMethod<int>('open', {
+      final arguments = <String, Object?>{
         'id': id,
         'url': _channel.url,
         'neighborOrigins': neighborOrigins(
@@ -365,13 +365,35 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
         'initial': initial,
         'resilient': _resilient,
         'freshEstimate': initial < normal || _runtime.retried,
-      });
+      };
+      int? texture;
+      try {
+        texture = await _bridge.invokeMethod<int>('open', arguments);
+      } on PlatformException catch (error) {
+        if (!_current(id)) return;
+        final detail = error.details;
+        final kind = error.code == 'PLAYER' && detail is int &&
+                detail >= 1 && detail <= 5 ? detail : 6;
+        _diag(Event.playerIssue, tag: Tag.native,
+            data: {Metric.nativeOpenFault: kind});
+        // Retry only an invalid native state, once, on the same verified route.
+        if (kind != 1 || _background || !_vpn.ready.value ||
+            _vpn.tunnelId != tunnel) rethrow;
+        await _command('stop', id);
+        await _vpn.verify();
+        if (!_current(id) || _background || !_vpn.ready.value ||
+            _vpn.tunnelId != tunnel) return;
+        texture = await _bridge.invokeMethod<int>('open',
+            {...arguments, 'freshEstimate': true});
+      }
       if (!_current(id)) {
         await _command('stop', id);
         return;
       }
       _parkedId = 0;
       if (texture == null) {
+        _diag(Event.playerIssue, tag: Tag.native,
+            data: {Metric.nativeOpenFault: 7});
         await _compatibility();
       } else {
         setState(() => _texture = texture);
@@ -562,3 +584,4 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   @override
   Widget build(BuildContext context) => _buildView(context);
 }
+
