@@ -38,6 +38,18 @@ extension _AdaptiveEvents on _AdaptiveScreenState {
       _runtime.started();
       final nativeFrame = data['frameMs'] as int? ?? -1;
       _sourceStart.stop();
+      final refreshed = _pendingRefresh;
+      _pendingRefresh = null;
+      if (refreshed != null &&
+          _vpn.ready.value &&
+          refreshed.tunnel == _vpn.tunnelId &&
+          refreshed.revision == _selectionRevision &&
+          refreshed.channel.url == _channel.url) {
+        _AdaptiveScreenState._refreshedSources.started(
+          _vpn.tunnelId, _primary, _channel,
+          _AdaptiveScreenState._age.elapsedMilliseconds,
+        );
+      }
       if (_vpn.ready.value &&
           !_changed &&
           !_runtime.retried &&

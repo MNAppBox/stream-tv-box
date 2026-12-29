@@ -69,6 +69,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   static final _history = ChannelStart();
   static final _channelPlayback = ChannelPlayback();
   static final _sourceHistory = SourceHistory();
+  static final _refreshedSources = RefreshedSourceMemory();
   static final _age = Stopwatch()..start();
   String get _keyId => _channel.url;
   static _AdaptiveScreenState? _owner;
@@ -106,6 +107,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   final _sources = SourceFailover();
   int _refreshSelection = -1;
   Channel? _alternateSource;
+  ({Channel channel, int tunnel, int revision})? _pendingRefresh;
   bool _learnedSource = false;
   Channel get _primary => widget.channels[_index];
   Channel get _channel => _alternateSource ?? _primary;
@@ -240,7 +242,10 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     }
     if (!resume) {
       _sources.reset();
-      _alternateSource = _sourceHistory.choose(
+      _pendingRefresh = null;
+      _alternateSource = _refreshedSources.choose(
+        _vpn.tunnelId, _primary, _age.elapsedMilliseconds,
+      ) ?? _sourceHistory.choose(
         _vpn.tunnelId,
         _primary,
         widget.sourceCatalog ?? widget.channels,
@@ -608,4 +613,3 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   @override
   Widget build(BuildContext context) => _buildView(context);
 }
-

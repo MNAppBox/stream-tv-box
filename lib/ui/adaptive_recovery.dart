@@ -38,6 +38,13 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
       }
       problem = 'HLS-Medienstart';
     }
+    if (problem.isNotEmpty) {
+      _pendingRefresh = null;
+      _AdaptiveScreenState._refreshedSources.failed(
+        _vpn.tunnelId, _primary, _channel,
+        _AdaptiveScreenState._age.elapsedMilliseconds,
+      );
+    }
     final detected = problem == 'Freeze' || problem == 'Puffer';
     final cause = detected ? 'Netzwerk' : problem;
     final repeated = _stalls.repeated(
@@ -143,39 +150,49 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
     if (action == LiveAction.wait) return;
     rememberBuffering();
     if (_paused) action = LiveAction.stop;
-    if (!_paused &&
-        !_runtime.rendered &&
-        _smart.compare(
-          _smartSelection,
-          _channel.url,
-          rendered: _frame,
-          beforeMedia: _manifest < 0 && _media < 0,
-          error: problem,
-        )) {
-      if (!_vpn.vpnRequested) {
-        _smartSelection.noteDirectTcpComparison(
-          _manifestAttempt.tcpFailureWithoutResponse &&
-              _manifest < 0 && _media < 0,
-        );
-      }
-      await _switchSmart();
-      return;
-    }
     // Refresh only the original trusted catalog, once per selection.
-    final access = const ['HTTP 403', 'HTTP 404', 'HTTP 410'].contains(problem);
+    final access = SourceRefresh.accessFailure(problem);
+    if (access) action = LiveAction.stop;
+    Future<bool> compareRoute() async {
+      if (!_paused &&
+          !_runtime.rendered &&
+          _smart.compare(
+            _smartSelection,
+            _channel.url,
+            rendered: _frame,
+            beforeMedia: _manifest < 0 && _media < 0,
+            error: problem,
+          )) {
+        if (!_vpn.vpnRequested) {
+          _smartSelection.noteDirectTcpComparison(
+            _manifestAttempt.tcpFailureWithoutResponse &&
+                _manifest < 0 && _media < 0,
+          );
+        }
+        await _switchSmart();
+        return true;
+      }
+      return false;
+    }
+    if (!access && await compareRoute()) return;
+    if (!_current(id) || _background || _moving) return;
     final tcp = _manifestAttempt.tcpFailureWithoutResponse &&
         _manifest < 0 && _media < 0;
-    if (!_paused && !_frame && !_runtime.rendered &&
-        _vpn.ready.value && (access || tcp) &&
+    if (!_paused &&
+        _vpn.ready.value && (access || (tcp && !_frame && !_runtime.rendered)) &&
         _refreshSelection != _diagSelection) {
       _refreshSelection = _diagSelection;
       final revision = _selectionRevision;
       final tunnel = _vpn.tunnelId;
       final epoch = _vpn.evidenceRouteEpoch;
       final selected = _channel;
+      final hadFrame = _frame;
+      final hadRendered = _runtime.rendered;
       final service = PlaylistService();
       bool valid() => _current(id) && !_background && !_paused &&
-          !_frame && !_runtime.rendered && _vpn.ready.value &&
+          !_moving && _frame == hadFrame &&
+          _runtime.rendered == hadRendered && _vpn.ready.value &&
+          _channel.url == selected.url &&
           _selectionRevision == revision && _vpn.tunnelId == tunnel &&
           _vpn.evidenceRouteEpoch == epoch;
       void routeChanged() {
@@ -203,6 +220,7 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
       if (replacement != null) {
         _diagRecovery(Tag.sourceAlternative, problem);
         _alternateSource = replacement;
+        _pendingRefresh = (channel: replacement, tunnel: tunnel, revision: revision);
         _learnedSource = false;
         _sourceStart..reset()..start();
         _probe.select(tunnel, replacement.url,
@@ -211,6 +229,8 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
         return;
       }
     }
+    if (access && (problem == 'HTTP 403') && await compareRoute()) return;
+    if (!_current(id) || _background || _moving) return;
     final duplicateTcpRetry = _smartSelection.skipDuplicateVpnRetry(
       mode: _smart.mode.value,
       source: _channel.url,
@@ -368,4 +388,3 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
     }
   }
 }
-
