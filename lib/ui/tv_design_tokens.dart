@@ -155,7 +155,6 @@ class TvDesignTokens {
       iconColor: secondaryText,
       selectedColor: focus,
       selectedTileColor: surfaceRaised,
-      focusColor: Color(0x3366F0DC),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: _buttonStyle(filled: true),
