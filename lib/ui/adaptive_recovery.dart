@@ -161,6 +161,56 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
       await _switchSmart();
       return;
     }
+    // Refresh only the original trusted catalog, once per selection.
+    final access = const ['HTTP 403', 'HTTP 404', 'HTTP 410'].contains(problem);
+    final tcp = _manifestAttempt.tcpFailureWithoutResponse &&
+        _manifest < 0 && _media < 0;
+    if (!_paused && !_frame && !_runtime.rendered &&
+        _vpn.ready.value && (access || tcp) &&
+        _refreshSelection != _diagSelection) {
+      _refreshSelection = _diagSelection;
+      final revision = _selectionRevision;
+      final tunnel = _vpn.tunnelId;
+      final epoch = _vpn.evidenceRouteEpoch;
+      final selected = _channel;
+      final service = PlaylistService();
+      bool valid() => _current(id) && !_background && !_paused &&
+          !_frame && !_runtime.rendered && _vpn.ready.value &&
+          _selectionRevision == revision && _vpn.tunnelId == tunnel &&
+          _vpn.evidenceRouteEpoch == epoch;
+      void routeChanged() {
+        if (!valid()) service.close();
+      }
+      _vpn.ready.addListener(routeChanged);
+      Channel? replacement;
+      _diag(Event.playlistStart, tag: Tag.sourceAlternative);
+      try {
+        final items = await service.loadRemotePlaylist(
+          VpnService.playlistUrl, refresh: true,
+        ).timeout(const Duration(seconds: 4));
+        if (valid()) {
+          replacement = SourceRefresh.replacement(selected, items);
+          _diag(Event.playlistReady, tag: Tag.sourceAlternative,
+              data: {Metric.count: replacement == null ? 0 : 1});
+        }
+      } catch (_) {
+        if (valid()) _diag(Event.playlistFailure, tag: Tag.sourceAlternative);
+      } finally {
+        _vpn.ready.removeListener(routeChanged);
+        service.close();
+      }
+      if (!valid()) return;
+      if (replacement != null) {
+        _diagRecovery(Tag.sourceAlternative, problem);
+        _alternateSource = replacement;
+        _learnedSource = false;
+        _sourceStart..reset()..start();
+        _probe.select(tunnel, replacement.url,
+            _AdaptiveScreenState._age.elapsedMilliseconds);
+        await _open(resume: true);
+        return;
+      }
+    }
     final duplicateTcpRetry = _smartSelection.skipDuplicateVpnRetry(
       mode: _smart.mode.value,
       source: _channel.url,
@@ -318,3 +368,4 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
     }
   }
 }
+

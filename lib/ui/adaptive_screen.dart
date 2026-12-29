@@ -11,6 +11,8 @@ import '../core/services/playback_recovery.dart';
 import '../core/services/request_guard.dart';
 import '../core/services/manifest_attempt.dart';
 import '../core/services/source_failover.dart';
+import '../core/services/source_refresh.dart';
+import '../core/services/playlist_service.dart';
 import '../core/services/diagnostic_log.dart';
 import '../core/services/startup_media.dart' show StartupMediaWatch;
 import '../core/services/tunnel_resume.dart';
@@ -102,6 +104,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       : (_attempt.elapsedMilliseconds - _media).clamp(0, 1 << 30).toInt();
   late int _index = widget.index;
   final _sources = SourceFailover();
+  int _refreshSelection = -1;
   Channel? _alternateSource;
   bool _learnedSource = false;
   Channel get _primary => widget.channels[_index];
@@ -605,3 +608,4 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   @override
   Widget build(BuildContext context) => _buildView(context);
 }
+
