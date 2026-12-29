@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'active_vpn_measurement.dart';
 import 'diagnostic_log.dart';
 import 'dual_route_evidence.dart';
+import 'network_discovery_evidence.dart';
 import 'diagnostic_route.dart';
 import 'vpn_service.dart';
 
@@ -26,8 +27,10 @@ class ActiveVpnDiagnostics {
   DualRouteEvidence? _lastDual;
   String? _lastDualRoute;
   int? _lastDualAtMs;
+  bool _discovering = false, _discoveryCancelled = false;
+  final _discoveryHistory = <Map<String, Object>>[];
 
-  bool get busy => _active != null || _pinned;
+  bool get busy => _active != null || _pinned || _discovering;
   int get now => _clock.elapsedMilliseconds;
   /// Immutable copy of committed process-local measurements. No native calls.
   List<ActiveVpnMeasurement> get analysisSnapshot =>
@@ -44,6 +47,7 @@ class ActiveVpnDiagnostics {
     'exportAtMs': now,
     'results': _last.values.map((r) => r.toJson()).toList(),
     'routeTests': _suites.values.toList(),
+    'networkDiscovery': _discoveryHistory,
     if (_lastDual != null) 'dualRouteTest': {
       ..._lastDual!.toJson(),
       'route': _lastDualRoute,
@@ -74,6 +78,49 @@ class ActiveVpnDiagnostics {
   Future<String> run({required bool vpn, required String mode}) =>
       _run(vpn: vpn, mode: mode);
 
+  void _rememberDiscovery(Object? raw, String source, bool requestedVpn,
+      bool ready, String route) {
+    final result = NetworkDiscoveryEvidence.decode(raw);
+    _discoveryHistory.add({
+      ...result,
+      'source': source,
+      'vpnRequested': requestedVpn,
+      'ready': ready,
+      'route': route,
+      'atMs': now,
+    });
+    if (_discoveryHistory.length > 8) _discoveryHistory.removeAt(0);
+  }
+
+  /// Manual local snapshot, including when VPN is not ready.
+  Future<String> captureNetworkDiscovery() async {
+    if (busy) return 'busy';
+    _discovering = true;
+    _discoveryCancelled = false;
+    final requested = _vpn.vpnRequested;
+    final ready = _vpn.ready.value;
+    final epoch = _vpn.evidenceRouteEpoch;
+    final route = _route(requested);
+    Object? raw;
+    try {
+      raw = await _channel.invokeMapMethod<String, Object?>('discover')
+          .timeout(const Duration(seconds: 4));
+      if (_vpn.vpnRequested != requested ||
+          _vpn.evidenceRouteEpoch != epoch || _route(requested) != route) {
+        raw = {'status': 'routeChanged'};
+      }
+    } on TimeoutException {
+      raw = {'status': 'deadline'};
+    } catch (_) {
+      raw = {'status': 'error'};
+    } finally {
+      if (_discoveryCancelled) raw = {'status': 'cancelled'};
+      _discovering = false;
+    }
+    _rememberDiscovery(raw, 'manual', requested, ready, route);
+    return NetworkDiscoveryEvidence.decode(raw)['status'] as String;
+  }
+
   /// An explicit user request, sharing the existing test ownership and
   /// cancellation. Never changes the requested VPN mode or trains SmartVpn.
   Future<String> runDualRoute() async {
@@ -98,6 +145,9 @@ class ActiveVpnDiagnostics {
       _lastDual = result;
       _lastDualRoute = route;
       _lastDualAtMs = now;
+      if (raw is Map && raw.containsKey('discovery')) {
+        _rememberDiscovery(raw['discovery'], 'dual', true, true, route);
+      }
       return result.status;
     }
 
@@ -191,7 +241,7 @@ class ActiveVpnDiagnostics {
     String? expectedRoute,
   }) async {
     if (_pinned && expectedRoute == null) return 'busy';
-    if (_active != null) return 'busy';
+    if (_active != null || _discovering) return 'busy';
     if (mode != 'quick' && mode != 'stability') return 'invalid';
     final id = ++_serial;
     _active = id;
@@ -294,6 +344,7 @@ class ActiveVpnDiagnostics {
   }
 
   Future<void> cancel() async {
+    if (_discovering) _discoveryCancelled = true;
     if (_pinned) {
       _suiteCancelled = true;
       _vpn.cancelDiagnosticRoute();

@@ -2,7 +2,6 @@ package com.example.stream_box_tv
 
 import android.net.ConnectivityManager
 import android.net.Network
-import android.net.NetworkCapabilities
 import org.json.JSONObject
 import java.net.InetAddress
 
@@ -15,11 +14,7 @@ internal object DualRouteEvidence {
     fun physical(manager: ConnectivityManager): Network? = try {
         manager.allNetworks.filter { network ->
             val caps = manager.getNetworkCapabilities(network)
-            caps != null &&
-                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
-                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) &&
-                !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            NetworkDiscovery.eligible(caps)
         }.singleOrNull()
     } catch (_: RuntimeException) { null }
 

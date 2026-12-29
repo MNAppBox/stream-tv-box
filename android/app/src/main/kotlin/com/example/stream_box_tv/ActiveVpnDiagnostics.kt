@@ -69,6 +69,10 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
                         if (active?.id == call.argument<Number>("id")?.toLong()) cancel()
                         reply(result, null)
                     }
+                    "discover" -> if (closed || active != null) reply(result, mapOf("status" to "busy"))
+                        else NetworkDiscovery.dispatch(manager, worker, main, occupied) {
+                            if (!closed) reply(result, it)
+                        }
                     "trace" -> {
                         // Never queue a read behind a possibly stalled DNS call.
                         if (closed || active != null || occupied.get()) reply(result, null)
@@ -322,7 +326,11 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
                 return value
             }
             guard()
-            val direct = DualRouteEvidence.physical(manager)
+            val inventory = NetworkDiscovery.capture(manager)
+            guard()
+            timing["discovery"] = inventory.report
+            val direct = (if (inventory.report["status"] == "tooManyNetworks")
+                DualRouteEvidence.physical(manager) else inventory.candidate)
                 ?: return result("physicalUnavailable")
             physical = direct
             guard()

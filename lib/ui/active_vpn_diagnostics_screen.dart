@@ -94,6 +94,26 @@ class _ActiveVpnDiagnosticsScreenState extends State<ActiveVpnDiagnosticsScreen>
     });
   }
 
+  Future<void> _discover() async {
+    if (_running || _engine.busy) return;
+    setState(() {
+      _running = true;
+      _cancelling = false;
+      _status = 'Netzwerke werden erfasst …';
+    });
+    String result;
+    try {
+      result = await _engine.captureNetworkDiscovery();
+    } catch (_) {
+      result = 'error';
+    }
+    if (!mounted) return;
+    setState(() {
+      _running = _cancelling = false;
+      _status = result == 'ok' ? 'Netzwerke erfasst. JSON kopieren.' : _message(result);
+    });
+  }
+
   Future<void> _runDual() async {
     if (_running || _engine.busy || !_vpn.ready.value ||
         !_vpn.vpnRequested) return;
@@ -407,6 +427,12 @@ class _ActiveVpnDiagnosticsScreenState extends State<ActiveVpnDiagnosticsScreen>
                 'Für den anderen Pfad: mit Zurück zu Einstellungen, '
                 'Verbindungsmodus manuell ändern, auf Bereitschaft warten und erneut messen.',
               ),
+              const Divider(),
+              FilledButton.tonal(
+                onPressed: _running ? null : _discover,
+                child: const Text('Netzwerke erfassen (lokal)'),
+              ),
+              const Text('Nur lokale Android-Netzwerkdaten, keine Internetanfrage.'),
               const Divider(),
               Text(
                 'Dual-Route-Test (experimentell)',
