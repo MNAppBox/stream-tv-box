@@ -25,6 +25,9 @@ class ActiveVpnDiagnostics {
 
   bool get busy => _active != null || _pinned;
   int get now => _clock.elapsedMilliseconds;
+  /// Immutable copy of committed process-local measurements. No native calls.
+  List<ActiveVpnMeasurement> get analysisSnapshot =>
+      List.unmodifiable(_last.values);
   ActiveVpnMeasurement? latest(bool vpn, String mode) =>
       _last.latest(vpn, mode);
   ActiveVpnMeasurement? forRoute(String route, String mode) =>

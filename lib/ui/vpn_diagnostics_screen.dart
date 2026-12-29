@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../core/services/vpn_evidence.dart';
 import '../core/services/vpn_evidence_runtime.dart';
 import 'active_vpn_diagnostics_screen.dart';
+import 'root_cause_screen.dart';
 
 /// Explicit refresh of the archive only. No probes or routing controls.
 class VpnDiagnosticsScreen extends StatefulWidget {
@@ -68,9 +69,13 @@ class _VpnDiagnosticsScreenState extends State<VpnDiagnosticsScreen> {
   @override
   Widget build(BuildContext context) {
     final snapshot = _snapshot;
-    final rows = snapshot == null ? <VpnEvidence>[] : snapshot.rows
-        .where((row) => _history || row.session == snapshot.currentSession)
-        .toList();
+    final rows = snapshot == null
+        ? <VpnEvidence>[]
+        : snapshot.rows
+              .where(
+                (row) => _history || row.session == snapshot.currentSession,
+              )
+              .toList();
     final recent = rows.reversed.take(80).toList();
     return Scaffold(
       appBar: AppBar(title: const Text('VPN-Diagnose')),
@@ -80,11 +85,15 @@ class _VpnDiagnosticsScreenState extends State<VpnDiagnosticsScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text('Passive Messungen · keine zusätzlichen Netzwerkanfragen'),
+              const Text(
+                'Passive Messungen · keine zusätzlichen Netzwerkanfragen',
+              ),
               if (snapshot != null)
-                Text('${rows.length} Belege · Archiv: '
-                    '${snapshot.persisted ? "lokal gespeichert" : "nicht bestätigt"}'
-                    ' · Verworfen (Sitzung): ${snapshot.dropped}'),
+                Text(
+                  '${rows.length} Belege · Archiv: '
+                  '${snapshot.persisted ? "lokal gespeichert" : "nicht bestätigt"}'
+                  ' · Verworfen (Sitzung): ${snapshot.dropped}',
+                ),
               Wrap(
                 spacing: 8,
                 runSpacing: 4,
@@ -105,6 +114,15 @@ class _VpnDiagnosticsScreenState extends State<VpnDiagnosticsScreen> {
                     label: const Text('Aktiver Netzwerktest'),
                   ),
                   OutlinedButton.icon(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const RootCauseScreen(),
+                      ),
+                    ),
+                    icon: const Icon(Icons.analytics_outlined),
+                    label: const Text('Ursachenanalyse'),
+                  ),
+                  OutlinedButton.icon(
                     onPressed: snapshot == null || _busy ? null : _copy,
                     icon: const Icon(Icons.copy),
                     label: const Text('Gesamtes Archiv kopieren (JSON)'),
@@ -117,26 +135,36 @@ class _VpnDiagnosticsScreenState extends State<VpnDiagnosticsScreen> {
                 value: _history,
                 onChanged: (value) => setState(() => _history = value),
               ),
-              const Text('Link-MTU: konfiguriert, nicht Pfad-MTU. '
-                  'Fehlende Werte sind unbekannt. RouteIntent ist die '
-                  'gewählte Route, kein Nachweis der Socket-Bindung.'),
+              const Text(
+                'Link-MTU: konfiguriert, nicht Pfad-MTU. '
+                'Fehlende Werte sind unbekannt. RouteIntent ist die '
+                'gewählte Route, kein Nachweis der Socket-Bindung.',
+              ),
               if (_busy) const LinearProgressIndicator(),
               const Divider(),
               Expanded(
                 child: recent.isEmpty
-                    ? const Center(child: Text('Noch keine Messungen vorhanden.'))
+                    ? const Center(
+                        child: Text('Noch keine Messungen vorhanden.'),
+                      )
                     : ListView.builder(
                         itemCount: recent.length,
                         itemBuilder: (_, i) => Padding(
                           padding: const EdgeInsets.symmetric(vertical: 5),
-                          child: Text(_line(recent[i]),
-                              style: const TextStyle(fontFamily: 'monospace',
-                                  fontSize: 13)),
+                          child: Text(
+                            _line(recent[i]),
+                            style: const TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 13,
+                            ),
+                          ),
                         ),
                       ),
               ),
               if (rows.length > 80)
-                const Text('Anzeige: neueste 80 Belege. JSON enthält das Archiv.'),
+                const Text(
+                  'Anzeige: neueste 80 Belege. JSON enthält das Archiv.',
+                ),
             ],
           ),
         ),
