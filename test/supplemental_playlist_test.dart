@@ -12,6 +12,9 @@ const primary =
 const motor =
     '#EXTM3U\n#EXTINF:-1 tvg-id="Motorvision.de",Motorvision\n'
     'https://stream.ads.ottera.tv/playlist.m3u8?network_id=535\n';
+const autoBild =
+    '#EXTM3U\n#EXTINF:-1 tvg-id="AUTOBILD.de" group-title="Sport",AUTO BILD TV\n'
+    'https://auto-bild.personalstream.tv/v1/bildde/master.m3u8\n';
 const other =
     '#EXTM3U\n#EXTINF:-1 tvg-id="Other.de",Other\n'
     'https://example.test/other.m3u8\n';
@@ -27,8 +30,13 @@ void main() {
       final extra = SupplementalPlaylist(
         clientFactory: () => MockClient((r) async {
           requests++;
+          final url = r.url.toString();
           return http.Response(
-            r.url.toString() == SupplementalCatalog.urls.first ? other : motor,
+            url == SupplementalCatalog.urls.first
+                ? other
+                : url == SupplementalCatalog.urls.last
+                ? autoBild
+                : motor,
             200,
           );
         }),
@@ -44,10 +52,10 @@ void main() {
         refresh: true,
         supplementOnline: true,
       );
-      expect(items.map((c) => c.name), ['Main', 'Motorvision']);
-      expect(requests, 2);
-      expect((await service.loadHomePlaylist()).length, 2);
-      expect(requests, 2);
+      expect(items.map((c) => c.name), ['Main', 'Motorvision', 'AUTO BILD TV']);
+      expect(requests, 3);
+      expect((await service.loadHomePlaylist()).length, 3);
+      expect(requests, 3);
     },
   );
 
@@ -88,6 +96,54 @@ void main() {
       expect(await SupplementalPlaylist.cached(), isEmpty);
     },
   );
+
+  test('Kodinerds failure cannot invalidate the original strict refresh', () async {
+    final requested = <String>[];
+    final service = PlaylistService(
+      supplemental: SupplementalPlaylist(
+        clientFactory: () => MockClient((r) async {
+          final url = r.url.toString();
+          requested.add(url);
+          if (url == SupplementalCatalog.urls.last) {
+            return http.Response('error', 503);
+          }
+          return http.Response(motor, 200);
+        }),
+      ),
+    );
+    addTearDown(service.close);
+    expect((await service.loadSupplementalCatalog()).single.name, 'Motorvision');
+    expect(requested, unorderedEquals(SupplementalCatalog.urls.take(2)));
+    requested.clear();
+    await expectLater(
+      service.loadSupplementalCatalog(autoBildOnly: true),
+      throwsFormatException,
+    );
+    expect(requested, [SupplementalCatalog.urls.last]);
+  });
+
+  test('AUTO BILD refresh and local cache are independent of old sources', () async {
+    var removed = false;
+    final svc = SupplementalPlaylist(
+      clientFactory: () => MockClient((r) async {
+        final url = r.url.toString();
+        if (url == SupplementalCatalog.urls.last) {
+          return http.Response(removed ? other : autoBild, 200);
+        }
+        return http.Response('error', 503);
+      }),
+    );
+    addTearDown(svc.close);
+    final home = await svc.refresh();
+    expect(home.single.name, 'AUTO BILD TV');
+    expect(home.single.group, SupplementalCatalog.group);
+    expect((await SupplementalPlaylist.cached()).single.url, home.single.url);
+    final fresh = await svc.refresh(allowCache: false, autoBildOnly: true);
+    expect(fresh.single.id, home.single.id);
+    removed = true;
+    expect(await svc.refresh(allowCache: false, autoBildOnly: true), isEmpty);
+    expect(await SupplementalPlaylist.cached(), isEmpty);
+  });
 
   test('oversized response never becomes a cached catalog', () async {
     final svc = SupplementalPlaylist(

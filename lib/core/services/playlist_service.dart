@@ -133,8 +133,8 @@ class PlaylistService {
   }
 
   /// In-play recovery must use fresh data, never stale fallback entries.
-  Future<List<Channel>> loadSupplementalCatalog() =>
-      _supplemental.refresh(allowCache: false);
+  Future<List<Channel>> loadSupplementalCatalog({bool autoBildOnly = false}) =>
+      _supplemental.refresh(allowCache: false, autoBildOnly: autoBildOnly);
 
   List<Channel> parseM3u8(String content) {
     final lines = content.split(RegExp(r'\r?\n'));

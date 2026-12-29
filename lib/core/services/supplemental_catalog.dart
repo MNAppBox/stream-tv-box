@@ -15,9 +15,12 @@ typedef SupplementalScan = ({
 class SupplementalCatalog {
   static const group = 'Auto & Motor';
   static const prefix = 'supplement:';
+  static const autoBildIdentity = 'autobild.de';
+  static const autoBildSource = 2; // Zero-based; diagnostic source 3.
   static const urls = [
     'https://iptv-org.github.io/iptv/countries/de.m3u',
     'https://iptv-org.github.io/iptv/categories/auto.m3u',
+    'https://raw.githubusercontent.com/jnk22/kodinerds-iptv/master/iptv/kodi/kodi_tv.m3u',
   ];
 
   static const _names = <String, String>{
@@ -29,6 +32,7 @@ class SupplementalCatalog {
     'voxup.de': 'VOXup',
     'nitro.de': 'NITRO',
     'ntv.de': 'ntv',
+    autoBildIdentity: 'AUTO BILD TV',
     'motorvision.de': 'Motorvision',
     'motorvisionclassic.de': 'Motorvision Classic',
     'automotorundsport.de': 'auto motor und sport',
@@ -72,6 +76,14 @@ class SupplementalCatalog {
   static bool isSupplemental(Channel c) =>
       c.id.startsWith(prefix) && identity(c.tvgId) != null;
 
+  static bool isAutoBild(Channel c) =>
+      identity(c.tvgId) == autoBildIdentity;
+
+  // The new catalog is not authoritative for any other channel.
+  static bool _inSource(String key, int? sourceIndex) =>
+      sourceIndex == null ||
+      (sourceIndex == autoBildSource) == (key == autoBildIdentity);
+
   static bool _under(String host, String domain) =>
       host == domain || host.endsWith('.$domain');
 
@@ -92,6 +104,14 @@ class SupplementalCatalog {
     final path = u.path.toLowerCase();
     if (path.contains(RegExp(r'test|demo|preview|premium|drm|token'))) {
       return false;
+    }
+    // AUTO BILD's public FAST candidate from Kodinerds. No platform
+    // impersonation, credentials, query parameters or arbitrary redirects
+    // are introduced by this catalog policy. Playback remains unverified.
+    if (key == autoBildIdentity) {
+      return u.host == 'auto-bild.personalstream.tv' &&
+          RegExp(r'^/v1/bildde/[A-Za-z0-9_-]+\.m3u8$').hasMatch(u.path) &&
+          !u.hasQuery;
     }
     // Explicit, narrowly scoped candidate from Motorvision's OTTera partner.
     // Keep its normal advertising endpoint and never change parameters.
@@ -117,6 +137,7 @@ class SupplementalCatalog {
 
   static String _group(String key) {
     if ([
+      autoBildIdentity,
       'motorvision.de',
       'motorvisionclassic.de',
       'automotorundsport.de',
@@ -151,10 +172,21 @@ class SupplementalCatalog {
 
   /// Parse strict entry pairs. Options that would change network/player
   /// behaviour make the entire entry ineligible.
-  static List<Channel> parse(String body, {bool requireEntries = false}) =>
-      scan(body, requireEntries: requireEntries).items;
+  static List<Channel> parse(
+    String body, {
+    bool requireEntries = false,
+    int? sourceIndex,
+  }) => scan(
+    body,
+    requireEntries: requireEntries,
+    sourceIndex: sourceIndex,
+  ).items;
 
-  static SupplementalScan scan(String body, {bool requireEntries = false}) {
+  static SupplementalScan scan(
+    String body, {
+    bool requireEntries = false,
+    int? sourceIndex,
+  }) {
     final header = body.trimLeft().split(RegExp(r'\r?\n')).first.trim();
     if (body.length > 1500000 ||
         !(header == '#EXTM3U' || header.startsWith('#EXTM3U '))) {
@@ -197,7 +229,8 @@ class SupplementalCatalog {
       }
       if (pending) {
         rows++;
-        if (identity(id) != null) {
+        final key = identity(id);
+        if (key != null && _inSource(key, sourceIndex)) {
           known++;
           if (blocked) {
             excludedOptions++;

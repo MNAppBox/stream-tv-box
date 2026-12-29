@@ -602,7 +602,7 @@ class DiagnosticLog {
         '3 Bildstart, 4 Übergabe an alternativen Player, 5 beendet. '
         'startupTransportCode=1 TCP fehlgeschlagen, 2 TLS noch offen, 3 TLS fehlgeschlagen. '
         'Keine Aussage über die Gültigkeit des Links.',
-    'Zusatzlisten: supplementalSource=1 DE, 2 Auto; '
+    'Zusatzlisten: supplementalSource=1 DE, 2 Auto, 3 Kodinerds (AUTO BILD TV); '
         'supplementalOutcome=1 gültige Liste, 2 Zeitlimit, 3 HTTP-Fehler, '
         '4 ungültige/zu große Liste, 5 Abruffehler. '
         'Rows=Einträge, Known=Zielidentitäten, Blocked=Optionen/Markierungen, '

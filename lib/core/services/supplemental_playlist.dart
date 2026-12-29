@@ -10,7 +10,7 @@ import 'diagnostic_log.dart';
 import 'playlist_cache.dart';
 import 'supplemental_catalog.dart';
 
-/// Only the two fixed supplemental catalogs are requested. No per-channel
+/// Only the fixed supplemental catalogs are requested. No per-channel
 /// probes or network requests during primary catalog startup.
 class SupplementalPlaylist {
   SupplementalPlaylist({http.Client Function()? clientFactory})
@@ -38,7 +38,9 @@ class SupplementalPlaylist {
         DateTime.now().millisecondsSinceEpoch,
         preview: true,
       );
-      return stored == null ? [] : SupplementalCatalog.parse(stored.body);
+      return stored == null
+          ? []
+          : SupplementalCatalog.parse(stored.body, sourceIndex: index);
     } catch (_) {
       return [];
     }
@@ -96,7 +98,11 @@ class SupplementalPlaylist {
         (code) => status = code,
       ).timeout(_budget);
       if (_closed) throw StateError('Abgebrochen');
-      final scan = SupplementalCatalog.scan(body, requireEntries: true);
+      final scan = SupplementalCatalog.scan(
+        body,
+        requireEntries: true,
+        sourceIndex: index,
+      );
       final items = SupplementalCatalog.unique(scan.items);
       _record(index, 1, timer, status: status, scan: scan, count: items.length);
       // A formally valid empty catalog replaces old entries, rather than
@@ -167,7 +173,10 @@ class SupplementalPlaylist {
     );
   }
 
-  Future<List<Channel>> refresh({bool allowCache = true}) async {
+  Future<List<Channel>> refresh({
+    bool allowCache = true,
+    bool? autoBildOnly,
+  }) async {
     if (_closed) throw StateError('Abgebrochen');
     SharedPreferences? prefs;
     try {
@@ -176,7 +185,9 @@ class SupplementalPlaylist {
     if (_closed) throw StateError('Abgebrochen');
     final lists = await Future.wait([
       for (var i = 0; i < SupplementalCatalog.urls.length; i++)
-        _one(i, prefs, allowCache: allowCache),
+        if (autoBildOnly == null ||
+            autoBildOnly == (i == SupplementalCatalog.autoBildSource))
+          _one(i, prefs, allowCache: allowCache),
     ]);
     if (_closed) throw StateError('Abgebrochen');
     return SupplementalCatalog.unique(lists.expand((items) => items));

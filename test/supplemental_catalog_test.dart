@@ -192,6 +192,50 @@ void main() {
     },
   );
 
+  test('AUTO BILD is classified by stable identity, not the Sport label', () {
+    final data = feed([
+      '#EXTINF:-1 tvg-id="AUTOBILD.de" group-title="Sport",AUTO BILD TV\n'
+          'https://auto-bild.personalstream.tv/v1/bildde/master.m3u8\n',
+      entry('Motorvision.de', motor),
+      entry('VOX.de', 'https://vox.de/live.m3u8'),
+    ]);
+    final extra = SupplementalCatalog.parse(
+      data, sourceIndex: SupplementalCatalog.autoBildSource,
+    );
+    expect(extra.single.name, 'AUTO BILD TV');
+    expect(extra.single.id, 'supplement:autobild.de');
+    expect(SupplementalCatalog.isAutomotive(extra.single), isTrue);
+    expect(extra.single.group, SupplementalCatalog.group);
+    expect(SupplementalCatalog.parse(data, sourceIndex: 0).length, 2);
+    expect(SupplementalCatalog.parse(data, sourceIndex: 1).length, 2);
+    expect(SupplementalCatalog.parse(SupplementalCatalog.encode(extra)).single.id,
+        extra.single.id);
+  });
+
+  test('AUTO BILD only accepts its scoped public HTTPS endpoint', () {
+    const base = 'https://auto-bild.personalstream.tv';
+    final denied = SupplementalCatalog.parse(feed([
+      entry('AUTOBILD.de', '$base/v1/bildde/master.m3u8?token=x'),
+      entry('AUTOBILD.de', '$base/v1/other/master.m3u8'),
+      entry('AUTOBILD.de', '$base/v1/bildde/preview.m3u8'),
+      entry('AUTOBILD.de', '$base.evil.test/v1/bildde/master.m3u8'),
+      entry('AUTOBILD.de', '$base/v1/bildde/a%2Fb.m3u8'),
+      entry('AUTOBILD.de', '$base/v1/bildde/master.m3u8',
+          directive: '#EXTVLCOPT:http-referrer=x'),
+      entry('VOX.de', '$base/v1/bildde/master.m3u8'),
+    ]));
+    expect(denied, isEmpty);
+    final old = SupplementalCatalog.parse(feed([
+      entry('AUTOBILD.de', '$base/v1/bildde/master.m3u8'),
+    ])).single;
+    final newer = SupplementalCatalog.parse(feed([
+      entry('AUTOBILD.de', '$base/v1/bildde/master_v2.m3u8'),
+    ])).single;
+    expect(SourceRefresh.inspect(old, [newer]).outcome,
+        SourceRefreshOutcome.changed);
+    expect(SupplementalCatalog.unique([old, newer]), isEmpty);
+  });
+
   test('same channel identity survives URL rotation and cache round-trip', () {
     final old = SupplementalCatalog.parse(
       feed([entry('VOX.de@SD', 'https://vox.de/live/old.m3u8')]),

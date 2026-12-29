@@ -234,7 +234,10 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
           _selectionRevision == revision && _vpn.tunnelId == tunnel &&
           _vpn.evidenceRouteEpoch == epoch;
       final supplemental = SupplementalCatalog.isSupplemental(selected);
-      final memory = supplemental
+      final autoBild = supplemental && SupplementalCatalog.isAutoBild(selected);
+      final memory = autoBild
+          ? _AdaptiveScreenState._autoBildCatalogMemory
+          : supplemental
           ? _AdaptiveScreenState._supplementalCatalogMemory
           : _AdaptiveScreenState._sourceCatalogMemory;
       int now() => _AdaptiveScreenState._age.elapsedMilliseconds;
@@ -257,7 +260,7 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
         _diag(Event.playlistStart, tag: Tag.sourceAlternative);
         try {
           final items = await (supplemental
-              ? service.loadSupplementalCatalog()
+              ? service.loadSupplementalCatalog(autoBildOnly: autoBild)
               : service.loadRemotePlaylist(
                   PlaylistService.publicUrl, refresh: true,
                 )).timeout(const Duration(seconds: 4));
@@ -510,4 +513,3 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
     }
   }
 }
-
