@@ -25,8 +25,10 @@ import 'player_screen.dart';
 import '../core/services/smart_vpn.dart';
 import 'vpn_switch.dart';
 import 'player_widgets.dart';
+import 'quick_channel_drawer.dart';
 
 part 'adaptive_overlay.dart';
+part 'adaptive_navigation.dart';
 part 'adaptive_recovery.dart';
 part 'adaptive_events.dart';
 part 'adaptive_connection.dart';
@@ -88,6 +90,8 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   final _vpnFocus = FocusNode();
   final _autoFocus = FocusNode();
   final _playerFocus = FocusNode();
+  final _alternateFocus = FocusNode();
+  bool _listOpen = false;
   bool _smartStarted = false;
   final _clock = Stopwatch()..start();
   final _stalls = StallWindow();
@@ -451,202 +455,6 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
 
   void _redraw(VoidCallback callback) => setState(callback);
 
-  Future<void> _compatibility({AlternateMode? remember, int reason = 0}) async {
-    if (_error.isNotEmpty && !_allowManualRetry()) return;
-    if (_legacy ||
-        _comparisonBudget.expired ||
-        _moving ||
-        _background ||
-        !mounted ||
-        _reconnect.pending ||
-        !_vpn.ready.value)
-      return;
-    final index = _index;
-    final revision = _selectionRevision;
-    final tunnel = _vpn.tunnelId;
-    await _stop();
-    if (mounted &&
-        _owner == this &&
-        !_legacy &&
-        !_comparisonBudget.expired &&
-        _index == index &&
-        revision == _selectionRevision &&
-        _id == 0 &&
-        !_background &&
-        _vpn.ready.value &&
-        tunnel == _vpn.tunnelId) {
-      _resetComparisonBudget(outcome: 4);
-      _diag(Event.recovery, tag: Tag.compatibility,
-          data: {Metric.recoveryReason: reason});
-      setState(() {
-        _legacyMode = remember;
-        _legacyTunnel = tunnel;
-        _legacy = true;
-      });
-    }
-  }
-
-  void _fromLegacy(int index, int selection) {
-    if (!mounted || !_legacy) return;
-    _resetComparisonBudget();
-    _AdaptiveScreenState._routeRecovery.clear();
-    _selectionRevision++;
-    _probeTunnel = 0;
-    _sources.reset();
-    _retry.reset();
-    _changed = false;
-    _start
-      ..reset()
-      ..start();
-    setState(() {
-      _legacy = false;
-      _legacyMode = null;
-      _index = index;
-      _diagSelection = selection;
-      _alternateSource = null;
-      _frame = _paused = false;
-      _waiting = _overlay = true;
-      _error = '';
-      _segments = _height = 0;
-      _resilient = false;
-      _manifest = _media = _nativeSetup = _nativeFrame = -1;
-      _rate = _buffer = 0;
-    });
-    _smartSelection = _smart.select(
-      _primary.url,
-      diagnosticSelection: _diagSelection,
-    );
-    _reconnect.reset();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && !_legacy && _index == index) unawaited(_open());
-    });
-  }
-
-  void _zap(int delta) {
-    if (_moving || _legacy || _networkStopping || widget.channels.length < 2)
-      return;
-    _playerFocus.requestFocus();
-    _resetComparisonBudget();
-    _reconnect.reset();
-    _selectionRevision++;
-    _start
-      ..reset()
-      ..start();
-    unawaited(_stop(park: true));
-    setState(() {
-      _index = (_index + delta) % widget.channels.length;
-      _diagSelection = DiagnosticLog.instance.select(_index, zap: true);
-      _alternateSource = null;
-      _sources.reset();
-      _overlay = _waiting = true;
-      _frame = _paused = false;
-      _error = '';
-      _segments = _height = 0;
-      _resilient = false;
-      _manifest = _media = _nativeSetup = _nativeFrame = -1;
-      _rate = _buffer = 0;
-    });
-    _smartSelection = _smart.select(
-      _primary.url,
-      diagnosticSelection: _diagSelection,
-    );
-    _retry.reset();
-    _zapTimer = Timer(const Duration(milliseconds: 60), _open);
-  }
-
-  void _select() {
-    if (_legacy) return;
-    if (_comparisonBudget.expired) {
-      if (_moving || _networkStopping) return;
-      _smartSelection.resetComparison();
-      _resetComparisonBudget();
-      _reconnect.reset();
-      _AdaptiveScreenState._sourceRecovery.clear(_channel.url);
-      _AdaptiveScreenState._routeRecovery.clear();
-      _AdaptiveScreenState._sourceCatalogMemory.clear();
-      _AdaptiveScreenState._supplementalCatalogMemory.clear();
-      _AdaptiveScreenState._autoBildCatalogMemory.clear();
-      _refreshSelection = -1;
-      _start
-        ..reset()
-        ..start();
-      _redraw(() {
-        _error = '';
-        _paused = false;
-        _waiting = true;
-      });
-      _diag(Event.manualRetry);
-      unawaited(_open());
-      return;
-    }
-    if (_reconnect.pending) {
-      _retryConnection();
-      return;
-    }
-    if (_moving) return;
-    if (_error.isNotEmpty || (_paused && _id == 0)) {
-      if (_error.isNotEmpty && !_allowManualRetry()) return;
-      if (_error.isNotEmpty) {
-        _AdaptiveScreenState._sourceRecovery.clear(_channel.url);
-        _AdaptiveScreenState._routeRecovery.clear();
-        _AdaptiveScreenState._sourceCatalogMemory.clear();
-        _AdaptiveScreenState._supplementalCatalogMemory.clear();
-        _AdaptiveScreenState._autoBildCatalogMemory.clear();
-        _refreshSelection = -1;
-        _diag(Event.manualRetry, failure: Failure.classify(_error));
-      }
-      _start
-        ..reset()
-        ..start();
-      unawaited(_open());
-    } else if (_frame) {
-      setState(() => _paused = !_paused);
-      _diag(_paused ? Event.pause : Event.play);
-      _progress.reset();
-      if (_paused) {
-        _stalls.clear();
-        _playback.reset(_segments);
-        _stall.stop();
-      } else if (_waiting) {
-        _stall
-          ..reset()
-          ..start();
-      }
-      unawaited(_command(_paused ? 'pause' : 'play', _id));
-      _info();
-    }
-  }
-
-  KeyEventResult _key(FocusNode _, KeyEvent event) {
-    if (event is! KeyDownEvent) return KeyEventResult.ignored;
-    final k = event.logicalKey;
-    if (k == LogicalKeyboardKey.arrowUp || k == LogicalKeyboardKey.channelUp) {
-      _zap(1);
-    } else if (k == LogicalKeyboardKey.arrowDown ||
-        k == LogicalKeyboardKey.channelDown) {
-      _zap(-1);
-    } else if (k == LogicalKeyboardKey.arrowRight) {
-      final target = _autoFocus.hasFocus
-          ? _playerFocus
-          : _vpnFocus.hasFocus
-          ? _autoFocus
-          : _vpnFocus;
-      _info();
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && !_legacy) target.requestFocus();
-      });
-    } else if (k == LogicalKeyboardKey.arrowLeft) {
-      unawaited(_compatibility());
-    } else if (k == LogicalKeyboardKey.select ||
-        k == LogicalKeyboardKey.enter ||
-        k == LogicalKeyboardKey.mediaPlayPause) {
-      _select();
-    } else {
-      return KeyEventResult.ignored;
-    }
-    return KeyEventResult.handled;
-  }
-
   @override
   void dispose() {
     _resetComparisonBudget();
@@ -661,6 +469,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     unawaited(_smart.leave(_smartSelection, stopped));
     _vpnFocus.dispose();
     _autoFocus.dispose();
+    _alternateFocus.dispose();
     _playerFocus.dispose();
     super.dispose();
   }

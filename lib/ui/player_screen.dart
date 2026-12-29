@@ -15,10 +15,12 @@ import '../core/services/tunnel_resume.dart';
 import '../core/services/vpn_service.dart';
 import '../core/services/stream_speed.dart';
 import 'player_widgets.dart';
+import 'quick_channel_drawer.dart';
 import '../core/services/smart_vpn.dart';
 import 'vpn_switch.dart';
 
 part 'player_view.dart';
+part 'player_navigation.dart';
 part 'player_runtime.dart';
 part 'player_connection.dart';
 part 'player_diagnostics.dart';
@@ -98,38 +100,6 @@ class _PlayerScreenState extends State<PlayerScreen>
   bool _listOpen = false, _menuOpen = false;
   final _focus = FocusNode();
   final _itemFocus = FocusNode();
-  ScrollController? _scroll;
-
-  void _openList() {
-    _scroll?.dispose();
-    _scroll = ScrollController(initialScrollOffset: _index * 56.0);
-    setState(() => _listOpen = true);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _itemFocus.requestFocus();
-    });
-  }
-
-  void _openMenu() => setState(() => _menuOpen = true);
-
-  void _closeList() {
-    setState(() => _listOpen = _menuOpen = false);
-    _focus.requestFocus();
-  }
-
-  void _choose(int i) {
-    _closeList();
-    if (i != _index) _zap(i - _index);
-  }
-
-  void _favorite() {
-    Library.toggle(_key);
-    _info();
-  }
-
-  void _resize() {
-    setState(() => _fit = (_fit + 1) % _fits.length);
-    _info();
-  }
 
   @override
   void initState() {
@@ -466,38 +436,6 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
   }
 
-  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent) return KeyEventResult.ignored;
-    final key = event.logicalKey;
-    // While the list is open, arrows and OK belong to the list.
-    if (_listOpen || _menuOpen) return KeyEventResult.ignored;
-    if (key == LogicalKeyboardKey.arrowLeft) {
-      _openList();
-      return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.arrowRight) {
-      _openMenu();
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _itemFocus.requestFocus();
-      });
-      return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.arrowUp ||
-        key == LogicalKeyboardKey.channelUp) {
-      _zap(1);
-    } else if (key == LogicalKeyboardKey.arrowDown ||
-        key == LogicalKeyboardKey.channelDown) {
-      _zap(-1);
-    } else if (key == LogicalKeyboardKey.select ||
-        key == LogicalKeyboardKey.enter ||
-        key == LogicalKeyboardKey.mediaPlayPause) {
-      _select();
-    } else {
-      return KeyEventResult.ignored;
-    }
-    return KeyEventResult.handled;
-  }
-
   @override
   void dispose() {
     _diagClose();
@@ -515,7 +453,6 @@ class _PlayerScreenState extends State<PlayerScreen>
     _smart.legacyDisposed(_smartSelection, disposed);
     _focus.dispose();
     _itemFocus.dispose();
-    _scroll?.dispose();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
   }

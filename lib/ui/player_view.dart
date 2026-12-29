@@ -26,28 +26,31 @@ extension _PlayerView on _PlayerScreenState {
                 const ColoredBox(color: Colors.black),
               if (_loading || _failed)
                 Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (_loading) const CircularProgressIndicator(),
-                      const SizedBox(height: 12),
-                      Text(_status, textAlign: TextAlign.center),
-                      if (_reconnect.pending) ...[
-                        const Text('Verbindung wird wiederhergestellt …'),
-                        VpnSwitch(
-                          onToggle: _toggleSmart,
-                          enabled:
-                              !_recovering && !_networkStopping && !_returning,
-                        ),
-                        TextButton(
-                          onPressed: _retryConnection,
-                          child: const Text('Erneut versuchen'),
-                        ),
+                  child: ExcludeFocus(
+                    excluding: _listOpen || _menuOpen,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (_loading) const CircularProgressIndicator(),
+                        const SizedBox(height: 12),
+                        Text(_status, textAlign: TextAlign.center),
+                        if (_reconnect.pending) ...[
+                          const Text('Verbindung wird wiederhergestellt …'),
+                          VpnSwitch(
+                            onToggle: _toggleSmart,
+                            enabled:
+                                !_recovering && !_networkStopping && !_returning,
+                          ),
+                          TextButton(
+                            onPressed: _retryConnection,
+                            child: const Text('Erneut versuchen'),
+                          ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                 ),
-              if (_showInfo)
+              if (_showInfo && !_listOpen && !_menuOpen)
                 Positioned.fill(
                   child: SafeArea(
                     minimum: const EdgeInsets.all(16),
@@ -89,8 +92,8 @@ extension _PlayerView on _PlayerScreenState {
                   ),
                 ),
               if (_menuOpen)
-                Positioned(
-                  right: 48,
+                PositionedDirectional(
+                  end: 48,
                   top: 48,
                   width: 320,
                   child: Material(
@@ -135,29 +138,12 @@ extension _PlayerView on _PlayerScreenState {
                   ),
                 ),
               if (_listOpen)
-                Positioned(
-                  left: 0,
-                  top: 0,
-                  bottom: 0,
-                  width: 320,
-                  child: Material(
-                    color: Colors.black87,
-                    child: ListView.builder(
-                      controller: _scroll,
-                      itemExtent: 56,
-                      itemCount: widget.channels.length,
-                      itemBuilder: (_, i) => ListTile(
-                        focusNode: i == _index ? _itemFocus : null,
-                        selected: i == _index,
-                        focusColor: Colors.blue.shade700,
-                        title: Text(
-                          '${i + 1}  ${widget.channels[i].name}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        onTap: () => _choose(i),
-                      ),
-                    ),
+                Positioned.fill(
+                  child: QuickChannelDrawer(
+                    channels: widget.channels,
+                    currentIndex: _index,
+                    onSelected: _choose,
+                    onClose: _closeList,
                   ),
                 ),
             ],

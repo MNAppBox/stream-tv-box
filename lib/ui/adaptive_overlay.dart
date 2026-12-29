@@ -1,18 +1,16 @@
 part of 'adaptive_screen.dart';
 
 extension _AdaptiveOverlay on _AdaptiveScreenState {
-  void _leave() {
-    if (mounted && ModalRoute.of(context)?.isCurrent == true) {
-      Navigator.of(context).pop();
-    }
-  }
-
   void _info() {
     _infoTimer?.cancel();
     _redraw(() => _overlay = true);
     _infoTimer = Timer(const Duration(seconds: 5), () {
-      if (mounted && !_vpnFocus.hasFocus && !_autoFocus.hasFocus)
+      if (mounted &&
+          !_vpnFocus.hasFocus &&
+          !_autoFocus.hasFocus &&
+          !_alternateFocus.hasFocus) {
         _redraw(() => _overlay = false);
+      }
     });
   }
 
@@ -36,14 +34,7 @@ extension _AdaptiveOverlay on _AdaptiveScreenState {
                   _select,
                 ),
                 (Icons.skip_next, 'Weiter', () => _zap(1)),
-                (Icons.list, 'Senderliste', _leave),
-                (
-                  Icons.swap_horiz,
-                  'Alternativer Player',
-                  () {
-                    unawaited(_compatibility());
-                  },
-                ),
+                (Icons.list, 'Senderliste', _openList),
               ],
             ),
             VpnSwitch(
@@ -56,6 +47,13 @@ extension _AdaptiveOverlay on _AdaptiveScreenState {
               onPressed: _moving || _networkStopping
                   ? null
                   : () => _changeSmartMode(SmartMode.automatic),
+            ),
+            TextButton(
+              focusNode: _alternateFocus,
+              onPressed: _moving || _networkStopping
+                  ? null
+                  : () => unawaited(_compatibility()),
+              child: const Text('Alternativer Player'),
             ),
             if (pending && _error.isEmpty && (!_paused || _reconnect.pending))
               const Padding(
@@ -82,7 +80,7 @@ extension _AdaptiveOverlay on _AdaptiveScreenState {
                 const Text('Wiedergabe wird vorbereitet …'),
               if (pending)
                 const Text(
-                  '← / lange drücken · Alternativer Player',
+                  'Alternativer Player · über die Bedienelemente',
                   textAlign: TextAlign.center,
                   style: TextStyle(fontSize: 12),
                 ),
@@ -132,29 +130,54 @@ extension _AdaptiveView on _AdaptiveScreenState {
     }
     final pending =
         _reconnect.pending || _moving || _waiting || _error.isNotEmpty;
-    return Scaffold(
-      backgroundColor: Colors.black,
-      body: Focus(
-        focusNode: _playerFocus,
-        autofocus: true,
-        onKeyEvent: _key,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: _error.isEmpty && !_reconnect.pending ? _info : _select,
-          onDoubleTap: _select,
-          onLongPress: _compatibility,
-          onVerticalDragEnd: (d) => _zap((d.primaryVelocity ?? 0) < 0 ? 1 : -1),
+    return PopScope(
+      canPop: !_listOpen,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _listOpen) _closeList();
+      },
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: Focus(
+          focusNode: _playerFocus,
+          autofocus: true,
+          onKeyEvent: _key,
           child: Stack(
             fit: StackFit.expand,
             children: [
-              if (_texture != null && _frame)
-                Center(
-                  child: AspectRatio(
-                    aspectRatio: _ratio,
-                    child: Texture(textureId: _texture!),
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: _error.isEmpty && !_reconnect.pending ? _info : _select,
+                onDoubleTap: _select,
+                onLongPress: _compatibility,
+                onVerticalDragEnd: (d) =>
+                    _zap((d.primaryVelocity ?? 0) < 0 ? 1 : -1),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (_texture != null && _frame)
+                      Center(
+                        child: AspectRatio(
+                          aspectRatio: _ratio,
+                          child: Texture(textureId: _texture!),
+                        ),
+                      ),
+                    if (pending || (!_listOpen && (_overlay || _paused)))
+                      ExcludeFocus(
+                        excluding: _listOpen,
+                        child: _details(pending),
+                      ),
+                  ],
+                ),
+              ),
+              if (_listOpen)
+                Positioned.fill(
+                  child: QuickChannelDrawer(
+                    channels: widget.channels,
+                    currentIndex: _index,
+                    onSelected: _choose,
+                    onClose: _closeList,
                   ),
                 ),
-              if (pending || _overlay || _paused) _details(pending),
             ],
           ),
         ),
