@@ -38,6 +38,24 @@ internal object DualRouteEvidence {
         else Sample(InetAddress.getByName(ip), country)
     } catch (_: Exception) { null }
 
+    // Expose only address families and equality, never address bytes or text.
+    fun details(before: Sample, direct: Sample, after: Sample): Map<String, Any> {
+        fun family(sample: Sample) = if (sample.address.address.size == 4) 4 else 6
+        return mapOf(
+            "vpnBeforeFamily" to family(before),
+            "directFamily" to family(direct),
+            "vpnAfterFamily" to family(after),
+            "vpnEgressChanged" to (before.address != after.address),
+            "directEqualsVpnBefore" to (direct.address == before.address),
+            "directEqualsVpnAfter" to (direct.address == after.address),
+            "vpnCountryVerified" to (before.country == "DE" && after.country == "DE"),
+            // Caller checks the network identities and cancellation before
+            // returning the result; this is observed stability, not proof
+            // that a VPN provider never briefly reconnected between samples.
+            "sameNetworkObserved" to true
+        )
+    }
+
     // Same observed VPN egress before and after the direct request. Different
     // IP families or changing VPN egress are inconclusive, not successes.
     fun compare(before: Sample, direct: Sample, after: Sample): String {

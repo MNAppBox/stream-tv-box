@@ -310,8 +310,17 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
         }
 
         private fun measureDual(): Map<String, Any> {
-            fun result(status: String) = mapOf<String, Any>(
-                "status" to status, "elapsedMs" to (now() - begin))
+            val timing = linkedMapOf<String, Any>()
+            fun result(status: String, details: Map<String, Any> = emptyMap()) =
+                mapOf<String, Any>("status" to status, "detailVersion" to 2,
+                    "elapsedMs" to (now() - begin)) + timing + details
+            fun sample(http: OkHttpClient, name: String): DualRouteEvidence.Sample? {
+                val started = now()
+                val value = routeSample(http)
+                guard()
+                timing[name] = now() - started
+                return value
+            }
             guard()
             val direct = DualRouteEvidence.physical(manager)
                 ?: return result("physicalUnavailable")
@@ -319,15 +328,16 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
             guard()
             directClient = createClient(direct)
             val tunnel = requireNotNull(client)
-            val first = routeSample(tunnel)
+            val first = sample(tunnel, "vpnBeforeMs")
                 ?: return result("vpnProbeFailed")
             if (first.country != "DE") return result("vpnNotVerified")
-            val local = routeSample(requireNotNull(directClient))
+            val local = sample(requireNotNull(directClient), "directMs")
                 ?: return result("directProbeFailed")
-            val last = routeSample(tunnel)
+            val last = sample(tunnel, "vpnAfterMs")
                 ?: return result("vpnProbeFailed")
             guard()
-            return result(DualRouteEvidence.compare(first, local, last))
+            return result(DualRouteEvidence.compare(first, local, last),
+                DualRouteEvidence.details(first, local, last))
         }
 
         private fun waitUntil(at: Long) {
