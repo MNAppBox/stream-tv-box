@@ -52,6 +52,11 @@ class SmartVpn {
       url,
       preference(url),
       diagnosticSelection: diagnosticSelection,
+      reuseReadyVpn: _active != null &&
+          mode.value == SmartMode.automatic &&
+          _vpn.vpnRequested &&
+          _vpn.ready.value &&
+          !_vpn.diagnosticActive,
     );
     _active = s;
     _legacyStopped = null;
@@ -169,3 +174,4 @@ class SmartVpn {
     _apply(mode.value == SmartMode.always);
   }
 }
+

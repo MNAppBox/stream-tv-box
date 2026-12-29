@@ -25,6 +25,26 @@ bool compare(
 );
 
 void main() {
+  test('unknown source can reuse ready VPN without learning a requirement', () {
+    final s = SmartSelection(url, SmartPreference.unknown, reuseReadyVpn: true);
+    expect(s.wantsVpn(auto), true);
+    expect(s.wantsVpn(SmartMode.direct), false);
+    expect(s.success(auto, url, true), null);
+    expect(s.preference, SmartPreference.unknown);
+    expect(compare(s, vpn: true), true);
+    expect(s.wantsVpn(auto), false);
+    expect(compare(s), false);
+    expect(s.success(auto, url, false), SmartPreference.direct);
+  });
+
+  test('known direct source never inherits VPN; reset clears reuse', () {
+    final direct = SmartSelection(url, SmartPreference.direct, reuseReadyVpn: true);
+    expect(direct.wantsVpn(auto), false);
+    final unknown = SmartSelection(url, SmartPreference.unknown, reuseReadyVpn: true);
+    unknown.resetComparison();
+    expect(unknown.wantsVpn(auto), false);
+  });
+
   test('unknown and direct-confirmed sources do not start VPN', () {
     for (final p in [SmartPreference.unknown, SmartPreference.direct]) {
       final s = SmartSelection(url, p);
@@ -206,3 +226,4 @@ void main() {
     );
   });
 }
+

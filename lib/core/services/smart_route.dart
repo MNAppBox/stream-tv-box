@@ -94,11 +94,14 @@ class SmartSelection {
     this.url,
     SmartPreference preference, {
     this.diagnosticSelection,
-  }) : _preference = preference;
+    bool reuseReadyVpn = false,
+  }) : _preference = preference,
+       _reuseReadyVpn = reuseReadyVpn && preference == SmartPreference.unknown;
   final String url;
   final int? diagnosticSelection;
   SmartPreference _preference;
   SmartPreference get preference => _preference;
+  bool _reuseReadyVpn;
   bool _trial = false;
   bool _directTcpFailure = false;
   bool _directRetry = false;
@@ -108,7 +111,7 @@ class SmartSelection {
     SmartMode.always => true,
     SmartMode.direct => false,
     SmartMode.automatic =>
-      !_directRetry && (_trial || preference == SmartPreference.vpn),
+      !_directRetry && (_trial || _reuseReadyVpn || preference == SmartPreference.vpn),
   };
 
   bool compare({
@@ -132,7 +135,7 @@ class SmartSelection {
       return true;
     }
     // A cached preference is not a permanent VPN requirement.
-    if (vpn && preference == SmartPreference.vpn) {
+    if (vpn && (_reuseReadyVpn || preference == SmartPreference.vpn)) {
       _directRetry = true;
       return true;
     }
@@ -179,6 +182,8 @@ class SmartSelection {
   }
 
   void resetComparison() {
+    _reuseReadyVpn = false;
     _trial = _directRetry = _learned = _directTcpFailure = false;
   }
 }
+
