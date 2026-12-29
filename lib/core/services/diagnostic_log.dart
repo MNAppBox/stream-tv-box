@@ -59,6 +59,8 @@ enum Event {
   vpnAttemptDeferred,
   vpnRetryDeferred,
   startupRetrySuppressed,
+  activeTestStart,
+  activeTestEnd,
 }
 
 enum Tag {
@@ -213,6 +215,8 @@ enum Metric {
   evidenceRouteEpoch,
   evidenceRouteIntent,
   evidenceEngine,
+  activeTestMode,
+  activeTestOutcome,
 }
 
 enum AppErrorKind {
@@ -470,10 +474,14 @@ class DiagnosticLog {
       for (final e in values.entries)
         '${e.key.name}=${e.value is int ? e.value : e.value.toStringAsFixed(2)}',
     ].join(' | ');
-    if (event == Event.playerIssue || event == Event.appError ||
-        event == Event.vpnFailure || event == Event.playerFailure ||
+    if (event == Event.playerIssue ||
+        event == Event.appError ||
+        event == Event.vpnFailure ||
+        event == Event.playerFailure ||
         event == Event.vpnAttemptDeferred ||
-        event == Event.startupRetrySuppressed) {
+        event == Event.startupRetrySuppressed ||
+        event == Event.activeTestStart ||
+        event == Event.activeTestEnd) {
       while (_critical.isNotEmpty &&
           (_critical.length >= 160 || _criticalChars + line.length > 24000)) {
         _criticalChars -= _critical.removeFirst().length;

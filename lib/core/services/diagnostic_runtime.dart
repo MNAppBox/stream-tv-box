@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'active_vpn_diagnostics.dart';
 import 'diagnostic_history.dart';
 import 'diagnostic_log.dart';
 import 'vpn_evidence_runtime.dart';
@@ -159,6 +160,8 @@ class DiagnosticRuntime with WidgetsBindingObserver {
     Event.recovery,
     Event.networkLost,
     Event.smartComparison,
+    Event.activeTestStart,
+    Event.activeTestEnd,
   };
 
   void _recorded(Event event) {
@@ -336,8 +339,20 @@ class DiagnosticRuntime with WidgetsBindingObserver {
     final old = includePrevious
         ? (_history.isNotEmpty ? _history : [if (_legacy != null) _legacy!])
         : const <String>[];
+    final trace = includePrevious
+        ? await ActiveVpnDiagnostics.readTrace()
+        : null;
+    final current = log.report();
+    final boundary = current.indexOf('\nZEITVERLAUF');
+    final withTrace = trace == null
+        ? current
+        : boundary < 0
+        ? '$current\nLetzter gespeicherter aktiver Test (ggf. frühere Sitzung):\n$trace'
+        : '${current.substring(0, boundary)}\n'
+              'Letzter gespeicherter aktiver Test (ggf. frühere Sitzung):\n'
+              '$trace${current.substring(boundary)}';
     return composeDiagnosticReport(
-      log.report(),
+      withTrace,
       old,
       persisted: _opened && !_writeFailed && _savedRevision == log.revision,
     );

@@ -19,6 +19,7 @@ import java.io.InterruptedIOException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Explicit opt-in probes only. Never starts/stops a VPN, uses a protected
@@ -28,11 +29,14 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
     private val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
+    private val trace = ActiveTestTrace(context.applicationContext)
     private val channel = MethodChannel(messenger, "stream_box_tv/active_diagnostics")
     private var active: Run? = null // main thread only
     private var closed = false
 
     companion object {
+        // Also protects against a recreated Activity while a previous DNS call settles.
+        private val occupied = AtomicBoolean(false)
         private const val BASE = "https://speed.cloudflare.com"
         private const val DOWNLOAD = 4 * 1024 * 1024
         private const val UPLOAD = 1024 * 1024
@@ -46,67 +50,112 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
             caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == vpn &&
             (vpn || caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN))
-    } catch (_: Exception) { false }
+    } catch (error: Throwable) { checkRecoverable(error); false }
 
     init {
         channel.setMethodCallHandler { call, result ->
-            when (call.method) {
-                "run" -> {
-                    val id = call.argument<Number>("id")?.toLong()
-                    val vpn = call.argument<Boolean>("vpn")
-                    val mode = call.argument<String>("mode")
-                    if (id == null || id <= 0 || vpn == null ||
-                        (mode != "quick" && mode != "stability")) {
-                        result.success(mapOf("status" to "invalid"))
-                    } else start(id, vpn, requireNotNull(mode), result)
+            try {
+                when (call.method) {
+                    "run" -> {
+                        val id = call.argument<Number>("id")?.toLong()
+                        val vpn = call.argument<Boolean>("vpn")
+                        val mode = call.argument<String>("mode")
+                        if (id == null || id <= 0 || vpn == null ||
+                            (mode != "quick" && mode != "stability")) {
+                            reply(result, mapOf("status" to "invalid"))
+                        } else start(id, vpn, requireNotNull(mode), result)
+                    }
+                    "cancel" -> {
+                        if (active?.id == call.argument<Number>("id")?.toLong()) cancel()
+                        reply(result, null)
+                    }
+                    "trace" -> {
+                        // Never queue a read behind a possibly stalled DNS call.
+                        if (closed || active != null || occupied.get()) reply(result, null)
+                        else worker.execute {
+                            val saved = trace.read()
+                            main.post { if (!closed) reply(result, saved) }
+                        }
+                    }
+                    else -> result.notImplemented()
                 }
-                "cancel" -> {
-                    if (active?.id == call.argument<Number>("id")?.toLong()) cancel()
-                    result.success(null)
-                }
-                else -> result.notImplemented()
+            } catch (error: Throwable) {
+                checkRecoverable(error)
+                reply(result, mapOf("status" to "error"))
             }
         }
     }
 
+    private fun reply(result: MethodChannel.Result, value: Any?) {
+        try {
+            result.success(value)
+        } catch (error: Throwable) {
+            checkRecoverable(error)
+            // A detached Flutter engine cannot receive a late response.
+        }
+    }
+
     private fun start(id: Long, vpn: Boolean, mode: String, result: MethodChannel.Result) {
-        if (closed || active != null) {
-            result.success(mapOf("status" to "busy"))
+        if (closed || active != null || !occupied.compareAndSet(false, true)) {
+            reply(result, mapOf("status" to "busy"))
             return
         }
-        val network = manager.activeNetwork
-        if (network == null || !matches(network, vpn)) {
-            result.success(mapOf("status" to "routeUnavailable"))
-            return
-        }
-        val run = try { Run(id, network, vpn, mode) } catch (_: Exception) {
-            result.success(mapOf("status" to "error"))
+        val run = try {
+            Run(id, vpn, mode)
+        } catch (error: Throwable) {
+            occupied.set(false)
+            checkRecoverable(error)
+            reply(result, mapOf("status" to "error"))
             return
         }
         active = run
         try {
-            manager.registerDefaultNetworkCallback(run.callback)
-            run.registered = true
             worker.execute {
-                val measured = try { run.measure() } catch (_: Exception) {
-                    mapOf("status" to (run.stop.get() ?: "error"))
-                }
-                main.post {
-                    if (active === run) {
-                        active = null
-                        // A change during the final worker-to-main handoff also invalidates.
-                        val reason = run.stop.get() ?: if (!matches(network, vpn)) "routeChanged" else null
-                        run.release()
-                        result.success(if (reason == null) measured else mapOf("status" to reason))
+                var measured: Map<String, Any> = mapOf("status" to "error")
+                try {
+                    // Before touching networking or constructing OkHttp.
+                    trace.begin(vpn, mode)
+                    trace.mark("routeCheck")
+                    val network = manager.activeNetwork
+                    if (network == null || !matches(network, vpn)) {
+                        measured = mapOf("status" to "routeUnavailable")
                     } else {
-                        run.release()
+                        run.network = network
+                        measured = run.execute()
+                    }
+                } catch (error: Throwable) {
+                    checkRecoverable(error)
+                    val reason = run.stop.get()
+                    if (reason == null) trace.mark("error", fault = activeFault(error))
+                    measured = mapOf("status" to (reason ?: "error"))
+                } finally {
+                    try {
+                        trace.mark("cleanup")
+                        if (!run.release()) {
+                            measured = mapOf("status" to "error")
+                        }
+                        trace.mark("finished", outcome = measured["status"] as? String ?: "error")
+                    } finally {
+                        occupied.set(false)
+                        main.post {
+                            if (active === run) {
+                                active = null
+                                val network = run.network
+                                val reason = run.stop.get() ?: if (
+                                    network != null && !matches(network, vpn)
+                                ) "routeChanged" else null
+                                if (!closed) reply(result, if (reason == null) measured
+                                    else mapOf("status" to reason))
+                            }
+                        }
                     }
                 }
             }
-        } catch (_: Exception) {
-            run.release()
+        } catch (error: Throwable) {
+            checkRecoverable(error)
             active = null
-            result.success(mapOf("status" to "error"))
+            occupied.set(false)
+            reply(result, mapOf("status" to "error"))
         }
     }
 
@@ -117,19 +166,23 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
         closed = true
         channel.setMethodCallHandler(null)
         cancel()
-        active?.detach()
-        // Allow a queued (already cancelled) run to settle and release.
+        // The worker is the sole resource owner. It will unregister and release,
+        // even after Activity recreation. Never interrupt a native DNS call and
+        // then begin an overlapping measurement.
         worker.shutdown()
     }
 
-    private inner class Run(val id: Long, val network: Network, val vpn: Boolean, val mode: String) {
+    private inner class Run(val id: Long, val vpn: Boolean, val mode: String) {
         val stop = AtomicReference<String?>(null)
         val current = AtomicReference<Call?>(null)
-        var registered = false
+        @Volatile var network: Network? = null // assigned only by worker; published before callback registration
+        private var registered = false
+        private var client: OkHttpClient? = null
+        private var probeIndex = 0
         private val begin = now()
         private val deadline = begin + if (mode == "quick") 35000L else 70000L
 
-        val callback = object : ConnectivityManager.NetworkCallback() {
+        private val callback by lazy { object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(n: Network) {
                 if (n != network) abort("routeChanged")
             }
@@ -143,13 +196,13 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
                     abort("routeChanged")
                 }
             }
-        }
-        private val client = OkHttpClient.Builder()
-            .socketFactory(network.socketFactory)
+        } }
+        private fun createClient(bound: Network) = OkHttpClient.Builder()
+            .socketFactory(bound.socketFactory)
             .dns(object : Dns {
                 override fun lookup(hostname: String): List<java.net.InetAddress> {
                     guard()
-                    return network.getAllByName(hostname).toList().also { guard() }
+                    return bound.getAllByName(hostname).toList().also { guard() }
                 }
             })
             .proxy(Proxy.NO_PROXY)
@@ -164,29 +217,55 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
 
         fun abort(reason: String) {
             stop.compareAndSet(null, reason)
-            current.get()?.cancel()
+            try {
+                current.get()?.cancel()
+            } catch (error: Throwable) {
+                checkRecoverable(error)
+            }
         }
 
         private fun guard() {
-            if (stop.get() == null && !matches(network, vpn)) abort("routeChanged")
+            if (stop.get() == null && network?.let { matches(it, vpn) } != true) abort("routeChanged")
             if (stop.get() == null && now() >= deadline) abort("deadline")
             if (stop.get() != null || Thread.currentThread().isInterrupted) {
                 throw InterruptedIOException("stopped")
             }
         }
 
-        fun detach() {
-            if (registered) {
-                runCatching { manager.unregisterNetworkCallback(callback) }
-                registered = false
-            }
+        fun execute(): Map<String, Any> {
+            guard()
+            val bound = requireNotNull(network)
+            trace.mark("registerCallback")
+            manager.registerDefaultNetworkCallback(callback)
+            registered = true
+            guard()
+            trace.mark("createClient")
+            client = createClient(bound)
+            guard()
+            return measure()
         }
 
-        fun release() {
-            current.getAndSet(null)?.cancel()
-            detach()
-            client.connectionPool.evictAll()
-            client.dispatcher.executorService.shutdown()
+        fun release(): Boolean {
+            var ok = true
+            fun clean(action: () -> Unit) {
+                try { action() } catch (error: Throwable) {
+                    checkRecoverable(error)
+                    trace.mark("cleanupError", fault = activeFault(error))
+                    ok = false
+                }
+            }
+            clean { current.getAndSet(null)?.cancel() }
+            if (registered) {
+                registered = false
+                clean { manager.unregisterNetworkCallback(callback) }
+            }
+            val owned = client
+            client = null
+            if (owned != null) {
+                clean { owned.connectionPool.evictAll() }
+                clean { owned.dispatcher.executorService.shutdown() }
+            }
+            return ok
         }
 
         private fun waitUntil(at: Long) {
@@ -198,7 +277,15 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
 
         private fun probe(kind: String, size: Int): Map<String, Any> {
             guard()
+            val index = ++probeIndex
+            trace.mark("probeStart", kind, index)
             val timing = linkedMapOf<String, Any>("kind" to kind)
+            // Only first occurrence of each phase per call; never log addresses.
+            val marked = mutableSetOf<String>()
+            fun phase(stage: String) {
+                if ((index == 1 || kind != "latency") && marked.add(stage))
+                    trace.mark(stage, kind, index)
+            }
             var dnsAt = -1L
             var tlsAt = -1L
             var connectAt = -1L
@@ -206,20 +293,24 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
             var received = 0L
             var status = "error"
             val listener = object : EventListener() {
-                override fun dnsStart(call: Call, domainName: String) { dnsAt = now() }
+                override fun dnsStart(call: Call, domainName: String) { phase("dns"); dnsAt = now() }
                 override fun dnsEnd(call: Call, domainName: String, inetAddressList: List<java.net.InetAddress>) {
                     if (dnsAt >= 0) timing["dnsMs"] = now() - dnsAt
                 }
                 override fun connectStart(call: Call, inetSocketAddress: java.net.InetSocketAddress, proxy: Proxy) {
+                    phase("tcp")
                     connectAt = now()
                 }
-                override fun secureConnectStart(call: Call) { tlsAt = now() }
+                override fun secureConnectStart(call: Call) { phase("tls"); tlsAt = now() }
                 override fun secureConnectEnd(call: Call, handshake: Handshake?) {
                     if (tlsAt >= 0 && handshake != null) timing["tlsMs"] = now() - tlsAt
                 }
                 override fun connectEnd(call: Call, inetSocketAddress: java.net.InetSocketAddress, proxy: Proxy, protocol: Protocol?) {
                     if (connectAt >= 0) timing["connectIncludingTlsMs"] = now() - connectAt
                 }
+                override fun requestHeadersStart(call: Call) { phase("request") }
+                override fun responseHeadersStart(call: Call) { phase("headers") }
+                override fun requestBodyStart(call: Call) { phase("uploadBody") }
                 override fun requestBodyEnd(call: Call, byteCount: Long) { sent = byteCount }
             }
             val builder = Request.Builder().header("Cache-Control", "no-cache, no-store")
@@ -235,7 +326,7 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
             val remaining = deadline - now()
             guard()
             val once = java.util.concurrent.atomic.AtomicBoolean(false)
-            val call = client.newBuilder().eventListener(listener)
+            val call = requireNotNull(client).newBuilder().eventListener(listener)
                 .addNetworkInterceptor { chain ->
                     // Also block HTTP follow-up/replay of a synthetic upload.
                     if (!once.compareAndSet(false, true)) throw java.io.IOException("replay blocked")
@@ -256,6 +347,7 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
                         // Server acknowledged completed upload. Do not fetch an unbounded reply.
                         status = if (sent == size.toLong()) "ok" else "sizeMismatch"
                     } else {
+                        phase("downloadBody")
                         val input = response.body?.byteStream()
                         if (input != null) {
                             val buffer = ByteArray(16384)
@@ -288,10 +380,11 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
             timing["elapsedMs"] = (now() - started).coerceAtLeast(1L)
             timing["receivedBytes"] = received
             timing["sentBytes"] = sent
+            trace.mark("probeEnd", kind, index, outcome = status)
             return timing
         }
 
-        fun measure(): Map<String, Any> {
+        private fun measure(): Map<String, Any> {
             val samples = mutableListOf<Map<String, Any>>()
             val rounds = if (mode == "stability") 7 else 5
             val start = now()
@@ -306,7 +399,7 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
                 samples.add(probe("upload", UPLOAD))
             }
             guard()
-            val link = manager.getLinkProperties(network)
+            val link = manager.getLinkProperties(requireNotNull(network))
             val summary = mutableMapOf<String, Any>(
                 "status" to "complete", "vpn" to vpn, "mode" to mode,
                 "elapsedMs" to (now() - begin), "samples" to samples

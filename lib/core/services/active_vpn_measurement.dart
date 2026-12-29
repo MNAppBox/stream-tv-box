@@ -261,3 +261,92 @@ class ActiveVpnMeasurement {
     if (privateDnsStrict != null) 'privateDnsStrict': privateDnsStrict!,
   };
 }
+
+/// Numeric diagnostic outcome, independent of routing policy.
+int activeTestOutcome(String status) => switch (status) {
+  'complete' => 1,
+  'cancelled' => 2,
+  'routeChanged' => 3,
+  'routeUnavailable' => 4,
+  'deadline' => 5,
+  'busy' => 6,
+  'invalid' => 7,
+  _ => 8,
+};
+
+/// Reject corrupt or unexpected trace records before including them in reports.
+/// The native store also restricts its data on both write and read.
+String? validateActiveTrace(Object? raw) {
+  if (raw is! String || raw.length > 16384) return null;
+  final lines = raw.split('\n');
+  if (lines.length < 2 ||
+      lines.length > 81 ||
+      !RegExp(r'^activeTrace=1 mode=(quick|stability) vpn=[01]$')
+          .hasMatch(lines.first)) {
+    return null;
+  }
+  final row = RegExp(
+    r'^\+\d{1,12}ms stage=([A-Za-z]+)(?: probe=([a-z]+) index=([1-7]))?(?: fault=([A-Za-z]+))?(?: outcome=([A-Za-z]+))?$',
+  );
+  const stages = {
+    'start',
+    'routeCheck',
+    'registerCallback',
+    'createClient',
+    'probeStart',
+    'dns',
+    'tcp',
+    'tls',
+    'request',
+    'headers',
+    'uploadBody',
+    'downloadBody',
+    'probeEnd',
+    'error',
+    'cleanup',
+    'cleanupError',
+    'finished',
+  };
+  const kinds = {'latency', 'download', 'upload'};
+  const faults = {
+    'unknownHost',
+    'ssl',
+    'socketTimeout',
+    'interruptedIo',
+    'io',
+    'security',
+    'illegalState',
+    'illegalArgument',
+    'nullPointer',
+    'assertion',
+    'linkage',
+    'runtime',
+    'other',
+  };
+  const outcomes = {
+    'ok',
+    'http',
+    'sizeMismatch',
+    'dns',
+    'tls',
+    'timeout',
+    'io',
+    'error',
+    'complete',
+    'routeUnavailable',
+    'routeChanged',
+    'cancelled',
+    'deadline',
+  };
+  for (final line in lines.skip(1)) {
+    final m = row.firstMatch(line);
+    if (m == null ||
+        m.end != line.length ||
+        !stages.contains(m[1]) ||
+        (m[2] != null && !kinds.contains(m[2])) ||
+        (m[4] != null && !faults.contains(m[4])) ||
+        (m[5] != null && !outcomes.contains(m[5])))
+      return null;
+  }
+  return raw;
+}

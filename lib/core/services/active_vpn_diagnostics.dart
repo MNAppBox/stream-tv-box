@@ -38,33 +38,65 @@ class ActiveVpnDiagnostics {
             .name
       : 'direct';
 
+  /// The independent Android checkpoint is retained across app restarts.
+  /// A missing or unreadable checkpoint never blocks the normal report.
+  static Future<String?> readTrace() async {
+    try {
+      final trace = await _channel
+          .invokeMethod<String>('trace')
+          .timeout(const Duration(seconds: 2));
+      return validateActiveTrace(trace);
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<String> run({required bool vpn, required String mode}) async {
     if (_active != null) return 'busy';
-    if (!_vpn.ready.value || _vpn.vpnRequested != vpn)
-      return 'routeUnavailable';
     if (mode != 'quick' && mode != 'stability') return 'invalid';
-    final epoch = _vpn.evidenceRouteEpoch;
-    final route = _route(vpn);
     final id = ++_serial;
     _active = id;
     _cancelled = false;
-    _last.remove('$vpn:$mode');
-    bool stillCurrent() =>
-        _vpn.ready.value &&
-        _vpn.vpnRequested == vpn &&
-        _vpn.evidenceRouteEpoch == epoch &&
-        _route(vpn) == route;
-    void onReady() {
-      if (!stillCurrent()) unawaited(cancel());
-    }
-
-    _vpn.ready.addListener(onReady);
-    // Re-check the application route even if a platform callback is missed.
-    final watchdog = Timer.periodic(
-      const Duration(milliseconds: 250),
-      (_) => onReady(),
-    );
+    Timer? watchdog;
+    void Function()? listener;
+    bool nativeInvoked = false;
+    var outcome = 'error';
+    String finish(String value) => outcome = value;
     try {
+      // Record the user's request even if native setup cannot start.
+      DiagnosticLog.instance.add(
+        Event.activeTestStart,
+        tag: vpn ? Tag.vpn : Tag.direct,
+        data: {Metric.activeTestMode: mode == 'quick' ? 1 : 2},
+      );
+      if (!_vpn.ready.value || _vpn.vpnRequested != vpn) {
+        return finish('routeUnavailable');
+      }
+      final epoch = _vpn.evidenceRouteEpoch;
+      final route = _route(vpn);
+      bool stillCurrent() =>
+          _vpn.ready.value &&
+          _vpn.vpnRequested == vpn &&
+          _vpn.evidenceRouteEpoch == epoch &&
+          _route(vpn) == route;
+
+      void onReady() {
+        try {
+          if (!stillCurrent()) unawaited(cancel());
+        } catch (_) {
+          // A route that cannot be checked must not produce measurements.
+          unawaited(cancel());
+        }
+      }
+
+      _last.remove('$vpn:$mode');
+      listener = onReady;
+      _vpn.ready.addListener(onReady);
+      watchdog = Timer.periodic(
+        const Duration(milliseconds: 250),
+        (_) => onReady(),
+      );
+      nativeInvoked = true;
       final raw = await _channel
           .invokeMapMethod<String, Object?>('run', {
             'id': id,
@@ -72,7 +104,7 @@ class ActiveVpnDiagnostics {
             'mode': mode,
           })
           .timeout(Duration(seconds: mode == 'quick' ? 40 : 75));
-      if (_cancelled || !stillCurrent()) return 'cancelled';
+      if (_cancelled || !stillCurrent()) return finish('cancelled');
       final status = raw?['status'];
       if (status != 'complete') {
         const known = {
@@ -84,7 +116,7 @@ class ActiveVpnDiagnostics {
           'error',
           'invalid',
         };
-        return known.contains(status) ? status as String : 'error';
+        return finish(known.contains(status) ? status as String : 'error');
       }
       final measurement = ActiveVpnMeasurement.decode(
         raw,
@@ -93,19 +125,30 @@ class ActiveVpnDiagnostics {
         route: route,
         atMs: now,
       );
-      if (measurement == null) return 'invalid';
+      if (measurement == null) return finish('invalid');
       _last['$vpn:$mode'] = measurement;
-      return 'complete';
+      return finish('complete');
     } on TimeoutException {
-      await cancel();
-      return 'deadline';
+      if (nativeInvoked) await cancel();
+      return finish('deadline');
     } catch (_) {
-      await cancel();
-      return 'error';
+      if (nativeInvoked) await cancel();
+      return finish('error');
     } finally {
-      watchdog.cancel();
-      _vpn.ready.removeListener(onReady);
-      if (_active == id) _active = null;
+      watchdog?.cancel();
+      try {
+        if (listener != null) _vpn.ready.removeListener(listener);
+      } finally {
+        if (_active == id) _active = null;
+        DiagnosticLog.instance.add(
+          Event.activeTestEnd,
+          tag: vpn ? Tag.vpn : Tag.direct,
+          data: {
+            Metric.activeTestMode: mode == 'quick' ? 1 : 2,
+            Metric.activeTestOutcome: activeTestOutcome(outcome),
+          },
+        );
+      }
     }
   }
 

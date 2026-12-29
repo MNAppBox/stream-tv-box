@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -69,7 +70,13 @@ class _ActiveVpnDiagnosticsScreenState extends State<ActiveVpnDiagnosticsScreen>
       _cancelling = false;
       _status = 'Messung läuft …';
     });
-    final result = await _engine.run(vpn: vpn, mode: _mode);
+    var result = 'error';
+    try {
+      result = await _engine.run(vpn: vpn, mode: _mode);
+    } catch (_) {
+      // A diagnostic failure must not escape the UI callback.
+      await _engine.cancel();
+    }
     if (!mounted) return;
     setState(() {
       _running = false;
@@ -90,7 +97,13 @@ class _ActiveVpnDiagnosticsScreenState extends State<ActiveVpnDiagnosticsScreen>
 
   Future<void> _copy() async {
     try {
-      await Clipboard.setData(ClipboardData(text: _engine.export));
+      final trace = await ActiveVpnDiagnostics.readTrace();
+      if (!mounted) return;
+      final text = _engine.export;
+      // Preserve the measurement schema and add a separate optional trace.
+      final data = jsonDecode(text) as Map<String, dynamic>;
+      if (trace != null) data['nativeTrace'] = trace;
+      await Clipboard.setData(ClipboardData(text: jsonEncode(data)));
       if (mounted)
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Aktive Messwerte als JSON kopiert')),
@@ -336,7 +349,8 @@ class _ActiveVpnDiagnosticsScreenState extends State<ActiveVpnDiagnosticsScreen>
               'HTTP-Nutzdatenrate inkl. Anfragezeit, keine maximale Leitungsrate. '
               'HTTPS-Schwankung ist kein Paket-Jitter. Fehlgeschlagene HTTPS-Proben sind '
               'kein Paketverlust. Link-MTU ist nicht Pfad-MTU. Ergebnisse nur für diese '
-              'App-Sitzung; keine automatische Routenauswahl.',
+              'App-Sitzung; keine automatische Routenauswahl. '
+              'Der lokale Diagnoseablauf kann zusätzliche Messzeit verursachen.',
             ),
           ],
         ),
