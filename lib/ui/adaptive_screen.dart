@@ -70,6 +70,8 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   static final _channelPlayback = ChannelPlayback();
   static final _sourceHistory = SourceHistory();
   static final _refreshedSources = RefreshedSourceMemory();
+  static final _sourceCatalogMemory = SourceCatalogMemory();
+  static final _sourceTcpMemory = SourceTcpMemory();
   static final _age = Stopwatch()..start();
   String get _keyId => _channel.url;
   static _AdaptiveScreenState? _owner;
@@ -539,8 +541,12 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     if (_moving) return;
     if (_error.isNotEmpty || (_paused && _id == 0)) {
       if (_error.isNotEmpty && !_allowManualRetry()) return;
-      if (_error.isNotEmpty)
+      if (_error.isNotEmpty) {
+        _AdaptiveScreenState._sourceTcpMemory.clear(_channel.url);
+        _AdaptiveScreenState._sourceCatalogMemory.clear();
+        _refreshSelection = -1;
         _diag(Event.manualRetry, failure: Failure.classify(_error));
+      }
       _start
         ..reset()
         ..start();

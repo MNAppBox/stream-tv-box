@@ -152,7 +152,10 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
     if (_paused) action = LiveAction.stop;
     // Refresh only the original trusted catalog, once per selection.
     final access = SourceRefresh.accessFailure(problem);
-    if (access) action = LiveAction.stop;
+    if (access) {
+      _AdaptiveScreenState._sourceTcpMemory.clear(_channel.url);
+      action = LiveAction.stop;
+    }
     Future<bool> compareRoute() async {
       if (!_paused &&
           !_runtime.rendered &&
@@ -174,10 +177,21 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
       }
       return false;
     }
-    if (!access && await compareRoute()) return;
-    if (!_current(id) || _background || _moving) return;
     final tcp = _manifestAttempt.tcpFailureWithoutResponse &&
         _manifest < 0 && _media < 0;
+    final corroboratedTcp = !_paused && !_frame && !_runtime.rendered &&
+        _vpn.ready.value && tcp &&
+        _diagEvidenceEpoch == _vpn.evidenceRouteEpoch &&
+        _diagEvidenceIntent == (_vpn.vpnRequested ? 1 : 0) &&
+        (problem.isEmpty || problem == 'Netzwerk') &&
+        _AdaptiveScreenState._sourceTcpMemory.observe(
+          _channel.url,
+          vpn: _vpn.vpnRequested,
+          now: _AdaptiveScreenState._age.elapsedMilliseconds,
+        );
+    if (!access && await compareRoute()) return;
+    if (!_current(id) || _background || _moving) return;
+    var catalogUnchanged = false;
     if (!_paused &&
         _vpn.ready.value && (access || (tcp && !_frame && !_runtime.rendered)) &&
         _refreshSelection != _diagSelection) {
@@ -188,35 +202,73 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
       final selected = _channel;
       final hadFrame = _frame;
       final hadRendered = _runtime.rendered;
-      final service = PlaylistService();
       bool valid() => _current(id) && !_background && !_paused &&
           !_moving && _frame == hadFrame &&
           _runtime.rendered == hadRendered && _vpn.ready.value &&
+          (!tcp || access || (_manifest < 0 && _media < 0)) &&
           _channel.url == selected.url &&
           _selectionRevision == revision && _vpn.tunnelId == tunnel &&
           _vpn.evidenceRouteEpoch == epoch;
-      void routeChanged() {
-        if (!valid()) service.close();
-      }
-      _vpn.ready.addListener(routeChanged);
-      Channel? replacement;
-      _diag(Event.playlistStart, tag: Tag.sourceAlternative);
-      try {
-        final items = await service.loadRemotePlaylist(
-          VpnService.playlistUrl, refresh: true,
-        ).timeout(const Duration(seconds: 4));
-        if (valid()) {
-          replacement = SourceRefresh.replacement(selected, items);
-          _diag(Event.playlistReady, tag: Tag.sourceAlternative,
-              data: {Metric.count: replacement == null ? 0 : 1});
+      final memory = _AdaptiveScreenState._sourceCatalogMemory;
+      int now() => _AdaptiveScreenState._age.elapsedMilliseconds;
+      final cached = memory.read(tunnel, epoch, now());
+      final cooling = memory.cooling(tunnel, epoch, now());
+      final started = now();
+      SourceRefreshResult? result;
+      var fromCache = false;
+      if (cached != null) {
+        fromCache = true;
+        result = SourceRefresh.inspect(selected, cached);
+      } else if (cooling) {
+        result = (outcome: SourceRefreshOutcome.cooldown, channel: null);
+      } else {
+        final service = PlaylistService();
+        void routeChanged() {
+          if (!valid()) service.close();
         }
-      } catch (_) {
-        if (valid()) _diag(Event.playlistFailure, tag: Tag.sourceAlternative);
-      } finally {
-        _vpn.ready.removeListener(routeChanged);
-        service.close();
+        _vpn.ready.addListener(routeChanged);
+        _diag(Event.playlistStart, tag: Tag.sourceAlternative);
+        try {
+          final items = await service.loadRemotePlaylist(
+            VpnService.playlistUrl, refresh: true,
+          ).timeout(const Duration(seconds: 4));
+          if (valid()) {
+            memory.store(tunnel, epoch, now(), items);
+            result = SourceRefresh.inspect(selected, items);
+          }
+        } catch (error) {
+          if (valid()) {
+            memory.failed(tunnel, epoch, now());
+            result = (
+              outcome: error is TimeoutException
+                  ? SourceRefreshOutcome.timeout
+                  : error is FormatException
+                  ? SourceRefreshOutcome.invalidCatalog
+                  : SourceRefreshOutcome.fetchFailed,
+              channel: null,
+            );
+          }
+        } finally {
+          _vpn.ready.removeListener(routeChanged);
+          service.close();
+        }
       }
-      if (!valid()) return;
+      if (!valid() || result == null) return;
+      final outcome = result.outcome;
+      final replacement = result.channel;
+      catalogUnchanged = outcome == SourceRefreshOutcome.unchanged;
+      final failed = outcome == SourceRefreshOutcome.timeout ||
+          outcome == SourceRefreshOutcome.fetchFailed ||
+          outcome == SourceRefreshOutcome.invalidCatalog ||
+          outcome == SourceRefreshOutcome.cooldown;
+      _diag(failed ? Event.playlistFailure : Event.playlistReady,
+          tag: Tag.sourceAlternative,
+          data: {
+            Metric.count: replacement == null ? 0 : 1,
+            Metric.sourceRefreshOutcome: outcome.code,
+            Metric.sourceRefreshCached: fromCache ? 1 : 0,
+            Metric.durationMs: now() - started,
+          });
       if (replacement != null) {
         _diagRecovery(Tag.sourceAlternative, problem);
         _alternateSource = replacement;
@@ -252,8 +304,10 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
           waitingMs: _stall.elapsedMilliseconds,
           changedRoute: _changed,
         )) {
-      if (duplicateTcpRetry) {
-        _diag(Event.startupRetrySuppressed, tag: Tag.startupRetry);
+      final repeatedAcrossRoutes = corroboratedTcp && catalogUnchanged;
+      if (duplicateTcpRetry || repeatedAcrossRoutes) {
+        _diag(Event.startupRetrySuppressed, tag: Tag.startupRetry,
+            data: {Metric.sourceTcpCorroborated: repeatedAcrossRoutes ? 1 : 0});
       } else {
         _diagRecovery(Tag.startupRetry, problem);
         await _open(resume: true);

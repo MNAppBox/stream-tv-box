@@ -218,6 +218,9 @@ enum Metric {
   activeTestMode,
   activeTestOutcome,
   evidenceDiagnostic,
+  sourceRefreshOutcome,
+  sourceRefreshCached,
+  sourceTcpCorroborated,
 }
 
 enum AppErrorKind {
@@ -319,6 +322,7 @@ class DiagnosticLog {
   final _critical = ListQueue<String>();
   int _criticalChars = 0, _criticalDropped = 0;
   final _counts = <Event, int>{};
+  final _sourceRefreshCounts = <int, int>{};
   final _starts = <Event, List<int>>{};
   final _httpTimes = <Metric, List<int>>{};
   final _pending = <int, ({int at, bool zap})>{};
@@ -461,6 +465,13 @@ class DiagnosticLog {
       );
     }
     _counts.update(event, (n) => n + 1, ifAbsent: () => 1);
+    final sourceOutcome = values[Metric.sourceRefreshOutcome];
+    if (tag == Tag.sourceAlternative &&
+        (event == Event.playlistReady || event == Event.playlistFailure) &&
+        sourceOutcome is int && sourceOutcome >= 1 && sourceOutcome <= 9) {
+      _sourceRefreshCounts.update(sourceOutcome, (n) => n + 1,
+          ifAbsent: () => 1);
+    }
     final line = [
       '+${(time / 1000).toStringAsFixed(3)}s',
       event.name,
@@ -481,6 +492,8 @@ class DiagnosticLog {
         event == Event.playerFailure ||
         event == Event.vpnAttemptDeferred ||
         event == Event.startupRetrySuppressed ||
+        (tag == Tag.sourceAlternative &&
+            (event == Event.playlistReady || event == Event.playlistFailure)) ||
         event == Event.activeTestStart ||
         event == Event.activeTestEnd) {
       while (_critical.isNotEmpty &&
@@ -548,6 +561,13 @@ class DiagnosticLog {
     'VPN-Routenprüfung: vpnRoutePhase=1 vor Länderprüfung, 2 nach Trennen; '
         'vpnTransport=1 VPN, 0 direkt; privateDnsActive und privateDnsStrict basieren auf Android-LinkProperties. '
         'geoResult=1 DE, 2 nicht DE, 3 keine gültige Antwort, 4 Route gewechselt, 5 lokale Geo-Prüfung belegt. vpnAttemptDeferred=Versuchslimit erreicht; vpnRetryDeferred=automatische Wiederholung verzögert; geoHttpStage wie httpStage; geoHttpStatus=HTTP-Code; geoProbeResult=9 HTTP-Fehler. Fehlende Werte sind unbekannt.',
+    'Quellenaktualisierung (Anzahl je Ergebnis): ${_sourceRefreshCounts.isEmpty ? "–" : _sourceRefreshCounts.entries.map((e) => "${e.key}=${e.value}").join(", ")}',
+    'Quellenaktualisierung: sourceRefreshOutcome=1 neuer Link, 2 unverändert, '
+        '3 keine eindeutige Identität im Katalog, 4 mehrere URLs, 5 Link abgelehnt, '
+        '6 Zeitlimit, 7 Abruffehler, 8 kurze Wartezeit, 9 ungültiger Katalog. '
+        'sourceRefreshCached=1 lokaler Katalog (max. 20 s), '
+        'sourceTcpCorroborated=1 derselbe Link ohne HTTP-Antwort auf beiden Wegen '
+        'und Katalog unverändert; nur zusätzliche Startwiederholung unterdrückt.',
     'Ältere Detailzeilen verworfen: $_dropped',
     'Zähler: ${_counts.entries.map((e) => "${e.key.name}=${e.value}").join(", ")}',
     'Player: playerState=3 bereit, playIntent=1 Wiedergabe angefordert, '
