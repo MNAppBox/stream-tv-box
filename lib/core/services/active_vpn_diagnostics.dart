@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import 'active_vpn_measurement.dart';
 import 'diagnostic_log.dart';
+import 'diagnostic_route.dart';
 import 'vpn_service.dart';
 
 /// Process-local bounded results, separate from the passive evidence archive.
@@ -15,20 +16,27 @@ class ActiveVpnDiagnostics {
   static const _channel = MethodChannel('stream_box_tv/active_diagnostics');
   final _vpn = VpnService.instance;
   final _clock = Stopwatch()..start();
-  final _last = <String, ActiveVpnMeasurement>{};
+  final _last = ActiveMeasurementHistory();
+  final _suites = <DiagnosticRoute, Map<String, Object>>{};
+  bool _pinned = false, _suiteCancelled = false;
   int _serial = 0;
   int? _active;
   bool _cancelled = false;
 
-  bool get busy => _active != null;
+  bool get busy => _active != null || _pinned;
   int get now => _clock.elapsedMilliseconds;
-  ActiveVpnMeasurement? latest(bool vpn, String mode) => _last['$vpn:$mode'];
+  ActiveVpnMeasurement? latest(bool vpn, String mode) =>
+      _last.latest(vpn, mode);
+  ActiveVpnMeasurement? forRoute(String route, String mode) =>
+      _last.forRoute(route, mode);
+  Map<String, Object>? suite(DiagnosticRoute route) => _suites[route];
   String get export => jsonEncode({
     'schema': 1,
     'target': 'cloudflareSpeed',
     'timeBase': 'processMonotonicMs',
     'exportAtMs': now,
     'results': _last.values.map((r) => r.toJson()).toList(),
+    'routeTests': _suites.values.toList(),
   });
 
   String _route(bool vpn) => vpn
@@ -51,7 +59,69 @@ class ActiveVpnDiagnostics {
     }
   }
 
-  Future<String> run({required bool vpn, required String mode}) async {
+  Future<String> run({required bool vpn, required String mode}) =>
+      _run(vpn: vpn, mode: mode);
+
+  Future<String> runPinned(DiagnosticRoute target) async {
+    if (busy || !_vpn.canTestDiagnosticRoute) return 'busy';
+    _pinned = true;
+    _suiteCancelled = false;
+    _last.remove(target.name, 'quick');
+    _last.remove(target.name, 'stability');
+    var quick = 'notRun', stability = 'notRun';
+    try {
+      final result = await _vpn.measureDiagnosticRoute(target, () async {
+        if (_suiteCancelled) return 'cancelled';
+        quick = await _run(
+          vpn: true,
+          mode: 'quick',
+          expectedRoute: target.name,
+        );
+        if (_suiteCancelled) return 'cancelled';
+        if (quick == 'routeChanged' || quick == 'cancelled') return quick;
+        if (_vpn.ready.value && _route(true) == target.name) {
+          stability = await _run(
+            vpn: true,
+            mode: 'stability',
+            expectedRoute: target.name,
+          );
+        }
+        if (_suiteCancelled) return 'cancelled';
+        return quick == 'complete' && stability == 'complete'
+            ? 'complete'
+            : 'error';
+      });
+      _suites[target] = {
+        'route': target.name,
+        'atMs': now,
+        'status': result.status,
+        'setupMs': result.setupMs,
+        'normalRouteReady': result.restored,
+        'quick': quick,
+        'stability': stability,
+      };
+      return result.status;
+    } catch (_) {
+      _suites[target] = {
+        'route': target.name,
+        'atMs': now,
+        'status': 'error',
+        'quick': quick,
+        'stability': stability,
+        'normalRouteReady': false,
+      };
+      return 'error';
+    } finally {
+      _pinned = false;
+    }
+  }
+
+  Future<String> _run({
+    required bool vpn,
+    required String mode,
+    String? expectedRoute,
+  }) async {
+    if (_pinned && expectedRoute == null) return 'busy';
     if (_active != null) return 'busy';
     if (mode != 'quick' && mode != 'stability') return 'invalid';
     final id = ++_serial;
@@ -74,6 +144,8 @@ class ActiveVpnDiagnostics {
       }
       final epoch = _vpn.evidenceRouteEpoch;
       final route = _route(vpn);
+      if (expectedRoute != null && route != expectedRoute)
+        return finish('routeChanged');
       bool stillCurrent() =>
           _vpn.ready.value &&
           _vpn.vpnRequested == vpn &&
@@ -89,7 +161,7 @@ class ActiveVpnDiagnostics {
         }
       }
 
-      _last.remove('$vpn:$mode');
+      _last.remove(route, mode);
       listener = onReady;
       _vpn.ready.addListener(onReady);
       watchdog = Timer.periodic(
@@ -126,7 +198,7 @@ class ActiveVpnDiagnostics {
         atMs: now,
       );
       if (measurement == null) return finish('invalid');
-      _last['$vpn:$mode'] = measurement;
+      _last.put(measurement);
       return finish('complete');
     } on TimeoutException {
       if (nativeInvoked) await cancel();
@@ -153,6 +225,10 @@ class ActiveVpnDiagnostics {
   }
 
   Future<void> cancel() async {
+    if (_pinned) {
+      _suiteCancelled = true;
+      _vpn.cancelDiagnosticRoute();
+    }
     final id = _active;
     if (id == null || _cancelled) return;
     _cancelled = true;

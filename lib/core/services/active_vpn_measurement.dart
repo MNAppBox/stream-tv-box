@@ -350,3 +350,32 @@ String? validateActiveTrace(Object? raw) {
   }
   return raw;
 }
+
+/// Keep the latest measurement for each exact route and mode, not just
+/// one VPN result. The public model's allowlists cap this at 18 entries.
+class ActiveMeasurementHistory {
+  final _items = <(String, String), ActiveVpnMeasurement>{};
+
+  Iterable<ActiveVpnMeasurement> get values => _items.values;
+
+  void put(ActiveVpnMeasurement value) {
+    _items[(value.route, value.mode)] = value;
+  }
+
+  void remove(String route, String mode) => _items.remove((route, mode));
+
+  ActiveVpnMeasurement? forRoute(String route, String mode) =>
+      _items[(route, mode)];
+
+  ActiveVpnMeasurement? latest(bool vpn, String mode) {
+    ActiveVpnMeasurement? best;
+    for (final value in _items.values) {
+      if (value.vpn == vpn &&
+          value.mode == mode &&
+          (best == null || value.atMs >= best.atMs)) {
+        best = value;
+      }
+    }
+    return best;
+  }
+}

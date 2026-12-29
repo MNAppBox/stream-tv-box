@@ -217,6 +217,7 @@ enum Metric {
   evidenceEngine,
   activeTestMode,
   activeTestOutcome,
+  evidenceDiagnostic,
 }
 
 enum AppErrorKind {

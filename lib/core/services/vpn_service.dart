@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart' show WidgetsBinding, AppLifecycleState;
 import 'package:openvpn_flutter/openvpn_flutter.dart';
 
 import 'de_provider.dart';
+import 'diagnostic_route.dart';
 import 'direct_access.dart';
 import 'diagnostic_log.dart';
 import 'live_health.dart';
@@ -21,6 +22,7 @@ import 'wireguard_policy.dart';
 part 'vpn_connection.dart';
 part 'vpn_mode.dart';
 part 'vpn_wireguard.dart';
+part 'vpn_diagnostic_route.dart';
 
 class VpnService {
   static const playlistUrl = 'https://iptv-org.github.io/iptv/countries/de.m3u';
@@ -73,10 +75,15 @@ class VpnService {
 
   final ready = ValueNotifier(false);
   final message = ValueNotifier('VPN wird vorbereitet …');
+  bool _diagnosticActive = false, _diagnosticCancelled = false;
+  bool get diagnosticActive => _diagnosticActive;
+  bool get canTestDiagnosticRoute =>
+      vpnRequested && !_busy && !_diagnosticActive;
   bool _busy = false, _enabled = true, _initialized = false;
   Timer? _timer;
   final _geoCooldown = GeoCandidateCooldown();
-  bool get _foreground => WidgetsBinding.instance.lifecycleState == null ||
+  bool get _foreground =>
+      WidgetsBinding.instance.lifecycleState == null ||
       WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
   final _retryWindow = VpnRetryWindow();
   final _initialization = VpnNativeOperation();
@@ -133,6 +140,7 @@ class VpnService {
     Metric.evidenceRun: _evidenceRun,
     Metric.evidenceRevision: _intent.revision,
     Metric.evidenceGeneration: _connectionGeneration,
+    if (_diagnosticActive) Metric.evidenceDiagnostic: 1,
   };
   double? get mbps => recentHls;
   String get route => vpnRequested ? (_last ?? connectedVia) : 'Ohne VPN';
@@ -182,7 +190,19 @@ class VpnService {
   String connectedVia = '';
   bool _attempted = false;
 
+  Future<DiagnosticRouteResult> measureDiagnosticRoute(
+    DiagnosticRoute target,
+    Future<String> Function() measure,
+  ) => _measureDiagnosticRoute(target, measure);
+
+  void cancelDiagnosticRoute() {
+    if (!_diagnosticActive) return;
+    _diagnosticCancelled = true;
+    _requestScope.cancel();
+  }
+
   Future<void> verify() async {
+    if (_diagnosticActive) throw const VpnFailure('Diagnosetest aktiv');
     if (!vpnRequested) {
       await _verifyDirect();
       return;
@@ -373,7 +393,9 @@ class VpnService {
     }
   }
 
-  void _logRoute(VpnRouteState state, int durationMs, {
+  void _logRoute(
+    VpnRouteState state,
+    int durationMs, {
     required int phase,
     Map<Metric, num?>? evidence,
   }) {

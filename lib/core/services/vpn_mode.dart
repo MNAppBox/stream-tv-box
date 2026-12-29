@@ -2,7 +2,8 @@ part of 'vpn_service.dart';
 
 extension _VpnMode on VpnService {
   void _guardVpn(int revision) {
-    if (!_intent.current(revision, vpn: true)) {
+    if (!_intent.current(revision, vpn: true) ||
+        (_diagnosticActive && _diagnosticCancelled)) {
       throw const VpnFailure('Verbindungsmodus geändert');
     }
   }
@@ -32,7 +33,9 @@ extension _VpnMode on VpnService {
               : lost
               ? const Duration(milliseconds: 250)
               : const Duration(minutes: 2),
-          () { if (_foreground) unawaited(_run()); },
+          () {
+            if (_foreground) unawaited(_run());
+          },
         );
       }
     } else {
@@ -70,9 +73,7 @@ extension _VpnMode on VpnService {
         !directMode) {
       throw const VpnFailure('Verbindungsmodus geändert');
     }
-    if (network == null ||
-        network != _directNetwork ||
-        !_isDisconnected) {
+    if (network == null || network != _directNetwork || !_isDisconnected) {
       _directLost();
       throw const VpnFailure('Direktverbindung nicht verfügbar');
     }
@@ -106,9 +107,7 @@ extension _VpnMode on VpnService {
       // Also stop an unfinished connection attempt. disconnect() can complete
       // after its timeout, so readiness requires the resting stage AND
       // Android's direct default network for this app.
-      if (_disconnection.pending ||
-          _attempted ||
-          !_isDisconnected) {
+      if (_disconnection.pending || _attempted || !_isDisconnected) {
         await _disconnectNative();
         if (!current()) return;
       }

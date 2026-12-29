@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 import '../core/services/active_vpn_diagnostics.dart';
 import '../core/services/active_vpn_measurement.dart';
 import '../core/services/vpn_service.dart';
+import '../core/services/diagnostic_route.dart';
+import '../core/services/smart_vpn.dart';
 
 class ActiveVpnDiagnosticsScreen extends StatefulWidget {
   const ActiveVpnDiagnosticsScreen({super.key});
@@ -23,6 +25,8 @@ class _ActiveVpnDiagnosticsScreenState extends State<ActiveVpnDiagnosticsScreen>
   bool _running = false, _cancelling = false;
   String _status = '';
   String _mode = 'quick';
+  DiagnosticRoute _selectedRoute = DiagnosticRoute.de20Udp;
+  bool _manualView = false;
   Timer? _ageTimer;
 
   @override
@@ -60,6 +64,10 @@ class _ActiveVpnDiagnosticsScreenState extends State<ActiveVpnDiagnosticsScreen>
     'busy' =>
       'Vorherige Messung läuft noch aus. Bitte später erneut versuchen.',
     'invalid' => 'Messdaten unvollständig oder ungültig.',
+    'profileUnavailable' => 'Gewähltes VPNBook-Profil nicht verfügbar.',
+    'permission' => 'VPN-Freigabe fehlt.',
+    'connectionFailed' =>
+      'Gewählter Server nicht verifiziert. Kein Ersatzserver im Test.',
     _ => 'Messung fehlgeschlagen.',
   };
 
@@ -70,6 +78,7 @@ class _ActiveVpnDiagnosticsScreenState extends State<ActiveVpnDiagnosticsScreen>
       _cancelling = false;
       _status = 'Messung läuft …';
     });
+    _manualView = false;
     var result = 'error';
     try {
       result = await _engine.run(vpn: vpn, mode: _mode);
@@ -82,6 +91,35 @@ class _ActiveVpnDiagnosticsScreenState extends State<ActiveVpnDiagnosticsScreen>
       _running = false;
       _cancelling = false;
       _status = _message(result);
+    });
+  }
+
+  Future<void> _runPinned() async {
+    if (_running ||
+        _engine.busy ||
+        SmartVpn.instance.mode.value != SmartMode.always)
+      return;
+    final target = _selectedRoute;
+    setState(() {
+      _running = true;
+      _cancelling = false;
+      _manualView = true;
+      _status = '${target.display} · Verbindung und beide Tests laufen …';
+    });
+    String result;
+    try {
+      result = await _engine.runPinned(target);
+    } catch (_) {
+      result = 'error';
+    }
+    if (!mounted) return;
+    final ready = _engine.suite(target)?['normalRouteReady'] == true;
+    setState(() {
+      _running = _cancelling = false;
+      _status = result == 'busy'
+          ? _message(result)
+          : '${target.display} · ${_message(result)} '
+                '${ready ? "Normaler VPN-Modus wieder bereit." : "Normale VPN-Verbindung noch nicht bestätigt."}';
     });
   }
 
@@ -260,99 +298,149 @@ class _ActiveVpnDiagnosticsScreenState extends State<ActiveVpnDiagnosticsScreen>
   @override
   Widget build(BuildContext context) {
     final direct = _engine.latest(false, _mode);
-    final vpn = _engine.latest(true, _mode);
+    final vpn = _manualView
+        ? _engine.forRoute(_selectedRoute.name, _mode)
+        : _engine.latest(true, _mode);
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('Aktiver Netzwerktest')),
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(14),
-          children: [
-            const Text(
-              'Testziel: Cloudflare. Nur manuell; kein automatischer VPN-Wechsel. '
-              'Ihre Verbindung ist für den Testanbieter sichtbar. '
-              'Bitte Wiedergabe beenden.',
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                ChoiceChip(
-                  label: const Text('Schnelltest (~5 MiB Nutzdaten)'),
-                  selected: _mode == 'quick',
-                  onSelected: _running
-                      ? null
-                      : (_) => setState(() => _mode = 'quick'),
-                ),
-                ChoiceChip(
-                  label: const Text('Stabilität (60 s)'),
-                  selected: _mode == 'stability',
-                  onSelected: _running
-                      ? null
-                      : (_) => setState(() => _mode = 'stability'),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            ValueListenableBuilder<bool>(
-              valueListenable: _vpn.ready,
-              builder: (_, ready, __) => Wrap(
+    return PopScope(
+      canPop: !_running,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _running) unawaited(_cancel());
+      },
+      child: Scaffold(
+        appBar: AppBar(title: const Text('Aktiver Netzwerktest')),
+        body: SafeArea(
+          child: ListView(
+            padding: const EdgeInsets.all(14),
+            children: [
+              const Text(
+                'Testziel: Cloudflare. Nur manuell; kein automatischer VPN-Wechsel. '
+                'Ihre Verbindung ist für den Testanbieter sichtbar. '
+                'Bitte Wiedergabe beenden.',
+              ),
+              const SizedBox(height: 8),
+              Wrap(
                 spacing: 8,
                 runSpacing: 4,
                 children: [
-                  FilledButton(
-                    onPressed: !_running && ready && !_vpn.vpnRequested
-                        ? () => _run(false)
-                        : null,
-                    child: const Text('Direkt messen'),
+                  ChoiceChip(
+                    label: const Text('Schnelltest (~5 MiB Nutzdaten)'),
+                    selected: _mode == 'quick',
+                    onSelected: _running
+                        ? null
+                        : (_) => setState(() => _mode = 'quick'),
                   ),
-                  FilledButton(
-                    onPressed: !_running && ready && _vpn.vpnRequested
-                        ? () => _run(true)
-                        : null,
-                    child: const Text('VPN messen'),
-                  ),
-                  if (_running)
-                    OutlinedButton(
-                      onPressed: _cancelling ? null : _cancel,
-                      child: const Text('Abbrechen'),
-                    ),
-                  OutlinedButton(
-                    onPressed: _running ? null : _copy,
-                    child: const Text('Messwerte kopieren (JSON)'),
+                  ChoiceChip(
+                    label: const Text('Stabilität (60 s)'),
+                    selected: _mode == 'stability',
+                    onSelected: _running
+                        ? null
+                        : (_) => setState(() => _mode = 'stability'),
                   ),
                 ],
               ),
-            ),
-            const Text(
-              'Für den anderen Pfad: mit Zurück zu Einstellungen, '
-              'Verbindungsmodus manuell ändern, auf Bereitschaft warten und erneut messen.',
-            ),
-            if (_running) const LinearProgressIndicator(),
-            if (_status.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                child: Text(_status),
+              const SizedBox(height: 8),
+              ValueListenableBuilder<bool>(
+                valueListenable: _vpn.ready,
+                builder: (_, ready, __) => Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    FilledButton(
+                      onPressed: !_running && ready && !_vpn.vpnRequested
+                          ? () => _run(false)
+                          : null,
+                      child: const Text('Direkt messen'),
+                    ),
+                    FilledButton(
+                      onPressed: !_running && ready && _vpn.vpnRequested
+                          ? () => _run(true)
+                          : null,
+                      child: const Text('VPN messen'),
+                    ),
+                    if (_running)
+                      OutlinedButton(
+                        onPressed: _cancelling ? null : _cancel,
+                        child: const Text('Abbrechen'),
+                      ),
+                    OutlinedButton(
+                      onPressed: _running ? null : _copy,
+                      child: const Text('Messwerte kopieren (JSON)'),
+                    ),
+                  ],
+                ),
               ),
-            if (direct != null &&
-                vpn != null &&
-                direct.comparableWith(vpn, _engine.now))
-              _comparison(direct, vpn)
-            else
               const Text(
-                'Für einen Vergleich sind zwei aktuelle Messungen erforderlich.',
+                'Für den anderen Pfad: mit Zurück zu Einstellungen, '
+                'Verbindungsmodus manuell ändern, auf Bereitschaft warten und erneut messen.',
               ),
-            _result(direct, false),
-            _result(vpn, true),
-            const Text(
-              'HTTP-Nutzdatenrate inkl. Anfragezeit, keine maximale Leitungsrate. '
-              'HTTPS-Schwankung ist kein Paket-Jitter. Fehlgeschlagene HTTPS-Proben sind '
-              'kein Paketverlust. Link-MTU ist nicht Pfad-MTU. Ergebnisse nur für diese '
-              'App-Sitzung; keine automatische Routenauswahl. '
-              'Der lokale Diagnoseablauf kann zusätzliche Messzeit verursachen.',
-            ),
-          ],
+              const Divider(),
+              Text(
+                'Manueller Serververgleich',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              const Text(
+                'Nur im Modus „Immer VPN“. Der Test verbindet genau '
+                'einen VPNBook-Server, führt beide Tests aus und stellt '
+                'danach den normalen VPN-Modus wieder her. Kein Ersatzserver, '
+                'keine Änderung der automatischen Rangfolge.',
+              ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  for (final route in DiagnosticRoute.values)
+                    ChoiceChip(
+                      label: Text(route.display),
+                      selected: _selectedRoute == route,
+                      onSelected: _running
+                          ? null
+                          : (_) => setState(() {
+                              _selectedRoute = route;
+                              _manualView = true;
+                            }),
+                    ),
+                ],
+              ),
+              FilledButton.tonal(
+                onPressed:
+                    _running || SmartVpn.instance.mode.value != SmartMode.always
+                    ? null
+                    : _runPinned,
+                child: const Text('Gewählten Server testen (beide Tests)'),
+              ),
+              for (final route in DiagnosticRoute.values)
+                if (_engine.suite(route) case final report?)
+                  Text(
+                    '${route.display}: ${report['status']} · '
+                    'Aufbau ${report['setupMs'] ?? "—"} ms · '
+                    'Kurz ${report['quick']} · Stabilität ${report['stability']}',
+                  ),
+              if (_running) const LinearProgressIndicator(),
+              if (_status.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Text(_status),
+                ),
+              if (direct != null &&
+                  vpn != null &&
+                  direct.comparableWith(vpn, _engine.now))
+                _comparison(direct, vpn)
+              else
+                const Text(
+                  'Für einen Vergleich sind zwei aktuelle Messungen erforderlich.',
+                ),
+              _result(direct, false),
+              _result(vpn, true),
+              const Text(
+                'HTTP-Nutzdatenrate inkl. Anfragezeit, keine maximale Leitungsrate. '
+                'HTTPS-Schwankung ist kein Paket-Jitter. Fehlgeschlagene HTTPS-Proben sind '
+                'kein Paketverlust. Link-MTU ist nicht Pfad-MTU. Ergebnisse nur für diese '
+                'App-Sitzung; keine automatische Routenauswahl. '
+                'Der lokale Diagnoseablauf kann zusätzliche Messzeit verursachen.',
+              ),
+            ],
+          ),
         ),
       ),
     );
