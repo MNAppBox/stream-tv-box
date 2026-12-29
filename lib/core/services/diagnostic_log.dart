@@ -242,6 +242,9 @@ enum Metric {
   supplementalCacheCount,
   supplementalAdded,
   vpnFallbackReason,
+  vpnGeoBackoffMs,
+  vpnGeoBackoffActive,
+  vpnDnsPressureCount,
 }
 
 enum AppErrorKind {
@@ -522,7 +525,8 @@ class DiagnosticLog {
         event == Event.activeTestEnd ||
         event == Event.supplementalCatalog ||
         event == Event.supplementalMerge ||
-        event == Event.vpnFallbackOrder) {
+        event == Event.vpnFallbackOrder ||
+        event == Event.vpnRouteTrial) {
       while (_critical.isNotEmpty &&
           (_critical.length >= 160 || _criticalChars + line.length > 24000)) {
         _criticalChars -= _critical.removeFirst().length;
@@ -605,6 +609,7 @@ class DiagnosticLog {
         'startupTransportCode=1 TCP fehlgeschlagen, 2 TLS noch offen, 3 TLS fehlgeschlagen. '
         'Keine Aussage über die Gültigkeit des Links.',
     'VPN-Fallback: vpnFallbackReason=1 anderer VPNBook-Host und anderes Protokoll nach nicht schlüssiger Netzwerk-Länderprüfung; keine endgültige Fehlerursache.',
+    'VPN-Routenlernen: vpnGeoBackoffMs=temporäre Präferenz nach unklarer Netzwerk-Länderprüfung; vpnGeoBackoffActive=1 bisher erster Kandidat temporär zurückgestellt, anderer Kandidat gewählt. vpnDnsPressureCount=Manifest-DNS-Samples ab 1500 ms des ursprünglichen Kandidaten. Keine Sperre, kein Nachweis einer defekten Route.',
     'Zusatzlisten: supplementalSource=1 DE, 2 Auto, 3 Kodinerds (AUTO BILD TV ausgesetzt); '
         'supplementalOutcome=1 gültige Liste, 2 Zeitlimit, 3 HTTP-Fehler, '
         '4 ungültige/zu große Liste, 5 Abruffehler. '

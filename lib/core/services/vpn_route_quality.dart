@@ -4,10 +4,12 @@ class VpnRouteQuality {
   static const _ttl = 120 * 60000;
   static const _cap = 12;
   static const _trialCooldown = 30 * 60000;
+  static const geoTransportBackoffMs = 5 * 60000;
   final _dns = <String, List<({int at, int ms})>>{};
   final _tunnel = <String, List<({int at, int ms})>>{};
   final _ready = <String, List<({int at, int ms})>>{};
   final _failedTrials = <String, int>{};
+  final _geoTransportFailures = <String, int>{};
   ({int at, bool backup})? _geoWinner;
 
   // A local preference only; this never caches the country itself or skips
@@ -77,12 +79,18 @@ class VpnRouteQuality {
     }
     final last = _ready[label]?.lastOrNull;
     final failed = _failedTrials[label];
-    if ((last != null && now < last.at) || (failed != null && now < failed)) {
+    final geoFailed = _geoTransportFailures[label];
+    if ((last != null && now < last.at) ||
+        (failed != null && now < failed) ||
+        (geoFailed != null && now < geoFailed)) {
       return false;
     }
     final tunnel = recordTunnel(label, tunnelMs, now);
     final ready = _add(_ready, label, tunnelMs + geoMs, now, 3);
-    if (ready) _failedTrials.remove(label);
+    if (ready) {
+      _failedTrials.remove(label);
+      _geoTransportFailures.remove(label);
+    }
     return tunnel || ready;
   }
 
@@ -104,6 +112,25 @@ class VpnRouteQuality {
     return at != null && now >= at && now - at < _trialCooldown;
   }
 
+  /// Inconclusive network country checks are a short-lived preference only.
+  /// Keep successful playback and connection samples intact. Record only
+  /// after the caller has classified an actual current VPNBook geo failure.
+  bool recordGeoTransportFailure(String label, int now) {
+    if (!_valid(label) || now < 0) return false;
+    final old = _geoTransportFailures[label];
+    final verified = _ready[label]?.lastOrNull;
+    if ((old != null && now < old) || (verified != null && now < verified.at)) {
+      return false;
+    }
+    _geoTransportFailures[label] = now;
+    return true;
+  }
+
+  bool geoCoolingDown(String label, int now) {
+    final at = _geoTransportFailures[label];
+    return at != null && now >= at && now - at < geoTransportBackoffMs;
+  }
+
   int? readyMs(String label, int now) {
     final values = _recent(_ready, label, now).map((s) => s.ms).toList()
       ..sort();
@@ -113,6 +140,18 @@ class VpnRouteQuality {
   int dnsCount(String label, int now) => _recent(_dns, label, now).length;
   int slowDns(String label, int now) =>
       _recent(_dns, label, now).where((s) => s.ms >= 2000).length;
+
+  /// Repeated medium DNS stalls matter even below the historic 2 s threshold.
+  /// Use them only for a comparison against a measured, healthy alternative.
+  int dnsPressureCount(String label, int now) =>
+      _recent(_dns, label, now).where((s) => s.ms >= 1500).length;
+
+  bool dnsPressure(String label, int now) =>
+      dnsCount(label, now) >= 5 && dnsPressureCount(label, now) >= 3 &&
+      dnsPressureCount(label, now) * 2 >= dnsCount(label, now);
+
+  bool stableDns(String label, int now) =>
+      dnsCount(label, now) >= 5 && dnsPressureCount(label, now) <= 1;
 
   bool poor(String label, int now) {
     final count = dnsCount(label, now);
@@ -144,14 +183,42 @@ class VpnRouteQuality {
   }) {
     if (ranked.isEmpty || !_valid(ranked.first)) return ranked;
     final baseline = ranked.first;
-    bool available(String s) => _valid(s) && !failed(s) && !coolingDown(s, now);
-    // The existing ten-minute failure memory may expire before the trial
-    // cooldown. Do not select a cooled route as primary if an alternative
-    // exists. If all are cooled, preserve the original fallback order.
+    bool hardAvailable(String s) => _valid(s) && !failed(s) && !coolingDown(s, now);
+    bool available(String s) => hardAvailable(s) && !geoCoolingDown(s, now);
+    bool weak(String s) => weakPlayback?.call(s) ?? false;
+    List<String> promote(String s) => [s, ...ranked.where((id) => id != s)];
+    final recentGeo = ranked.any((s) => geoCoolingDown(s, now));
+    // During a short geo backoff, prefer a verified alternative over a blind
+    // protocol trial, even if the verified setup was not especially fast.
+    String? bestVerified(Iterable<String> choices) {
+      String? best;
+      int? bestMs;
+      for (final s in choices) {
+        final ms = readyMs(s, now);
+        if (ms == null || weak(s)) continue;
+        if (bestMs == null || ms < bestMs) {
+          best = s;
+          bestMs = ms;
+        }
+      }
+      return best;
+    }
+    // Preserve all candidates; strong failure evidence still outranks the
+    // soft geo preference when no completely uncooled alternative exists.
     if (!available(baseline)) {
-      final next = ranked.skip(1).where(available).firstOrNull;
-      if (next != null) return [next, ...ranked.where((s) => s != next)];
+      final choices = ranked.skip(1).where(available).toList();
+      final next = (recentGeo ? bestVerified(choices) : null) ??
+          choices.firstOrNull;
+      if (next != null) return promote(next);
+      if (!hardAvailable(baseline)) {
+        final soft = ranked.skip(1).where(hardAvailable).firstOrNull;
+        if (soft != null) return promote(soft);
+      }
       return ranked;
+    }
+    if (recentGeo && readyMs(baseline, now) == null) {
+      final verified = bestVerified(ranked.skip(1).where(available));
+      if (verified != null) return promote(verified);
     }
     final candidates = ranked
         .skip(1)
@@ -165,6 +232,16 @@ class VpnRouteQuality {
     String? best;
     final currentMs = readyMs(baseline, now);
     var fastest = currentMs;
+    if (currentMs != null && dnsPressure(baseline, now)) {
+      // Trade at most one second of verified setup time for demonstrably
+      // steadier media DNS. Never promote an unmeasured or weak media route.
+      final stable = candidates.where((s) {
+        final ms = readyMs(s, now);
+        return ms != null && ms <= currentMs + 1000 && stableDns(s, now);
+      });
+      final verified = bestVerified(stable);
+      if (verified != null) return promote(verified);
+    }
     for (final candidate in candidates) {
       final time = readyMs(candidate, now);
       if (currentMs != null &&
@@ -178,7 +255,8 @@ class VpnRouteQuality {
     if (best == null && poor(baseline, now)) {
       // Prefer proven fast DNS, then a verified complete timing, then a new
       // protocol trial. Avoid repeatedly promoting a measured slow route.
-      best = candidates.where((s) => healthy(s, now)).firstOrNull;
+      best = candidates.where((s) => healthy(s, now) &&
+          (!recentGeo || currentMs == null || readyMs(s, now) != null)).firstOrNull;
       if (best == null) {
         int? bestTime;
         for (final candidate in candidates) {
@@ -192,8 +270,12 @@ class VpnRouteQuality {
       final unknown = candidates.where(
         (s) => readyMs(s, now) == null && _recent(_tunnel, s, now).isEmpty,
       );
-      best ??= unknown.where((s) => s.endsWith('/ 25000')).firstOrNull;
-      best ??= unknown.firstOrNull;
+      // Do not chase an unmeasured route while a recent geo failure remains
+      // unresolved and the baseline already has a verified recent timing.
+      if (!recentGeo || currentMs == null) {
+        best ??= unknown.where((s) => s.endsWith('/ 25000')).firstOrNull;
+        best ??= unknown.firstOrNull;
+      }
     }
     if (best == null) return ranked;
     return [best, ...ranked.where((s) => s != best)];
@@ -210,12 +292,13 @@ class VpnRouteQuality {
   }) {
     if (ranked.any((s) => !_valid(s))) return ranked;
     int group(String s) {
-      if (failed(s) || coolingDown(s, now)) return 3;
+      if (failed(s) || coolingDown(s, now)) return 4;
+      if (geoCoolingDown(s, now)) return 3;
       if (poor(s, now) || (weakPlayback?.call(s) ?? false)) return 2;
       final verified = readyMs(s, now);
       return verified != null && verified <= 6000 ? 0 : 1;
     }
-    final groups = [<String>[], <String>[], <String>[], <String>[]];
+    final groups = [<String>[], <String>[], <String>[], <String>[], <String>[]];
     for (final s in ranked) {
       groups[group(s)].add(s);
     }
@@ -235,6 +318,8 @@ class VpnRouteQuality {
           '$kind|${entry.key}|${sample.at}|${sample.ms}',
     for (final entry in _failedTrials.entries)
       'failed|${entry.key}|${entry.value}|1',
+    for (final entry in _geoTransportFailures.entries)
+      'geoFail|${entry.key}|${entry.value}|1',
   ].join(';');
 
   void restore(String? value, int now) {
@@ -252,6 +337,9 @@ class VpnRouteQuality {
       }
       if (p[0] == 'failed' && ms == 1 && now - at < _trialCooldown) {
         recordFailure(p[1], at);
+      }
+      if (p[0] == 'geoFail' && ms == 1 && now - at < geoTransportBackoffMs) {
+        recordGeoTransportFailure(p[1], at);
       }
     }
   }

@@ -493,22 +493,28 @@ extension _VpnConnection on VpnService {
                 (id) => _memory.recentFailure(id, _now),
                 weakPlayback: (id) => (_memory.live(id, _now) ?? 2) < 2,
               );
-        if (ranked.isNotEmpty && labels.first != ranked.first) {
+        final ordered = rotate
+            ? labels
+            : _geoCooldown.order(labels, _clock.elapsedMilliseconds);
+        if (ranked.isNotEmpty && ordered.isNotEmpty &&
+            ordered.first != ranked.first) {
           log.add(
             Event.vpnRouteTrial,
-            tag: DiagnosticLog.endpoint(labels.first, group.first.source),
+            tag: DiagnosticLog.endpoint(ordered.first, group.first.source),
             data: {
               Metric.count: _routeQuality.dnsCount(ranked.first, _now),
               Metric.slowDnsCount: _routeQuality.slowDns(ranked.first, _now),
+              Metric.vpnDnsPressureCount:
+                  _routeQuality.dnsPressureCount(ranked.first, _now),
+              if (_routeQuality.geoCoolingDown(ranked.first, _now) &&
+                  !_routeQuality.geoCoolingDown(ordered.first, _now))
+                Metric.vpnGeoBackoffActive: 1,
+              ..._evidenceVpnContext(),
             },
           );
         }
         DeServer lookup(String id) => group.firstWhere((s) => s.label == id);
-        final pending = (rotate
-                ? labels
-                : _geoCooldown.order(labels, _clock.elapsedMilliseconds))
-            .map(lookup)
-            .toList();
+        final pending = ordered.map(lookup).toList();
         var refreshedLogin = false;
         while (pending.isNotEmpty) {
           _guardVpn(revision);
@@ -538,6 +544,11 @@ extension _VpnConnection on VpnService {
           } catch (e) {
             _guardVpn(revision);
             final why = e is VpnFailure ? e.detail : 'V03 · ${_reason(e)}';
+            geoTransportFailed = GeoCandidateCooldown.transportGeoFailure(why);
+            final geoBackoffRecorded = !rotate && server.source == 'VPNBook' &&
+                geoTransportFailed &&
+                _routeQuality.recordGeoTransportFailure(server.label, _now);
+            if (geoBackoffRecorded) unawaited(_saveQuality());
             log.add(
               Event.vpnFailure,
               tag: DiagnosticLog.endpoint(server.label, server.source),
@@ -546,6 +557,8 @@ extension _VpnConnection on VpnService {
                 Metric.attempt: _attempts,
                 Metric.attemptMs: attemptClock.elapsedMilliseconds,
                 Metric.totalMs: _elapsed.elapsedMilliseconds,
+                if (geoBackoffRecorded)
+                  Metric.vpnGeoBackoffMs: VpnRouteQuality.geoTransportBackoffMs,
                 ..._evidenceVpnContext(),
               },
             );
@@ -557,7 +570,6 @@ extension _VpnConnection on VpnService {
               _geoCooldown.failed(server.label, _clock.elapsedMilliseconds);
             }
             badLogin = server.user != null && why.contains('auth_failed');
-            geoTransportFailed = GeoCandidateCooldown.transportGeoFailure(why);
             final failed = '${server.label} · $why';
             _previous = _previous.isEmpty ? failed : '$_previous\n$failed';
             if (RouteMemory.rememberFailure(why)) {
@@ -616,6 +628,7 @@ extension _VpnConnection on VpnService {
                   eligible: (id) =>
                       !_memory.recentFailure(id, _now) &&
                       !_routeQuality.coolingDown(id, _now) &&
+                      !_routeQuality.geoCoolingDown(id, _now) &&
                       !_geoCooldown.coolingDown(id, _clock.elapsedMilliseconds),
                 )
               : rankedFallbacks;
