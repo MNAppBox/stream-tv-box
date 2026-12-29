@@ -61,7 +61,7 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
                         val vpn = call.argument<Boolean>("vpn")
                         val mode = call.argument<String>("mode")
                         if (id == null || id <= 0 || vpn == null ||
-                            (mode != "quick" && mode != "stability")) {
+                            (mode != "quick" && mode != "stability" && !(mode == "dual" && vpn))) {
                             reply(result, mapOf("status" to "invalid"))
                         } else start(id, vpn, requireNotNull(mode), result)
                     }
@@ -114,8 +114,10 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
                 var measured: Map<String, Any> = mapOf("status" to "error")
                 try {
                     // Before touching networking or constructing OkHttp.
-                    trace.begin(vpn, mode)
-                    trace.mark("routeCheck")
+                    if (mode != "dual") {
+                        trace.begin(vpn, mode)
+                        trace.mark("routeCheck")
+                    }
                     val network = manager.activeNetwork
                     if (network == null || !matches(network, vpn)) {
                         measured = mapOf("status" to "routeUnavailable")
@@ -126,15 +128,15 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
                 } catch (error: Throwable) {
                     checkRecoverable(error)
                     val reason = run.stop.get()
-                    if (reason == null) trace.mark("error", fault = activeFault(error))
+                    if (reason == null && mode != "dual") trace.mark("error", fault = activeFault(error))
                     measured = mapOf("status" to (reason ?: "error"))
                 } finally {
                     try {
-                        trace.mark("cleanup")
+                        if (mode != "dual") trace.mark("cleanup")
                         if (!run.release()) {
                             measured = mapOf("status" to "error")
                         }
-                        trace.mark("finished", outcome = measured["status"] as? String ?: "error")
+                        if (mode != "dual") trace.mark("finished", outcome = measured["status"] as? String ?: "error")
                     } finally {
                         occupied.set(false)
                         main.post {
@@ -142,7 +144,7 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
                                 active = null
                                 val network = run.network
                                 val reason = run.stop.get() ?: if (
-                                    network != null && !matches(network, vpn)
+                                    (network != null && !matches(network, vpn)) || run.physicalChanged()
                                 ) "routeChanged" else null
                                 if (!closed) reply(result, if (reason == null) measured
                                     else mapOf("status" to reason))
@@ -180,7 +182,13 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
         private var client: OkHttpClient? = null
         private var probeIndex = 0
         private val begin = now()
-        private val deadline = begin + if (mode == "quick") 35000L else 70000L
+        private val deadline = begin + when (mode) {
+            "dual" -> 18000L
+            "quick" -> 35000L
+            else -> 70000L
+        }
+        @Volatile private var physical: Network? = null
+        private var directClient: OkHttpClient? = null
 
         private val callback by lazy { object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(n: Network) {
@@ -224,8 +232,13 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
             }
         }
 
+        fun physicalChanged(): Boolean = physical?.let {
+            DualRouteEvidence.physical(manager) != it
+        } ?: false
+
         private fun guard() {
             if (stop.get() == null && network?.let { matches(it, vpn) } != true) abort("routeChanged")
+            if (stop.get() == null && physicalChanged()) abort("routeChanged")
             if (stop.get() == null && now() >= deadline) abort("deadline")
             if (stop.get() != null || Thread.currentThread().isInterrupted) {
                 throw InterruptedIOException("stopped")
@@ -235,14 +248,14 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
         fun execute(): Map<String, Any> {
             guard()
             val bound = requireNotNull(network)
-            trace.mark("registerCallback")
+            if (mode != "dual") trace.mark("registerCallback")
             manager.registerDefaultNetworkCallback(callback)
             registered = true
             guard()
-            trace.mark("createClient")
+            if (mode != "dual") trace.mark("createClient")
             client = createClient(bound)
             guard()
-            return measure()
+            return if (mode == "dual") measureDual() else measure()
         }
 
         fun release(): Boolean {
@@ -250,7 +263,7 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
             fun clean(action: () -> Unit) {
                 try { action() } catch (error: Throwable) {
                     checkRecoverable(error)
-                    trace.mark("cleanupError", fault = activeFault(error))
+                    if (mode != "dual") trace.mark("cleanupError", fault = activeFault(error))
                     ok = false
                 }
             }
@@ -259,13 +272,62 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
                 registered = false
                 clean { manager.unregisterNetworkCallback(callback) }
             }
-            val owned = client
+            val owned = listOfNotNull(client, directClient)
             client = null
-            if (owned != null) {
-                clean { owned.connectionPool.evictAll() }
-                clean { owned.dispatcher.executorService.shutdown() }
+            directClient = null
+            for (http in owned) {
+                clean { http.connectionPool.evictAll() }
+                clean { http.dispatcher.executorService.shutdown() }
             }
             return ok
+        }
+
+        // Manual test only. Never change VPN policy or route the process.
+        // Each request uses a dedicated network-bound DNS resolver and sockets.
+        private fun routeSample(http: OkHttpClient): DualRouteEvidence.Sample? {
+            guard()
+            val call = http.newCall(Request.Builder()
+                .url("https://api.country.is/")
+                .header("Cache-Control", "no-cache, no-store")
+                .header("Connection", "close").build())
+            current.set(call)
+            return try {
+                guard()
+                call.execute().use { response ->
+                    guard()
+                    if (response.code != 200) null else {
+                        val source = response.body?.source()
+                        if (source == null || source.request(4097L)) null
+                        else DualRouteEvidence.decode(source.readUtf8())
+                    }
+                }
+            } catch (error: Exception) {
+                guard() // cancellation/route change must not become probe failure
+                null
+            } finally {
+                current.compareAndSet(call, null)
+            }
+        }
+
+        private fun measureDual(): Map<String, Any> {
+            fun result(status: String) = mapOf<String, Any>(
+                "status" to status, "elapsedMs" to (now() - begin))
+            guard()
+            val direct = DualRouteEvidence.physical(manager)
+                ?: return result("physicalUnavailable")
+            physical = direct
+            guard()
+            directClient = createClient(direct)
+            val tunnel = requireNotNull(client)
+            val first = routeSample(tunnel)
+                ?: return result("vpnProbeFailed")
+            if (first.country != "DE") return result("vpnNotVerified")
+            val local = routeSample(requireNotNull(directClient))
+                ?: return result("directProbeFailed")
+            val last = routeSample(tunnel)
+                ?: return result("vpnProbeFailed")
+            guard()
+            return result(DualRouteEvidence.compare(first, local, last))
         }
 
         private fun waitUntil(at: Long) {

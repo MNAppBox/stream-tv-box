@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import 'active_vpn_measurement.dart';
 import 'diagnostic_log.dart';
+import 'dual_route_evidence.dart';
 import 'diagnostic_route.dart';
 import 'vpn_service.dart';
 
@@ -22,6 +23,9 @@ class ActiveVpnDiagnostics {
   int _serial = 0;
   int? _active;
   bool _cancelled = false;
+  DualRouteEvidence? _lastDual;
+  String? _lastDualRoute;
+  int? _lastDualAtMs;
 
   bool get busy => _active != null || _pinned;
   int get now => _clock.elapsedMilliseconds;
@@ -40,6 +44,11 @@ class ActiveVpnDiagnostics {
     'exportAtMs': now,
     'results': _last.values.map((r) => r.toJson()).toList(),
     'routeTests': _suites.values.toList(),
+    if (_lastDual != null) 'dualRouteTest': {
+      ..._lastDual!.toJson(),
+      'route': _lastDualRoute,
+      'atMs': _lastDualAtMs,
+    },
   });
 
   String _route(bool vpn) => vpn
@@ -64,6 +73,63 @@ class ActiveVpnDiagnostics {
 
   Future<String> run({required bool vpn, required String mode}) =>
       _run(vpn: vpn, mode: mode);
+
+  /// An explicit user request, sharing the existing test ownership and
+  /// cancellation. Never changes the requested VPN mode or trains SmartVpn.
+  Future<String> runDualRoute() async {
+    if (busy) return 'busy';
+    if (!_vpn.ready.value || !_vpn.vpnRequested) return 'routeUnavailable';
+    final id = ++_serial;
+    final epoch = _vpn.evidenceRouteEpoch;
+    final route = _route(true);
+    _active = id;
+    _cancelled = false;
+    _lastDual = null;
+    Timer? watchdog;
+
+    bool stillCurrent() =>
+        _vpn.ready.value &&
+        _vpn.vpnRequested &&
+        _vpn.evidenceRouteEpoch == epoch &&
+        _route(true) == route;
+
+    String finish(Object? raw) {
+      final result = DualRouteEvidence.decode(raw);
+      _lastDual = result;
+      _lastDualRoute = route;
+      _lastDualAtMs = now;
+      return result.status;
+    }
+
+    void checkRoute() {
+      if (!stillCurrent()) unawaited(cancel());
+    }
+
+    try {
+      _vpn.ready.addListener(checkRoute);
+      watchdog = Timer.periodic(
+        const Duration(milliseconds: 250), (_) => checkRoute(),
+      );
+      final raw = await _channel.invokeMapMethod<String, Object?>('run', {
+        'id': id,
+        'vpn': true,
+        'mode': 'dual',
+      }).timeout(const Duration(seconds: 22));
+      if (!stillCurrent()) return finish({'status': 'routeChanged'});
+      if (_cancelled) return finish({'status': 'cancelled'});
+      return finish(raw);
+    } on TimeoutException {
+      await cancel();
+      return finish({'status': 'deadline'});
+    } catch (_) {
+      await cancel();
+      return finish({'status': 'error'});
+    } finally {
+      watchdog?.cancel();
+      _vpn.ready.removeListener(checkRoute);
+      if (_active == id) _active = null;
+    }
+  }
 
   Future<String> runPinned(DiagnosticRoute target) async {
     if (busy || !_vpn.canTestDiagnosticRoute) return 'busy';

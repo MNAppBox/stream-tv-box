@@ -94,6 +94,39 @@ class _ActiveVpnDiagnosticsScreenState extends State<ActiveVpnDiagnosticsScreen>
     });
   }
 
+  Future<void> _runDual() async {
+    if (_running || _engine.busy || !_vpn.ready.value ||
+        !_vpn.vpnRequested) return;
+    setState(() {
+      _running = true;
+      _cancelling = false;
+      _status = 'Dual-Route-Test läuft …';
+    });
+    String result;
+    try {
+      result = await _engine.runDualRoute();
+    } catch (_) {
+      result = 'error';
+      await _engine.cancel();
+    }
+    if (!mounted) return;
+    setState(() {
+      _running = _cancelling = false;
+      _status = switch (result) {
+        'distinctEgress' => 'Zwei unterschiedliche Ausgänge beobachtet. '
+            'VPN blieb aktiv. Noch keine Freigabe für Wiedergabe.',
+        'sameEgress' => 'Gleicher öffentlicher Ausgang. Trennung nicht belegt.',
+        'inconclusive' => 'Ausgänge nicht eindeutig vergleichbar.',
+        'physicalUnavailable' => 'Kein eindeutiges validiertes Direktnetz.',
+        'directProbeFailed' => 'Direktprüfung fehlgeschlagen. '
+            'VPN-Regeln oder Netzwerk können den Zugriff verhindern.',
+        'vpnProbeFailed' => 'VPN-Prüfung fehlgeschlagen.',
+        'vpnNotVerified' => 'Deutscher VPN-Ausgang nicht bestätigt.',
+        _ => _message(result),
+      };
+    });
+  }
+
   Future<void> _runPinned() async {
     if (_running ||
         _engine.busy ||
@@ -373,6 +406,25 @@ class _ActiveVpnDiagnosticsScreenState extends State<ActiveVpnDiagnosticsScreen>
               const Text(
                 'Für den anderen Pfad: mit Zurück zu Einstellungen, '
                 'Verbindungsmodus manuell ändern, auf Bereitschaft warten und erneut messen.',
+              ),
+              const Divider(),
+              Text(
+                'Dual-Route-Test (experimentell)',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              const Text(
+                'Nur bei verbundenem VPN. Prüft über Country.is zuerst VPN, '
+                'dann Direktnetz und erneut VPN. Ihre direkte öffentliche '
+                'IP-Adresse kann für den Anbieter sichtbar sein. '
+                'Keine IP-Adressen im Bericht; keine Änderung der VPN-Regeln.',
+              ),
+              ValueListenableBuilder<bool>(
+                valueListenable: _vpn.ready,
+                builder: (_, ready, __) => FilledButton.tonal(
+                  onPressed: !_running && ready && _vpn.vpnRequested
+                      ? _runDual : null,
+                  child: const Text('Beide Ausgänge prüfen'),
+                ),
               ),
               const Divider(),
               Text(
