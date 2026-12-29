@@ -7,11 +7,16 @@ import 'package:http/http.dart' as http;
 
 import '../models/channel.dart';
 import 'playlist_cache.dart';
+import 'supplemental_catalog.dart';
+import 'supplemental_playlist.dart';
 
 class PlaylistService {
-  PlaylistService({http.Client? client}) : _client = client ?? http.Client();
+  PlaylistService({http.Client? client, SupplementalPlaylist? supplemental})
+    : _client = client ?? http.Client(),
+      _supplemental = supplemental ?? SupplementalPlaylist();
 
   final http.Client _client;
+  final SupplementalPlaylist _supplemental;
 
   Future<List<Channel>> loadAssetPlaylist(String assetPath) async {
     final content = await rootBundle.loadString(assetPath);
@@ -25,6 +30,7 @@ class PlaylistService {
 
   void close() {
     _request++;
+    _supplemental.close();
     _client.close();
   }
 
@@ -47,8 +53,11 @@ class PlaylistService {
         preview: true,
       );
       if (cached == null) return null;
-      final items = parseM3u8(cached.body);
-      return items.isEmpty ? null : (items: items, stale: cached.stale);
+      final primary = parseM3u8(cached.body);
+      if (primary.isEmpty) return null;
+      final extra = await SupplementalPlaylist.cached();
+      final items = SupplementalCatalog.merge(primary, extra);
+      return (items: items, stale: cached.stale);
     } catch (_) {
       return null;
     }
@@ -73,12 +82,13 @@ class PlaylistService {
         prefs = await SharedPreferences.getInstance();
         if (!refresh) {
           final cached = _cached(prefs);
-          if (cached.isNotEmpty) return cached;
+          if (id == _request && cached.isNotEmpty) return cached;
         }
       } catch (_) {}
     }
     if (id != _request) throw StateError('Abgebrochen');
     final response = await _client.get(Uri.parse(url));
+    if (id != _request) throw StateError('Abgebrochen');
     if (response.statusCode != 200) {
       throw Exception('Failed to load playlist: HTTP ${response.statusCode}');
     }
@@ -93,6 +103,26 @@ class PlaylistService {
     }
     return items;
   }
+
+  /// Startup uses the local supplement only. The optional online update
+  /// is reserved for the existing idle/background home refresh.
+  Future<List<Channel>> loadHomePlaylist({
+    bool refresh = false,
+    bool supplementOnline = false,
+  }) async {
+    final id = _request + 1;
+    final primary = await loadRemotePlaylist(publicUrl, refresh: refresh);
+    if (id != _request) throw StateError('Abgebrochen');
+    final extra = supplementOnline
+        ? await _supplemental.refresh()
+        : await SupplementalPlaylist.cached();
+    if (id != _request) throw StateError('Abgebrochen');
+    return SupplementalCatalog.merge(primary, extra);
+  }
+
+  /// In-play recovery must use fresh data, never stale fallback entries.
+  Future<List<Channel>> loadSupplementalCatalog() =>
+      _supplemental.refresh(allowCache: false);
 
   List<Channel> parseM3u8(String content) {
     final lines = content.split(RegExp(r'\r?\n'));
@@ -150,4 +180,3 @@ class PlaylistService {
     return match?.group(1);
   }
 }
-

@@ -8,6 +8,7 @@ import '../core/services/direct_access.dart';
 
 import '../core/models/channel.dart';
 import '../core/services/playlist_service.dart';
+import '../core/services/supplemental_catalog.dart';
 import '../core/services/vpn_service.dart';
 import 'adaptive_screen.dart';
 import '../core/services/smart_vpn.dart';
@@ -157,6 +158,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   bool _holdLogos = false;
   bool _previewPending = true, _refreshWanted = false, _refreshing = false;
   Timer? _refreshTimer, _guideTimer;
+  int _nextCatalogRefresh = 0;
 
   void _resumeLogos() {
     if (mounted && _holdLogos) setState(() => _holdLogos = false);
@@ -174,7 +176,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           data: {Metric.count: cached.items.length},
         );
         _channels = cached.items;
-        _refreshWanted = cached.stale;
+        _refreshWanted = true;
         _loading = false;
       });
     } finally {
@@ -198,14 +200,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void _scheduleRefresh() {
     _refreshTimer?.cancel();
     _scheduleGuide();
-    if (!_refreshWanted ||
-        _refreshing ||
+    if (_refreshing ||
         _loading ||
+        _channels.isEmpty ||
         !_vpn.ready.value ||
-        !_canWarm())
+        !_canWarm()) {
       return;
-    _refreshTimer = Timer(const Duration(seconds: 6), () {
-      if (_vpn.ready.value && _canWarm() && !_loading && _refreshWanted) {
+    }
+    final remaining =
+        _nextCatalogRefresh - _navigationClock.elapsedMilliseconds;
+    final delay = _refreshWanted || remaining < 6000 ? 6000 : remaining;
+    _refreshTimer = Timer(Duration(milliseconds: delay), () {
+      if (_vpn.ready.value && _canWarm() && !_loading && !_refreshing) {
         unawaited(_quietRefresh());
       }
     });
@@ -222,7 +228,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       await _vpn.verify();
       if (!mounted || id != _revision || !_canWarm()) return;
       final items = await _playlist
-          .loadRemotePlaylist(PlaylistService.publicUrl, refresh: true)
+          .loadHomePlaylist(refresh: true, supplementOnline: true)
           .timeout(const Duration(seconds: 12));
       if (!mounted ||
           id != _revision ||
@@ -238,6 +244,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           _category = _all;
         }
         _refreshWanted = false;
+        _nextCatalogRefresh = _navigationClock.elapsedMilliseconds + 3600000;
       });
     } catch (e) {
       if (mounted && id == _revision)
@@ -246,11 +253,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (mounted && id == _revision) {
         _playlist.close();
         _playlist = PlaylistService();
+        _refreshWanted = false;
+        _nextCatalogRefresh = _navigationClock.elapsedMilliseconds + 300000;
       }
     } finally {
       if (mounted && id == _revision) {
         _refreshing = false;
-        _scheduleGuide();
+        _scheduleRefresh();
       }
     }
   }
@@ -411,7 +420,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       List<Channel> items;
       try {
         items = await _playlist
-            .loadRemotePlaylist(PlaylistService.publicUrl, refresh: refresh)
+            .loadHomePlaylist(refresh: refresh)
             .timeout(const Duration(seconds: 20));
       } catch (e) {
         if (!mounted || id != _revision) return;
@@ -428,7 +437,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _playlistEvent(Event.playlistReady, timer: timer, count: items.length);
       _markEntry();
       _channels = items;
-      _refreshWanted = false;
+      _refreshWanted = true;
       _category = _all;
     } catch (e) {
       if (mounted && id == _revision) {
@@ -438,7 +447,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     } finally {
       if (mounted && id == _revision) {
         setState(() => _loading = false);
-        _scheduleGuide();
+        _scheduleRefresh();
       }
     }
   }
@@ -524,12 +533,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (mounted) _scheduleRefresh();
   }
 
-  List<String> _groups(Channel c) => c.group.split(';');
+  List<String> _groups(Channel c) => {
+    ...c.group.split(';'),
+    if (SupplementalCatalog.isAutomotive(c)) SupplementalCatalog.group,
+  }.toList();
 
   void _redraw(VoidCallback callback) => setState(callback);
 
   @override
   Widget build(BuildContext context) => _buildView(context);
 }
-
-

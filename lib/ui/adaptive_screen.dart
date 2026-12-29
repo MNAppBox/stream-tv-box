@@ -15,6 +15,7 @@ import '../core/services/source_failover.dart';
 import '../core/services/source_refresh.dart';
 import '../core/services/intelligent_recovery.dart';
 import '../core/services/playlist_service.dart';
+import '../core/services/supplemental_catalog.dart';
 import '../core/services/diagnostic_log.dart';
 import '../core/services/startup_media.dart' show StartupMediaWatch;
 import '../core/services/tunnel_resume.dart';
@@ -74,6 +75,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   static final _sourceHistory = SourceHistory();
   static final _refreshedSources = RefreshedSourceMemory();
   static final _sourceCatalogMemory = SourceCatalogMemory();
+  static final _supplementalCatalogMemory = SourceCatalogMemory();
   static final _sourceRecovery = SourceRecoveryMemory();
   static final _routeRecovery = RouteRecoveryGuard();
   static final _age = Stopwatch()..start();
@@ -561,6 +563,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       _AdaptiveScreenState._sourceRecovery.clear(_channel.url);
       _AdaptiveScreenState._routeRecovery.clear();
       _AdaptiveScreenState._sourceCatalogMemory.clear();
+      _AdaptiveScreenState._supplementalCatalogMemory.clear();
       _refreshSelection = -1;
       _start
         ..reset()
@@ -585,6 +588,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
         _AdaptiveScreenState._sourceRecovery.clear(_channel.url);
         _AdaptiveScreenState._routeRecovery.clear();
         _AdaptiveScreenState._sourceCatalogMemory.clear();
+        _AdaptiveScreenState._supplementalCatalogMemory.clear();
         _refreshSelection = -1;
         _diag(Event.manualRetry, failure: Failure.classify(_error));
       }

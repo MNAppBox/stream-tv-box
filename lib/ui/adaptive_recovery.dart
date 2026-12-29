@@ -233,7 +233,10 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
           _channel.url == selected.url &&
           _selectionRevision == revision && _vpn.tunnelId == tunnel &&
           _vpn.evidenceRouteEpoch == epoch;
-      final memory = _AdaptiveScreenState._sourceCatalogMemory;
+      final supplemental = SupplementalCatalog.isSupplemental(selected);
+      final memory = supplemental
+          ? _AdaptiveScreenState._supplementalCatalogMemory
+          : _AdaptiveScreenState._sourceCatalogMemory;
       int now() => _AdaptiveScreenState._age.elapsedMilliseconds;
       final cached = memory.read(tunnel, epoch, now());
       final cooling = memory.cooling(tunnel, epoch, now());
@@ -253,9 +256,11 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
         _vpn.ready.addListener(routeChanged);
         _diag(Event.playlistStart, tag: Tag.sourceAlternative);
         try {
-          final items = await service.loadRemotePlaylist(
-            PlaylistService.publicUrl, refresh: true,
-          ).timeout(const Duration(seconds: 4));
+          final items = await (supplemental
+              ? service.loadSupplementalCatalog()
+              : service.loadRemotePlaylist(
+                  PlaylistService.publicUrl, refresh: true,
+                )).timeout(const Duration(seconds: 4));
           if (valid()) {
             memory.store(tunnel, epoch, now(), items);
             result = SourceRefresh.inspect(selected, items);
