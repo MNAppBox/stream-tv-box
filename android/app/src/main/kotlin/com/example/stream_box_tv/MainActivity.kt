@@ -43,9 +43,12 @@ class MainActivity : FlutterActivity() {
     private var activeDiagnostics: ActiveVpnDiagnostics? = null
     private var live: LiveEngine? = null
     private var wireGuard: WireGuardBridge? = null
+    private var reportExport: ReportExportBridge? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        reportExport?.close()
+        reportExport = ReportExportBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         activeDiagnostics?.close()
         activeDiagnostics = ActiveVpnDiagnostics(this, flutterEngine.dartExecutor.binaryMessenger)
         val journal = runCatching { DiagnosticJournal.get(this) }.getOrNull()
@@ -404,11 +407,14 @@ class MainActivity : FlutterActivity() {
 
     @Deprecated("Activity result API is required by FlutterActivity")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (reportExport?.activityResult(requestCode, resultCode, data) == true) return
         if (wireGuard?.activityResult(requestCode, resultCode, data) == true) return
         super.onActivityResult(requestCode, resultCode, data)
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        reportExport?.close()
+        reportExport = null
         activeDiagnostics?.close()
         activeDiagnostics = null
         wireGuard?.close()
@@ -431,6 +437,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        reportExport?.close()
+        reportExport = null
         activeDiagnostics?.close()
         activeDiagnostics = null
         verifier.shutdownNow()

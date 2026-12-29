@@ -5,6 +5,7 @@ import '../core/services/diagnostic_runtime.dart';
 import '../core/services/vpn_service.dart';
 import '../core/services/smart_vpn.dart';
 import 'vpn_switch.dart';
+import 'diagnostic_export_screen.dart';
 import 'vpn_diagnostics_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -176,6 +177,18 @@ class _ErrorReportScreenState extends State<ErrorReportScreen> {
                       : _share,
                   icon: const Icon(Icons.share),
                   label: const Text('Teilen / Senden'),
+                ),
+                FilledButton.tonalIcon(
+                  onPressed: _loading || _sharing || _report.isEmpty
+                      ? null
+                      : () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) =>
+                                DiagnosticExportScreen(report: _report),
+                          ),
+                        ),
+                  icon: const Icon(Icons.qr_code),
+                  label: const Text('Fehlerbericht exportieren'),
                 ),
                 TextButton.icon(
                   onPressed: _loading ? null : _refresh,
