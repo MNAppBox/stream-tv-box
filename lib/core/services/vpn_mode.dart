@@ -10,6 +10,7 @@ extension _VpnMode on VpnService {
   void _advanceRoute() {
     final now = DateTime.now().microsecondsSinceEpoch;
     _tunnelId = now > _tunnelId ? now : _tunnelId + 1;
+    _evidenceRouteEpoch++;
   }
 
   Future<void> _driveMode() => vpnRequested ? _run() : _runDirect();
@@ -158,7 +159,11 @@ extension _VpnMode on VpnService {
       DiagnosticLog.instance.add(
         Event.directReady,
         tag: Tag.direct,
-        data: {Metric.totalMs: timer.elapsedMilliseconds},
+        data: {
+          Metric.totalMs: timer.elapsedMilliseconds,
+          Metric.evidenceRouteEpoch: _evidenceRouteEpoch,
+          Metric.evidenceRouteIntent: 0,
+        },
       );
       ready.value = true;
     } catch (e) {
@@ -177,4 +182,3 @@ extension _VpnMode on VpnService {
     }
   }
 }
-

@@ -5,6 +5,8 @@ extension _PlayerDiagnostics on _PlayerScreenState {
     _diagClose();
     _diagAttempt = id;
     _diagAttemptAt = _runtimeClock.elapsedMilliseconds;
+    _diagEvidenceEpoch = _vpn.evidenceRouteEpoch;
+    _diagEvidenceIntent = _vpn.vpnRequested ? 1 : 0;
     _diagOpen = true;
   }
 
@@ -49,6 +51,11 @@ extension _PlayerDiagnostics on _PlayerScreenState {
       data: {
         Metric.selection: _diagSelection,
         if (_diagAttempt > 0) Metric.attempt: _diagAttempt,
+        if (_diagOpen && _diagAttempt > 0) ...{
+          Metric.evidenceEngine: 2,
+          Metric.evidenceRouteEpoch: _diagEvidenceEpoch,
+          Metric.evidenceRouteIntent: _diagEvidenceIntent,
+        },
         if (_diagOpen &&
             (event == Event.legacyStarted ||
                 event == Event.playerFailure ||

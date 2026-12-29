@@ -4,6 +4,12 @@ extension _VpnConnection on VpnService {
   Future<void> _check() async {
     final generation = _connectionGeneration;
     final revision = _intent.revision;
+    final evidence = <Metric, num?>{
+      ..._evidenceVpnContext(),
+      Metric.evidenceGeoGroup: ++_evidenceGeoGroup,
+      Metric.evidenceRouteIntent: 1,
+      if (ready.value) Metric.evidenceRouteEpoch: _evidenceRouteEpoch,
+    };
     bool current() =>
         _intent.current(revision, vpn: true) &&
         _isConnected &&
@@ -21,7 +27,7 @@ extension _VpnConnection on VpnService {
       accept: (state) => state.isVpn,
       stillCurrent: current,
     );
-    _logRoute(last, wait.elapsedMilliseconds, phase: 1);
+    _logRoute(last, wait.elapsedMilliseconds, phase: 1, evidence: evidence);
     if (!current()) throw const VpnFailure('Tunnel getrennt');
     if (route == null) {
       throw const VpnFailure('Android-VPN-Netzwerk nicht verfügbar');
@@ -77,10 +83,17 @@ extension _VpnConnection on VpnService {
             tag: uri == VpnNetwork.backup ? Tag.countryIs : Tag.ipInfo,
             data: {
               Metric.attempt: attempt,
+              ...evidence,
               Metric.geoProbeResult: probe,
               Metric.geoHttpStage: reply?['geoHttpStage'] as int?,
               Metric.geoHttpStatus: status != null && status > 0 ? status : null,
               Metric.durationMs: reply?['geoProbeMs'] as int?,
+              for (final m in [
+                Metric.geoDnsMs, Metric.geoConnectMs, Metric.geoTlsMs,
+                Metric.geoHeadersMs, Metric.geoBodyMs, Metric.geoBodyBytes,
+                Metric.geoConnectAttempts, Metric.geoConnectFailures,
+              ])
+                if (reply?[m.name] is int) m: reply![m.name] as int,
             },
           );
           if (body is String) return body;
@@ -130,6 +143,7 @@ extension _VpnConnection on VpnService {
         data: {
           Metric.attempt: attempt,
           Metric.durationMs: watch.elapsedMilliseconds,
+          ...evidence,
           Metric.geoResult: outcome,
         },
       );
@@ -160,7 +174,10 @@ extension _VpnConnection on VpnService {
     _attempts++;
     final log = DiagnosticLog.instance;
     final endpoint = DiagnosticLog.endpoint(server.label, server.source);
-    log.add(Event.vpnAttempt, tag: endpoint, data: {Metric.attempt: _attempts});
+    log.add(Event.vpnAttempt, tag: endpoint, data: {
+      Metric.attempt: _attempts,
+      ..._evidenceVpnContext(),
+    });
     _attempted = true;
     final started = await _vpn.connect(
       server.profile,
@@ -215,6 +232,7 @@ extension _VpnConnection on VpnService {
       data: {
         Metric.tunnelMs: _handshakes.elapsedMilliseconds - startMs,
         Metric.attempt: _attempts,
+        ..._evidenceVpnContext(),
       },
     );
     message.value = '${server.label} · Standortprüfung …';
@@ -304,6 +322,9 @@ extension _VpnConnection on VpnService {
         Metric.geoMs: _checkMs,
         Metric.disconnectMs: stop,
         Metric.count: _attempts,
+        ..._evidenceVpnContext(),
+        Metric.evidenceRouteEpoch: _evidenceRouteEpoch,
+        Metric.evidenceRouteIntent: 1,
       },
     );
     _retryWindow.clear();
@@ -341,6 +362,7 @@ extension _VpnConnection on VpnService {
       ..reset()
       ..start();
     _attempts = _checkMs = 0;
+    _evidenceRun++;
     _handshakes.reset();
     _disconnects.reset();
     _previous = '';
@@ -375,7 +397,8 @@ extension _VpnConnection on VpnService {
       _guardVpn(revision);
       // A full connection cycle already addresses any previous loss.
       _lostWhileBusy = false;
-      log.add(Event.vpnRun, tag: rotate ? Tag.rotation : Tag.automatic);
+      log.add(Event.vpnRun, tag: rotate ? Tag.rotation : Tag.automatic,
+        data: _evidenceVpnContext());
       step = 'V02 · Trennen';
       final history = _restore();
       // Wait for history even if native shutdown fails. It must not restore
@@ -522,6 +545,7 @@ extension _VpnConnection on VpnService {
                 Metric.attempt: _attempts,
                 Metric.attemptMs: attemptClock.elapsedMilliseconds,
                 Metric.totalMs: _elapsed.elapsedMilliseconds,
+                ..._evidenceVpnContext(),
               },
             );
             failures[server.source] =

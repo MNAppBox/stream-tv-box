@@ -108,24 +108,71 @@ class MainActivity : FlutterActivity() {
                             val phase = java.util.concurrent.atomic.AtomicInteger(1)
                             val httpStatus = java.util.concurrent.atomic.AtomicInteger(0)
                             val startedAt = android.os.SystemClock.elapsedRealtime()
+                            // All callbacks below belong to this single synchronous call.
+                            // Completed intervals only; last completed interval for each phase.
+                            val intervals = mutableMapOf<String, Long>()
+                            var dnsAt = -1L
+                            var connectAt = -1L
+                            var tlsAt = -1L
+                            var headersAt = -1L
+                            var bodyAt = -1L
+                            var connects = 0
+                            var connectFailures = 0
+                            fun mark() = android.os.SystemClock.elapsedRealtime()
+                            fun duration(name: String, from: Long) {
+                                if (from >= 0L) intervals[name] = mark() - from
+                            }
                             val listener = object : okhttp3.EventListener() {
                                 override fun dnsStart(call: okhttp3.Call, domainName: String) {
                                     phase.set(2)
+                                    dnsAt = mark()
+                                }
+                                override fun dnsEnd(call: okhttp3.Call, domainName: String,
+                                    inetAddressList: List<java.net.InetAddress>) {
+                                    duration("geoDnsMs", dnsAt)
                                 }
                                 override fun connectStart(call: okhttp3.Call, inetSocketAddress: java.net.InetSocketAddress,
-                                    proxy: java.net.Proxy) { phase.set(3) }
-                                override fun secureConnectStart(call: okhttp3.Call) { phase.set(4) }
+                                    proxy: java.net.Proxy) {
+                                    phase.set(3)
+                                    connects++
+                                    connectAt = mark()
+                                }
+                                override fun secureConnectStart(call: okhttp3.Call) {
+                                    phase.set(4)
+                                    tlsAt = mark()
+                                }
+                                override fun secureConnectEnd(call: okhttp3.Call, handshake: okhttp3.Handshake?) {
+                                    if (handshake != null) duration("geoTlsMs", tlsAt)
+                                }
+                                override fun connectEnd(call: okhttp3.Call, inetSocketAddress: java.net.InetSocketAddress,
+                                    proxy: java.net.Proxy, protocol: okhttp3.Protocol?) {
+                                    // Includes TLS, if used; not an isolated TCP RTT.
+                                    duration("geoConnectMs", connectAt)
+                                }
+                                override fun connectFailed(call: okhttp3.Call, inetSocketAddress: java.net.InetSocketAddress,
+                                    proxy: java.net.Proxy, protocol: okhttp3.Protocol?, ioe: java.io.IOException) {
+                                    connectFailures++
+                                }
                                 override fun connectionAcquired(call: okhttp3.Call, connection: okhttp3.Connection) {
                                     phase.set(5)
                                 }
                                 override fun requestHeadersEnd(call: okhttp3.Call, request: okhttp3.Request) {
                                     phase.set(6)
+                                    headersAt = mark()
                                 }
                                 override fun responseHeadersEnd(call: okhttp3.Call, response: okhttp3.Response) {
                                     httpStatus.set(response.code)
                                     phase.set(7)
+                                    duration("geoHeadersMs", headersAt)
                                 }
-                                override fun responseBodyStart(call: okhttp3.Call) { phase.set(8) }
+                                override fun responseBodyStart(call: okhttp3.Call) {
+                                    phase.set(8)
+                                    bodyAt = mark()
+                                }
+                                override fun responseBodyEnd(call: okhttp3.Call, byteCount: Long) {
+                                    duration("geoBodyMs", bodyAt)
+                                    if (byteCount >= 0L) intervals["geoBodyBytes"] = byteCount
+                                }
                             }
                             val probe = geoClient.newBuilder().eventListener(listener)
                                 .socketFactory(network.socketFactory)
@@ -141,8 +188,10 @@ class MainActivity : FlutterActivity() {
                                     val timing = mapOf(
                                         "geoHttpStage" to phase.get(),
                                         "geoHttpStatus" to httpStatus.get(),
-                                        "geoProbeMs" to android.os.SystemClock.elapsedRealtime() - startedAt
-                                    )
+                                        "geoProbeMs" to android.os.SystemClock.elapsedRealtime() - startedAt,
+                                        "geoConnectAttempts" to connects,
+                                        "geoConnectFailures" to connectFailures
+                                    ) + intervals.toMap()
                                     runOnUiThread {
                                         val owned = geoCalls.remove(key, probe)
                                         val sameRoute = runCatching {
@@ -239,7 +288,10 @@ class MainActivity : FlutterActivity() {
             "privateDnsActive" to if (Build.VERSION.SDK_INT >= 28) link?.isPrivateDnsActive else null,
             // Record only whether a strict name exists, never the name itself.
             "privateDnsStrict" to if (Build.VERSION.SDK_INT >= 28 && link != null)
-                (link.privateDnsServerName != null) else null
+                (link.privateDnsServerName != null) else null,
+            // Configured link MTU, NOT measured path MTU. Zero = default/unknown.
+            "linkMtu" to if (Build.VERSION.SDK_INT >= 29) link?.mtu?.takeIf { it > 0 } else null,
+            "dnsServerCount" to link?.dnsServers?.size
         )
     }
 
@@ -266,7 +318,10 @@ class MainActivity : FlutterActivity() {
 
     private fun diagnosticSnapshot(): Map<String, Any> {
         val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val caps = manager.activeNetwork?.let { manager.getNetworkCapabilities(it) }
+        val network = manager.activeNetwork
+        val caps = network?.let { manager.getNetworkCapabilities(it) }
+        val link = network?.let { runCatching { manager.getLinkProperties(it) }.getOrNull() }
+        val sameNetwork = network != null && manager.activeNetwork == network
         val transport = when {
             caps == null -> "offline"
             caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "vpn"
@@ -286,7 +341,16 @@ class MainActivity : FlutterActivity() {
             "build" to versionCode(),
             "ramTotalMiB" to memory.totalMem / 1048576L,
             "ramAvailableMiB" to memory.availMem / 1048576L
-        )
+        ) + if (sameNetwork && link != null) {
+            buildMap<String, Any> {
+                if (Build.VERSION.SDK_INT >= 29 && link.mtu > 0) put("linkMtu", link.mtu)
+                put("dnsServerCount", link.dnsServers.size)
+                if (Build.VERSION.SDK_INT >= 28) {
+                    put("privateDnsActive", if (link.isPrivateDnsActive) 1 else 0)
+                    put("privateDnsStrict", if (link.privateDnsServerName != null) 1 else 0)
+                }
+            }
+        } else emptyMap<String, Any>()
     }
 
     @Suppress("DEPRECATION")

@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'diagnostic_history.dart';
 import 'diagnostic_log.dart';
+import 'vpn_evidence_runtime.dart';
 
 class DiagnosticRuntime with WidgetsBindingObserver {
   DiagnosticRuntime._();
@@ -37,6 +38,13 @@ class DiagnosticRuntime with WidgetsBindingObserver {
       16,
       (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
     ).join();
+    try {
+      final evidence = VpnEvidenceRuntime.instance;
+      evidence.start();
+      log.onEvidence = evidence.record;
+    } catch (_) {
+      // Evidence collection is optional; the original journal still runs.
+    }
     log.onRecorded = _recorded;
     log.add(Event.appStart);
     final handler = FlutterError.onError;
@@ -122,6 +130,7 @@ class DiagnosticRuntime with WidgetsBindingObserver {
     _timer = Timer.periodic(const Duration(seconds: 10), (_) {
       unawaited(sample());
       unawaited(checkpoint());
+      unawaited(VpnEvidenceRuntime.instance.checkpoint());
     });
   }
 
@@ -193,6 +202,7 @@ class DiagnosticRuntime with WidgetsBindingObserver {
       _timer?.cancel();
       log.add(Event.background);
       unawaited(checkpoint(force: true));
+      unawaited(VpnEvidenceRuntime.instance.checkpoint());
     }
   }
 
@@ -220,6 +230,10 @@ class DiagnosticRuntime with WidgetsBindingObserver {
         tag: tag,
         data: {
           Metric.validated: n('validated'),
+          Metric.linkMtu: n('linkMtu'),
+          Metric.dnsServerCount: n('dnsServerCount'),
+          Metric.privateDnsActive: n('privateDnsActive'),
+          Metric.privateDnsStrict: n('privateDnsStrict'),
           Metric.sdk: n('sdk'),
           Metric.build: n('build'),
           Metric.ramTotalMiB: n('ramTotalMiB'),

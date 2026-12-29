@@ -58,6 +58,8 @@ class VpnRouteState {
     this.validated,
     this.privateDnsActive,
     this.privateDnsStrict,
+    this.linkMtu,
+    this.dnsServerCount,
   });
 
   factory VpnRouteState.from(Map<String, Object?>? data) {
@@ -67,17 +69,24 @@ class VpnRouteState {
       return value is bool ? value : null;
     }
 
+    int? bounded(String key, int min, int max) {
+      final value = data?[key];
+      return value is int && value >= min && value <= max ? value : null;
+    }
     return VpnRouteState(
       network: network is String && network.isNotEmpty ? network : null,
       vpn: flag('vpn'),
       validated: flag('validated'),
       privateDnsActive: flag('privateDnsActive'),
       privateDnsStrict: flag('privateDnsStrict'),
+      linkMtu: bounded('linkMtu', 1, 65535),
+      dnsServerCount: bounded('dnsServerCount', 0, 64),
     );
   }
 
   final String? network;
   final bool? vpn, validated, privateDnsActive, privateDnsStrict;
+  final int? linkMtu, dnsServerCount;
 
   bool get isVpn => network != null && vpn == true;
   bool get isDirect => network != null && vpn == false;

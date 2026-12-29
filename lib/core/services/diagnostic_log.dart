@@ -196,6 +196,23 @@ enum Metric {
   recoveryReason,
   geoHttpStage,
   geoHttpStatus,
+  geoDnsMs,
+  geoConnectMs,
+  geoTlsMs,
+  geoHeadersMs,
+  geoBodyMs,
+  geoBodyBytes,
+  geoConnectAttempts,
+  geoConnectFailures,
+  linkMtu,
+  dnsServerCount,
+  evidenceRun,
+  evidenceGeneration,
+  evidenceRevision,
+  evidenceGeoGroup,
+  evidenceRouteEpoch,
+  evidenceRouteIntent,
+  evidenceEngine,
 }
 
 enum AppErrorKind {
@@ -309,6 +326,10 @@ class DiagnosticLog {
 
   /// Single process-runtime listener; never allowed to break playback.
   void Function(Event)? onRecorded;
+
+  /// Optional passive observer, after the event has been committed.
+  /// Only numeric values and typed categories cross this boundary.
+  void Function(int, int, Event, Tag?, Fault?, Map<Metric, num>)? onEvidence;
 
   static int? counter(String? s) =>
       s != null && RegExp(r'^\d{1,15}$').hasMatch(s) ? int.tryParse(s) : null;
@@ -469,6 +490,11 @@ class DiagnosticLog {
     _lines.addLast(line);
     _chars += line.length;
     _revision++;
+    try {
+      onEvidence?.call(_revision, time, event, tag, failure?.kind, values);
+    } catch (_) {
+      // The independent collector must not alter the journal or playback.
+    }
     try {
       onRecorded?.call(event);
     } catch (_) {

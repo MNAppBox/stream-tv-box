@@ -5,6 +5,7 @@ import '../core/services/diagnostic_runtime.dart';
 import '../core/services/vpn_service.dart';
 import '../core/services/smart_vpn.dart';
 import 'vpn_switch.dart';
+import 'vpn_diagnostics_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -21,6 +22,15 @@ class SettingsScreen extends StatelessWidget {
           trailing: const Icon(Icons.chevron_right),
           onTap: () => Navigator.of(context).push(
             MaterialPageRoute<void>(builder: (_) => const WireGuardSettings()),
+          ),
+        ),
+        ListTile(
+          leading: const Icon(Icons.monitor_heart_outlined),
+          title: const Text('VPN-Diagnose'),
+          subtitle: const Text('Passive Messwerte und Belege'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => const VpnDiagnosticsScreen()),
           ),
         ),
         ListTile(

@@ -3,6 +3,8 @@ part of 'adaptive_screen.dart';
 extension _AdaptiveDiagnostics on _AdaptiveScreenState {
   void _diagReset() {
     _diagTunnel = -1;
+    _diagEvidenceEpoch = _vpn.evidenceRouteEpoch;
+    _diagEvidenceIntent = _vpn.vpnRequested ? 1 : 0;
     _diagLast = -10000;
     _diagPlaying = -1;
     _manifestAttempt.reset();
@@ -105,7 +107,12 @@ extension _AdaptiveDiagnostics on _AdaptiveScreenState {
       failure: failure,
       data: {
         Metric.selection: _diagSelection,
-        if (_id != 0) Metric.attempt: _id,
+        if (_id != 0) ...{
+          Metric.attempt: _id,
+          Metric.evidenceEngine: 1,
+          Metric.evidenceRouteEpoch: _diagEvidenceEpoch,
+          Metric.evidenceRouteIntent: _diagEvidenceIntent,
+        },
         ...data,
       },
     );

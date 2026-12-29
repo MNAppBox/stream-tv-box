@@ -126,6 +126,14 @@ class VpnService {
 
   int _tunnelId = 0;
   int get tunnelId => _tunnelId;
+  // Session-local ordinal; never export Android handles or wall-clock tunnel IDs.
+  int _evidenceRouteEpoch = 0, _evidenceRun = 0, _evidenceGeoGroup = 0;
+  int get evidenceRouteEpoch => _evidenceRouteEpoch;
+  Map<Metric, num?> _evidenceVpnContext() => {
+    Metric.evidenceRun: _evidenceRun,
+    Metric.evidenceRevision: _intent.revision,
+    Metric.evidenceGeneration: _connectionGeneration,
+  };
   double? get mbps => recentHls;
   String get route => vpnRequested ? (_last ?? connectedVia) : 'Ohne VPN';
   final _elapsed = Stopwatch();
@@ -365,7 +373,10 @@ class VpnService {
     }
   }
 
-  void _logRoute(VpnRouteState state, int durationMs, {required int phase}) {
+  void _logRoute(VpnRouteState state, int durationMs, {
+    required int phase,
+    Map<Metric, num?>? evidence,
+  }) {
     int? bit(bool? value) => value == null ? null : (value ? 1 : 0);
     DiagnosticLog.instance.add(
       Event.vpnRouteState,
@@ -377,6 +388,9 @@ class VpnService {
         Metric.validated: bit(state.validated),
         Metric.privateDnsActive: bit(state.privateDnsActive),
         Metric.privateDnsStrict: bit(state.privateDnsStrict),
+        Metric.linkMtu: state.linkMtu,
+        Metric.dnsServerCount: state.dnsServerCount,
+        ...?evidence,
       },
     );
   }

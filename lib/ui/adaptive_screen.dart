@@ -108,6 +108,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   Channel get _channel => _alternateSource ?? _primary;
   Timer? _infoTimer, _zapTimer, _deadline;
   int _id = 0, _segments = 0, _height = 0, _diagTunnel = -1;
+  int? _diagEvidenceEpoch, _diagEvidenceIntent;
   int? _texture;
   int _parkedId = 0;
   Future<void> _nativeStops = Future.value();

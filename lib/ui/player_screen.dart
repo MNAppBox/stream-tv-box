@@ -89,6 +89,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   int _diagLast = -10000, _diagIssue = -10000, _diagStall = 0;
   bool _diagBuffering = false, _diagOpen = false;
   int _diagAttempt = 0, _diagAttemptAt = 0;
+  int? _diagEvidenceEpoch, _diagEvidenceIntent;
   bool _opened = false, _returning = false;
   String get _key => widget.channels[_index].url;
 

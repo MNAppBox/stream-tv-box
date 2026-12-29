@@ -72,7 +72,7 @@ extension _VpnWireGuard on VpnService {
     log.add(
       Event.vpnAttempt,
       tag: Tag.wireGuard,
-      data: {Metric.attempt: _attempts},
+      data: {Metric.attempt: _attempts, ..._evidenceVpnContext()},
     );
     message.value = 'WireGuard · Verbindung …';
     // Native operations are awaited to completion, including the Android
@@ -139,7 +139,8 @@ extension _VpnWireGuard on VpnService {
     log.add(
       Event.vpnHandshake,
       tag: Tag.wireGuard,
-      data: {Metric.tunnelMs: tunnel, Metric.attempt: _attempts},
+      data: {Metric.tunnelMs: tunnel, Metric.attempt: _attempts,
+        ..._evidenceVpnContext()},
     );
     log.add(
       Event.vpnGeo,
@@ -167,6 +168,9 @@ extension _VpnWireGuard on VpnService {
         Metric.geoMs: geo,
         Metric.disconnectMs: _disconnects.elapsedMilliseconds,
         Metric.count: _attempts,
+        ..._evidenceVpnContext(),
+        Metric.evidenceRouteEpoch: _evidenceRouteEpoch,
+        Metric.evidenceRouteIntent: 1,
       },
     );
     message.value = 'DE · WireGuard';
