@@ -169,7 +169,8 @@ class SmartSelection {
       _preference = SmartPreference.direct;
       return SmartPreference.direct;
     }
-    if (mode == SmartMode.automatic && _trial) {
+    if (mode == SmartMode.automatic &&
+        (_trial || preference == SmartPreference.vpn)) {
       _learned = true;
       _preference = SmartPreference.vpn;
       return SmartPreference.vpn;

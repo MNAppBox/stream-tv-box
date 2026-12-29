@@ -66,6 +66,20 @@ void main() {
     expect(compare(s, mode: SmartMode.direct), false);
   });
 
+  test('confirmed cached VPN playback renews evidence only in automatic mode', () {
+    final memory = SmartRouteMemory();
+    memory.record(url, SmartPreference.vpn, now);
+    final later = now + SmartRouteMemory.vpnTtl - 1;
+    final s = SmartSelection(url, memory.read(url, later));
+    expect(s.success(auto, other, true), null);
+    expect(s.success(SmartMode.always, url, true), null);
+    final confirmed = s.success(auto, url, true);
+    expect(confirmed, SmartPreference.vpn);
+    expect(memory.record(url, confirmed!, later), true);
+    expect(memory.read(url, now + SmartRouteMemory.vpnTtl), SmartPreference.vpn);
+    expect(s.success(auto, url, true), null);
+  });
+
   test('direct success overrides an old VPN preference', () {
     final s = SmartSelection(url, SmartPreference.vpn);
     expect(compare(s, vpn: true, error: 'Netzwerk'), true);
