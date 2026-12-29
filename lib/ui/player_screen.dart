@@ -56,6 +56,33 @@ class PlayerScreen extends StatefulWidget {
 class _PlayerScreenState extends State<PlayerScreen>
     with WidgetsBindingObserver {
   final _player = Player();
+  Future<void> _nativeTail = Future<void>.value();
+  bool _disposing = false;
+
+  // Serialize native mutations, including teardown. A failed operation must
+  // not poison the queue; its original caller still receives the error.
+  Future<void> _nativeCommand(Future<void> Function() action) {
+    if (_disposing) return Future<void>.value();
+    final next = _nativeTail.then((_) async {
+      if (!_disposing) await action();
+    });
+    _nativeTail = next.then<void>((_) {}, onError: (Object _, StackTrace __) {});
+    return next;
+  }
+
+  Future<void> _stopPlayer() => _nativeCommand(() async {
+    await _player.stop();
+    _opened = false;
+  });
+
+  Future<void> _quietStop() async {
+    try {
+      await _stopPlayer();
+    } catch (_) {
+      // Keep the failure state; a later explicit start must stop again.
+    }
+  }
+
   late final VideoController _controller;
   bool _switching = true;
   late int _index = widget.index;
@@ -254,7 +281,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     _info();
     try {
       if (_opened) {
-        await _player.stop();
+        await _stopPlayer();
         if (!mounted || id != _generation) return;
         _opened = false;
       }
@@ -262,7 +289,9 @@ class _PlayerScreenState extends State<PlayerScreen>
       // Preserve the master playlist, redirects and separate audio tracks.
       try {
         final dynamic backend = _player.platform;
-        await backend.setProperty('hls-bitrate', target);
+        await _nativeCommand(() async {
+          if (id == _generation) await backend.setProperty('hls-bitrate', target);
+        });
       } catch (_) {
         if (!mounted || id != _generation) return;
         _quality = 'Standardqualität';
@@ -272,10 +301,14 @@ class _PlayerScreenState extends State<PlayerScreen>
       await _vpn.verify();
       if (!mounted || id != _generation) return;
       _smartTunnel = _vpn.tunnelId;
-      _switching = false;
-      _opened = true;
-      _armStartupTimeout(id);
-      await _player.open(Media(widget.channels[_index].url));
+      final media = Media(widget.channels[_index].url);
+      await _nativeCommand(() async {
+        if (id != _generation) return;
+        _switching = false;
+        _opened = true;
+        _armStartupTimeout(id);
+        await _player.open(media);
+      });
     } catch (_) {
       if (mounted && id == _generation && _loading) {
         if (_error.isEmpty) _error = 'Start fehlgeschlagen';
@@ -311,7 +344,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       _recovering = true;
       setState(() => _status = 'Verbindung wird wiederhergestellt …');
       try {
-        await _player.stop();
+        await _stopPlayer();
         _opened = false;
         if (!mounted) return;
         await _vpn.changeRoute();
@@ -396,7 +429,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     });
     var handedOff = false;
     try {
-      await _player.stop();
+      await _stopPlayer();
       if (!mounted || id != _generation) return;
       _diagClose();
       select(next, selection);
@@ -431,13 +464,21 @@ class _PlayerScreenState extends State<PlayerScreen>
       _userPaused = _player.state.playing;
       _diag(_userPaused ? Event.pause : Event.play);
       _progress.reset();
-      _player.playOrPause();
+      final id = _generation;
+      unawaited(_nativeCommand(() async {
+        if (id == _generation) await _player.playOrPause();
+      }).catchError((Object _) {
+        if (mounted && !_disposing && id == _generation) {
+          _recordRuntimeIssue('Wiedergabefehler');
+        }
+      }));
       _info();
     }
   }
 
   @override
   void dispose() {
+    _disposing = true;
     _diagClose();
     _infoTimer?.cancel();
     _failTimer?.cancel();
@@ -447,9 +488,13 @@ class _PlayerScreenState extends State<PlayerScreen>
     VpnService.instance.ready.removeListener(_connection);
     _generation++;
     _zapTimer?.cancel();
-    _errors.cancel();
-    _position.cancel();
-    final disposed = _player.dispose();
+    final errorsCancelled = _errors.cancel();
+    final positionCancelled = _position.cancel();
+    final disposed = Future.wait<void>([
+      _nativeTail, errorsCancelled, positionCancelled,
+    ]).whenComplete(() => _player.dispose()).then<void>((_) {});
+    // Observe errors even if this selection has already been superseded.
+    unawaited(disposed.then<void>((_) {}, onError: (Object _, StackTrace __) {}));
     _smart.legacyDisposed(_smartSelection, disposed);
     _focus.dispose();
     _itemFocus.dispose();

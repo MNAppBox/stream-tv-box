@@ -139,6 +139,6 @@ extension _PlayerRuntime on _PlayerScreenState {
       _failed = true;
       _status = RequestGuard.description(reason);
     });
-    unawaited(_player.stop());
+    unawaited(_quietStop());
   }
 }

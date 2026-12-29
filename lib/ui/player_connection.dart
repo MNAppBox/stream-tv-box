@@ -33,7 +33,7 @@ extension _PlayerConnection on _PlayerScreenState {
 
   Future<void> _finishDisconnect() async {
     try {
-      if (_opened) await _player.stop();
+      if (_opened) await _stopPlayer();
       // The next open need not stop an already stopped player again.
       _opened = false;
     } catch (_) {

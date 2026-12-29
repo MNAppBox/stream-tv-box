@@ -56,7 +56,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
     private ExoPlayer player;
     private Player.Listener playbackListener;
     private AnalyticsListener analyticsListener;
-    private boolean parked, playerResilient, releaseFailed;
+    private boolean parked, playerResilient, releaseFailed, disposed;
     private int lastIntentReason, openStage;
     private boolean userWantsPlay, focusRetryUsed;
     private long playerSeed;
@@ -135,7 +135,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
                 : error instanceof UnsupportedOperationException ? 10
                 : error instanceof IndexOutOfBoundsException ? 11 : 5);
         // Numeric-only persistent report; stack details remain in logcat.
-        handler.post(() -> channel.invokeMethod("nativeCleanup", data));
+        handler.post(() -> { if (!disposed) channel.invokeMethod("nativeCleanup", data); });
     }
 
     private boolean clean(int stage, Runnable action) {
@@ -165,6 +165,9 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         if (old == null) return;
         cancelCalls(old);
         clean(4, () -> old.connectionPool().evictAll());
+        // Derived clients share this dispatcher. This pool is retired, never
+        // reused; allow already running callbacks to finish without new work.
+        clean(13, () -> old.dispatcher().executorService().shutdown());
     }
     private boolean frame, addedScreenFlag;
     private int height, segments;
@@ -181,6 +184,10 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
     }
 
     @Override public void onMethodCall(MethodCall call, MethodChannel.Result result) {
+        if (disposed) {
+            result.error("PLAYER", "Player nicht verfügbar", null);
+            return;
+        }
         if ("directNetwork".equals(call.method)) {
             try {
                 ConnectivityManager manager = (ConnectivityManager)
@@ -612,7 +619,11 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
     }
 
     public void dispose() {
+        if (disposed) return;
+        disposed = true;
         channel.setMethodCallHandler(null);
-        try { release(); } finally { clearPool(); }
+        try { release(); }
+        catch (RuntimeException failure) { cleanupFailure(19, failure, 0); }
+        finally { clearPool(); handler.removeCallbacksAndMessages(null); }
     }
 }

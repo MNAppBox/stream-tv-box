@@ -46,7 +46,7 @@ extension _PlayerSmart on _PlayerScreenState {
       _status = 'Verbindung wird gewechselt …';
     });
     try {
-      if (_opened) await _player.stop();
+      if (_opened) await _stopPlayer();
       _opened = false;
       if (!mounted || !_smart.current(selection)) return;
       _runtime.reset();
