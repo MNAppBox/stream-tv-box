@@ -254,7 +254,7 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
         _diag(Event.playlistStart, tag: Tag.sourceAlternative);
         try {
           final items = await service.loadRemotePlaylist(
-            VpnService.playlistUrl, refresh: true,
+            PlaylistService.publicUrl, refresh: true,
           ).timeout(const Duration(seconds: 4));
           if (valid()) {
             memory.store(tunnel, epoch, now(), items);
@@ -505,3 +505,4 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
     }
   }
 }
+

@@ -222,7 +222,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       await _vpn.verify();
       if (!mounted || id != _revision || !_canWarm()) return;
       final items = await _playlist
-          .loadRemotePlaylist(VpnService.playlistUrl, refresh: true)
+          .loadRemotePlaylist(PlaylistService.publicUrl, refresh: true)
           .timeout(const Duration(seconds: 12));
       if (!mounted ||
           id != _revision ||
@@ -411,7 +411,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       List<Channel> items;
       try {
         items = await _playlist
-            .loadRemotePlaylist(VpnService.playlistUrl, refresh: refresh)
+            .loadRemotePlaylist(PlaylistService.publicUrl, refresh: refresh)
             .timeout(const Duration(seconds: 20));
       } catch (e) {
         if (!mounted || id != _revision) return;
@@ -422,9 +422,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           _error = 'Aktualisierung fehlgeschlagen';
           return;
         }
-        items = await _playlist.loadAssetPlaylist(
-          'assets/playlists/germany.m3u8',
-        );
+        rethrow;
       }
       if (!mounted || id != _revision) return;
       _playlistEvent(Event.playlistReady, timer: timer, count: items.length);
@@ -533,4 +531,5 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) => _buildView(context);
 }
+
 

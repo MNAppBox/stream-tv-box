@@ -18,8 +18,9 @@ class PlaylistService {
     return parseM3u8(content);
   }
 
-  static const _cacheKey = 'public.de.list.17';
-  static const _public = 'https://iptv-org.github.io/iptv/countries/de.m3u';
+  static const _cacheKey = 'public.de.nexonic.list.1';
+  static const publicUrl =
+      'https://nexonic-technologies.github.io/nexonic-iptv/playlists/countries/de.m3u';
   int _request = 0;
 
   void close() {
@@ -67,7 +68,7 @@ class PlaylistService {
   }) async {
     final id = ++_request;
     SharedPreferences? prefs;
-    if (url == _public) {
+    if (url == publicUrl) {
       try {
         prefs = await SharedPreferences.getInstance();
         if (!refresh) {
@@ -82,7 +83,7 @@ class PlaylistService {
       throw Exception('Failed to load playlist: HTTP ${response.statusCode}');
     }
     final body = utf8.decode(response.bodyBytes, allowMalformed: true);
-    if (url == _public && !body.trimLeft().startsWith('#EXTM3U')) {
+    if (url == publicUrl && !body.trimLeft().startsWith('#EXTM3U')) {
       throw const FormatException('Keine Senderliste');
     }
     final items = parseM3u8(body);
@@ -149,3 +150,4 @@ class PlaylistService {
     return match?.group(1);
   }
 }
+

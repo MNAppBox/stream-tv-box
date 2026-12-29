@@ -25,7 +25,6 @@ part 'vpn_wireguard.dart';
 part 'vpn_diagnostic_route.dart';
 
 class VpnService {
-  static const playlistUrl = 'https://iptv-org.github.io/iptv/countries/de.m3u';
   static final instance = VpnService._();
   VpnService._();
 
@@ -468,3 +467,4 @@ class VpnService {
 
   String _provider = '';
 }
+
