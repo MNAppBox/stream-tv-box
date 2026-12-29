@@ -180,6 +180,39 @@ class GeoCandidateCooldown {
 
   void verified(String label) => _until.remove(label);
 
+  bool coolingDown(String label, int now) => (_until[label] ?? -1) > now;
+
+  /// A confirmed tunnel with no usable country reply is not proof of a
+  /// bad endpoint or protocol. With only two attempts, diversify the second
+  /// attempt across both dimensions when an eligible VPNBook route exists.
+  /// Other errors (including non-DE, TLS, HTTP and local saturation) do not
+  /// trigger this policy. No changes to the country or route acceptance gate.
+  static bool transportGeoFailure(String detail) => const {
+    'L01 · Zeitüberschreitung',
+    'L01 · DNS',
+    'L01 · DNS oder Netzwerk',
+  }.contains(detail);
+
+  static List<String> diversifyTransport(
+    List<String> ranked,
+    String previous, {
+    required bool Function(String) eligible,
+  }) {
+    final pattern = RegExp(r'^DE(20|220) / (443|25000)$');
+    final old = pattern.firstMatch(previous);
+    if (old == null) return ranked;
+    for (final candidate in ranked) {
+      final next = pattern.firstMatch(candidate);
+      if (next != null &&
+          next.group(1) != old.group(1) &&
+          next.group(2) != old.group(2) &&
+          eligible(candidate)) {
+        return [candidate, ...ranked.where((s) => s != candidate)];
+      }
+    }
+    return ranked;
+  }
+
   List<String> order(List<String> labels, int now) {
     _until.removeWhere((_, until) => until <= now);
     return [

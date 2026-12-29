@@ -241,6 +241,7 @@ enum Metric {
   supplementalCandidates,
   supplementalCacheCount,
   supplementalAdded,
+  vpnFallbackReason,
 }
 
 enum AppErrorKind {
@@ -520,7 +521,8 @@ class DiagnosticLog {
         event == Event.activeTestStart ||
         event == Event.activeTestEnd ||
         event == Event.supplementalCatalog ||
-        event == Event.supplementalMerge) {
+        event == Event.supplementalMerge ||
+        event == Event.vpnFallbackOrder) {
       while (_critical.isNotEmpty &&
           (_critical.length >= 160 || _criticalChars + line.length > 24000)) {
         _criticalChars -= _critical.removeFirst().length;
@@ -602,7 +604,8 @@ class DiagnosticLog {
         '3 Bildstart, 4 Übergabe an alternativen Player, 5 beendet. '
         'startupTransportCode=1 TCP fehlgeschlagen, 2 TLS noch offen, 3 TLS fehlgeschlagen. '
         'Keine Aussage über die Gültigkeit des Links.',
-    'Zusatzlisten: supplementalSource=1 DE, 2 Auto, 3 Kodinerds (AUTO BILD TV); '
+    'VPN-Fallback: vpnFallbackReason=1 anderer VPNBook-Host und anderes Protokoll nach nicht schlüssiger Netzwerk-Länderprüfung; keine endgültige Fehlerursache.',
+    'Zusatzlisten: supplementalSource=1 DE, 2 Auto, 3 Kodinerds (AUTO BILD TV ausgesetzt); '
         'supplementalOutcome=1 gültige Liste, 2 Zeitlimit, 3 HTTP-Fehler, '
         '4 ungültige/zu große Liste, 5 Abruffehler. '
         'Rows=Einträge, Known=Zielidentitäten, Blocked=Optionen/Markierungen, '

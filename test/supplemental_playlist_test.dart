@@ -52,10 +52,10 @@ void main() {
         refresh: true,
         supplementOnline: true,
       );
-      expect(items.map((c) => c.name), ['Main', 'Motorvision', 'AUTO BILD TV']);
-      expect(requests, 3);
-      expect((await service.loadHomePlaylist()).length, 3);
-      expect(requests, 3);
+      expect(items.map((c) => c.name), ['Main', 'Motorvision']);
+      expect(requests, 2);
+      expect((await service.loadHomePlaylist()).length, 2);
+      expect(requests, 2);
     },
   );
 
@@ -97,7 +97,7 @@ void main() {
     },
   );
 
-  test('Kodinerds failure cannot invalidate the original strict refresh', () async {
+  test('suspended Kodinerds cannot invalidate the original strict refresh', () async {
     final requested = <String>[];
     final service = PlaylistService(
       supplemental: SupplementalPlaylist(
@@ -119,30 +119,38 @@ void main() {
       service.loadSupplementalCatalog(autoBildOnly: true),
       throwsFormatException,
     );
-    expect(requested, [SupplementalCatalog.urls.last]);
+    expect(requested, isEmpty);
   });
 
-  test('AUTO BILD refresh and local cache are independent of old sources', () async {
-    var removed = false;
+  test('Build 92 cache cannot resurrect AUTO BILD before or after refresh', () async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    SharedPreferences.setMockInitialValues({
+      'public.de.supplement.1.0': '$now\n$motor',
+      'public.de.supplement.1.2': '$now\n$autoBild',
+    });
+    final requested = <String>[];
     final svc = SupplementalPlaylist(
       clientFactory: () => MockClient((r) async {
         final url = r.url.toString();
+        requested.add(url);
         if (url == SupplementalCatalog.urls.last) {
-          return http.Response(removed ? other : autoBild, 200);
+          return http.Response(autoBild, 200);
         }
         return http.Response('error', 503);
       }),
     );
     addTearDown(svc.close);
-    final home = await svc.refresh();
-    expect(home.single.name, 'AUTO BILD TV');
-    expect(home.single.group, SupplementalCatalog.group);
-    expect((await SupplementalPlaylist.cached()).single.url, home.single.url);
-    final fresh = await svc.refresh(allowCache: false, autoBildOnly: true);
-    expect(fresh.single.id, home.single.id);
-    removed = true;
-    expect(await svc.refresh(allowCache: false, autoBildOnly: true), isEmpty);
-    expect(await SupplementalPlaylist.cached(), isEmpty);
+    expect((await SupplementalPlaylist.cached()).single.name, 'Motorvision');
+    expect(requested, isEmpty);
+    expect((await svc.refresh()).single.name, 'Motorvision');
+    expect(requested, unorderedEquals(SupplementalCatalog.urls.take(2)));
+    expect((await SupplementalPlaylist.cached()).single.name, 'Motorvision');
+    requested.clear();
+    await expectLater(
+      svc.refresh(allowCache: false, autoBildOnly: true),
+      throwsFormatException,
+    );
+    expect(requested, isEmpty);
   });
 
   test('oversized response never becomes a cached catalog', () async {

@@ -39,6 +39,19 @@ void main() {
     expect(report, contains('supplementalOutcome=1'));
   });
 
+  test('geo fallback protocol evidence survives journal eviction', () {
+    final log = DiagnosticLog(capacity: 1);
+    log.add(
+      Event.vpnFallbackOrder,
+      tag: Tag.de220Tcp,
+      data: {Metric.count: 3, Metric.vpnFallbackReason: 1},
+    );
+    log.add(Event.foreground);
+    final archive = log.report().split('Kritische Ereignisse').last;
+    expect(archive, contains('vpnFallbackOrder'));
+    expect(archive, contains('vpnFallbackReason=1'));
+  });
+
   test(
     'recognized public provider candidates, stable IDs and German category',
     () {
@@ -192,29 +205,42 @@ void main() {
     },
   );
 
-  test('AUTO BILD is classified by stable identity, not the Sport label', () {
+  test('suspended AUTO BILD remains identifiable but cannot enter catalogs', () {
     final data = feed([
       '#EXTINF:-1 tvg-id="AUTOBILD.de" group-title="Sport",AUTO BILD TV\n'
           'https://auto-bild.personalstream.tv/v1/bildde/master.m3u8\n',
       entry('Motorvision.de', motor),
       entry('VOX.de', 'https://vox.de/live.m3u8'),
     ]);
-    final extra = SupplementalCatalog.parse(
+    final result = SupplementalCatalog.scan(
       data, sourceIndex: SupplementalCatalog.autoBildSource,
     );
-    expect(extra.single.name, 'AUTO BILD TV');
-    expect(extra.single.id, 'supplement:autobild.de');
-    expect(SupplementalCatalog.isAutomotive(extra.single), isTrue);
-    expect(extra.single.group, SupplementalCatalog.group);
+    expect(result.known, 1);
+    expect(result.rejected, 1);
+    expect(result.items, isEmpty);
+    expect(SupplementalCatalog.sourceEnabled(0), isTrue);
+    expect(SupplementalCatalog.sourceEnabled(1), isTrue);
+    expect(SupplementalCatalog.sourceEnabled(2), isFalse);
     expect(SupplementalCatalog.parse(data, sourceIndex: 0).length, 2);
     expect(SupplementalCatalog.parse(data, sourceIndex: 1).length, 2);
-    expect(SupplementalCatalog.parse(SupplementalCatalog.encode(extra)).single.id,
-        extra.single.id);
+    const stale = Channel(
+      id: 'supplement:autobild.de', name: 'AUTO BILD TV',
+      url: 'https://auto-bild.personalstream.tv/v1/bildde/master.m3u8',
+      group: 'Auto & Motor', tvgId: 'autobild.de',
+    );
+    expect(SupplementalCatalog.isSupplemental(stale), isTrue);
+    expect(SupplementalCatalog.isAutoBild(stale), isTrue);
+    expect(SupplementalCatalog.isAutomotive(stale), isTrue);
+    expect(SupplementalCatalog.unique([stale]), isEmpty);
+    expect(SupplementalCatalog.merge([], [stale]), isEmpty);
+    expect(SupplementalCatalog.encode([stale]), '#EXTM3U\n');
   });
 
-  test('AUTO BILD only accepts its scoped public HTTPS endpoint', () {
+  test('a different AUTO BILD URL does not lift the suspension', () {
     const base = 'https://auto-bild.personalstream.tv';
     final denied = SupplementalCatalog.parse(feed([
+      entry('AUTOBILD.de', '$base/v1/bildde/master.m3u8'),
+      entry('AUTOBILD.de@HD', '$base/v1/bildde/master_v2.m3u8'),
       entry('AUTOBILD.de', '$base/v1/bildde/master.m3u8?token=x'),
       entry('AUTOBILD.de', '$base/v1/other/master.m3u8'),
       entry('AUTOBILD.de', '$base/v1/bildde/preview.m3u8'),
@@ -225,15 +251,6 @@ void main() {
       entry('VOX.de', '$base/v1/bildde/master.m3u8'),
     ]));
     expect(denied, isEmpty);
-    final old = SupplementalCatalog.parse(feed([
-      entry('AUTOBILD.de', '$base/v1/bildde/master.m3u8'),
-    ])).single;
-    final newer = SupplementalCatalog.parse(feed([
-      entry('AUTOBILD.de', '$base/v1/bildde/master_v2.m3u8'),
-    ])).single;
-    expect(SourceRefresh.inspect(old, [newer]).outcome,
-        SourceRefreshOutcome.changed);
-    expect(SupplementalCatalog.unique([old, newer]), isEmpty);
   });
 
   test('same channel identity survives URL rotation and cache round-trip', () {

@@ -64,6 +64,54 @@ void main() {
     );
   });
 
+  test('Build 92 geo timeout fallback diversifies both host and transport', () {
+    const previous = 'DE20 / 25000';
+    const ranked = ['DE220 / 25000', 'DE20 / 443', 'DE220 / 443'];
+    expect(GeoCandidateCooldown.diversifyTransport(
+      ranked, previous, eligible: (_) => true,
+    ), ['DE220 / 443', 'DE220 / 25000', 'DE20 / 443']);
+    expect(GeoCandidateCooldown.diversifyTransport(
+      ['DE20 / 443', 'DE220 / 25000', 'DE20 / 25000'],
+      'DE220 / 443', eligible: (_) => true,
+    ), ['DE20 / 25000', 'DE20 / 443', 'DE220 / 25000']);
+    expect(ranked, ['DE220 / 25000', 'DE20 / 443', 'DE220 / 443']);
+  });
+
+  test('transport diversity never promotes cooled or unknown routes', () {
+    const previous = 'DE20 / 25000';
+    const ranked = ['DE220 / 25000', 'DE20 / 443', 'DE220 / 443'];
+    final cooldown = GeoCandidateCooldown()..failed('DE220 / 443', 1000);
+    expect(GeoCandidateCooldown.diversifyTransport(
+      ranked, previous, eligible: (s) => !cooldown.coolingDown(s, 1001),
+    ), ranked);
+    expect(GeoCandidateCooldown.diversifyTransport(
+      ranked, previous, eligible: (_) => false,
+    ), ranked);
+    expect(GeoCandidateCooldown.diversifyTransport(
+      ranked, 'unknown', eligible: (_) => true,
+    ), ranked);
+    expect(GeoCandidateCooldown.diversifyTransport(
+      ['DE220 / 25000', 'DE20 / 443'], previous, eligible: (_) => true,
+    ), ['DE220 / 25000', 'DE20 / 443']);
+    expect(cooldown.coolingDown('DE220 / 443', 61000), isFalse);
+  });
+
+  test('only inconclusive geo network errors enable protocol diversity', () {
+    for (final detail in [
+      'L01 · Zeitüberschreitung', 'L01 · DNS', 'L01 · DNS oder Netzwerk',
+    ]) {
+      expect(GeoCandidateCooldown.transportGeoFailure(detail), isTrue);
+    }
+    for (final detail in [
+      'V05 · Zeitüberschreitung', 'L01 · Standort PL statt DE',
+      'L01 · Geo-Prüfung belegt', 'L01 · Tunnel getrennt',
+      'L01 · TLS-Fehler', 'L01 · HTTP 401', 'L01 · HTTP 429',
+      'L01 · ungültige Antwort',
+    ]) {
+      expect(GeoCandidateCooldown.transportGeoFailure(detail), isFalse);
+    }
+  });
+
   test('preparation does not consume the first handshake window', () {
     final budget = VpnAttemptBudget();
     expect(budget.start(90000), isTrue);

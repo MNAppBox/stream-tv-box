@@ -32,6 +32,7 @@ class SupplementalPlaylist {
   }
 
   static List<Channel> _cached(SharedPreferences prefs, int index) {
+    if (!SupplementalCatalog.sourceEnabled(index)) return [];
     try {
       final stored = PlaylistCache.read(
         prefs.getString(_key(index)),
@@ -51,7 +52,7 @@ class SupplementalPlaylist {
       final prefs = await SharedPreferences.getInstance();
       return SupplementalCatalog.unique([
         for (var i = 0; i < SupplementalCatalog.urls.length; i++)
-          ..._cached(prefs, i),
+          if (SupplementalCatalog.sourceEnabled(i)) ..._cached(prefs, i),
       ]);
     } catch (_) {
       return [];
@@ -178,6 +179,12 @@ class SupplementalPlaylist {
     bool? autoBildOnly,
   }) async {
     if (_closed) throw StateError('Abgebrochen');
+    // A stale selection must not refresh a suspended source or treat its
+    // absence as a verified empty network response.
+    if (autoBildOnly == true &&
+        !SupplementalCatalog.sourceEnabled(SupplementalCatalog.autoBildSource)) {
+      throw const FormatException('Zusatzquelle ausgesetzt');
+    }
     SharedPreferences? prefs;
     try {
       prefs = await SharedPreferences.getInstance();
@@ -185,8 +192,9 @@ class SupplementalPlaylist {
     if (_closed) throw StateError('Abgebrochen');
     final lists = await Future.wait([
       for (var i = 0; i < SupplementalCatalog.urls.length; i++)
-        if (autoBildOnly == null ||
-            autoBildOnly == (i == SupplementalCatalog.autoBildSource))
+        if (SupplementalCatalog.sourceEnabled(i) &&
+            (autoBildOnly == null ||
+                autoBildOnly == (i == SupplementalCatalog.autoBildSource)))
           _one(i, prefs, allowCache: allowCache),
     ]);
     if (_closed) throw StateError('Abgebrochen');

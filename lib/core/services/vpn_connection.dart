@@ -523,6 +523,7 @@ extension _VpnConnection on VpnService {
           step = 'V03 · ${server.source}';
           message.value = '${server.label} · Versuch ${_attempts + 1} …';
           var badLogin = false;
+          var geoTransportFailed = false;
           final attemptClock = Stopwatch()..start();
           try {
             // Stop at the first connected tunnel with a verified German exit.
@@ -556,6 +557,7 @@ extension _VpnConnection on VpnService {
               _geoCooldown.failed(server.label, _clock.elapsedMilliseconds);
             }
             badLogin = server.user != null && why.contains('auth_failed');
+            geoTransportFailed = GeoCandidateCooldown.transportGeoFailure(why);
             final failed = '${server.label} · $why';
             _previous = _previous.isEmpty ? failed : '$_previous\n$failed';
             if (RouteMemory.rememberFailure(why)) {
@@ -604,14 +606,31 @@ extension _VpnConnection on VpnService {
                 (id) => _memory.recentFailure(id, _now),
                 weakPlayback: (id) => (_memory.live(id, _now) ?? 2) < 2,
               );
-          final fallbacks = rotate ? orderedFallbacks : _geoCooldown.order(
+          final rankedFallbacks = rotate ? orderedFallbacks : _geoCooldown.order(
             orderedFallbacks, _clock.elapsedMilliseconds,
           );
+          final fallbacks = !rotate &&
+                  server.source == 'VPNBook' && geoTransportFailed
+              ? GeoCandidateCooldown.diversifyTransport(
+                  rankedFallbacks, server.label,
+                  eligible: (id) =>
+                      !_memory.recentFailure(id, _now) &&
+                      !_routeQuality.coolingDown(id, _now) &&
+                      !_geoCooldown.coolingDown(id, _clock.elapsedMilliseconds),
+                )
+              : rankedFallbacks;
+          final diversified = fallbacks.isNotEmpty &&
+              rankedFallbacks.isNotEmpty &&
+              fallbacks.first != rankedFallbacks.first;
           if (fallbacks.isNotEmpty && alternatives.isNotEmpty &&
-              fallbacks.first != alternatives.first) {
+              (diversified || fallbacks.first != alternatives.first)) {
             log.add(Event.vpnFallbackOrder,
               tag: DiagnosticLog.endpoint(fallbacks.first, server.source),
-              data: {Metric.count: fallbacks.length, ..._evidenceVpnContext()});
+              data: {
+                Metric.count: fallbacks.length,
+                if (diversified) Metric.vpnFallbackReason: 1,
+                ..._evidenceVpnContext(),
+              });
           }
           pending
             ..clear()

@@ -16,7 +16,12 @@ class SupplementalCatalog {
   static const group = 'Auto & Motor';
   static const prefix = 'supplement:';
   static const autoBildIdentity = 'autobild.de';
-  static const autoBildSource = 2; // Zero-based; diagnostic source 3.
+  static const autoBildSource = 2; // Reserved diagnostic source 3.
+
+  /// Build 92: five HTTP 401 responses on direct and verified VPN routes.
+  /// Keep the source ID reserved but suspend the unverified integration.
+  static bool sourceEnabled(int index) =>
+      index >= 0 && index < urls.length && index != autoBildSource;
   static const urls = [
     'https://iptv-org.github.io/iptv/countries/de.m3u',
     'https://iptv-org.github.io/iptv/categories/auto.m3u',
@@ -105,14 +110,11 @@ class SupplementalCatalog {
     if (path.contains(RegExp(r'test|demo|preview|premium|drm|token'))) {
       return false;
     }
-    // AUTO BILD's public FAST candidate from Kodinerds. No platform
-    // impersonation, credentials, query parameters or arbitrary redirects
-    // are introduced by this catalog policy. Playback remains unverified.
-    if (key == autoBildIdentity) {
-      return u.host == 'auto-bild.personalstream.tv' &&
-          RegExp(r'^/v1/bildde/[A-Za-z0-9_-]+\.m3u8$').hasMatch(u.path) &&
-          !u.hasQuery;
-    }
+    // The AUTO BILD integration returned HTTP 401 on both routes. A new
+    // path from the same directory is not proof of permitted access.
+    // Reject the experimental identity until an authorized feed is verified,
+    // including entries restored from Build 92's cache.
+    if (key == autoBildIdentity) return false;
     // Explicit, narrowly scoped candidate from Motorvision's OTTera partner.
     // Keep its normal advertising endpoint and never change parameters.
     if (key == 'motorvision.de' &&
