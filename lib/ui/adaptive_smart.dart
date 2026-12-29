@@ -32,6 +32,8 @@ extension _AdaptiveSmart on _AdaptiveScreenState {
   Future<void> _switchSmart({SmartMode? mode}) async {
     if (_moving || _legacy || _networkStopping) return;
     final selection = _smartSelection;
+    if (mode != null) _resetComparisonBudget();
+    if (_comparisonBudget.expired) return;
     _moving = true;
     _selectionRevision++;
     _reconnect.reset();
@@ -49,6 +51,7 @@ extension _AdaptiveSmart on _AdaptiveScreenState {
       await stopped;
       if (!mounted ||
           !_smart.current(selection) ||
+          _comparisonBudget.expired ||
           _AdaptiveScreenState._owner != this)
         return;
       _runtime.reset();
@@ -66,6 +69,7 @@ extension _AdaptiveSmart on _AdaptiveScreenState {
       _moving = false;
       if (mounted &&
           _smart.current(selection) &&
+          !_comparisonBudget.expired &&
           _AdaptiveScreenState._owner == this) {
         if (!_vpn.ready.value) _connection();
         if (_reconnect.pending) {

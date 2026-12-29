@@ -598,9 +598,24 @@ extension _VpnConnection on VpnService {
             pending.map((s) => s.label).toList(),
             server.label,
           );
+          final orderedFallbacks = rotate ? alternatives :
+              _routeQuality.fallbackOrder(
+                alternatives, _now,
+                (id) => _memory.recentFailure(id, _now),
+                weakPlayback: (id) => (_memory.live(id, _now) ?? 2) < 2,
+              );
+          final fallbacks = rotate ? orderedFallbacks : _geoCooldown.order(
+            orderedFallbacks, _clock.elapsedMilliseconds,
+          );
+          if (fallbacks.isNotEmpty && alternatives.isNotEmpty &&
+              fallbacks.first != alternatives.first) {
+            log.add(Event.vpnFallbackOrder,
+              tag: DiagnosticLog.endpoint(fallbacks.first, server.source),
+              data: {Metric.count: fallbacks.length, ..._evidenceVpnContext()});
+          }
           pending
             ..clear()
-            ..addAll(alternatives.map(lookup));
+            ..addAll(fallbacks.map(lookup));
         }
         message.value = 'Weitere DE-Server werden gesucht …';
       }

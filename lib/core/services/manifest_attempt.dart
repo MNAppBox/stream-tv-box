@@ -70,6 +70,22 @@ class ManifestAttempt {
       _values['httpResponses'] == 0 &&
       (_values['httpStatus'] ?? 0) == 0;
 
+  /// A pending TLS handshake is not a terminal TLS error, and neither
+  /// is proof that a source is invalid. No evidence is inferred from DNS.
+  int? get startupTransportCode {
+    if (tcpFailureWithoutResponse) return 1;
+    if (_values['httpStage'] != 4 || _values['httpResponses'] != 0 ||
+        (_values['httpStatus'] ?? 0) != 0) return null;
+    return switch (_values['httpResult']) {0 => 2, 2 => 3, _ => null};
+  }
+
+  String? get startupTransportMessage => switch (startupTransportCode) {
+    1 => 'TCP-Verbindung ohne Antwort',
+    2 => 'TLS-Verbindungsaufbau ohne Antwort',
+    3 => 'TLS-Verbindungsaufbau fehlgeschlagen',
+    _ => null,
+  };
+
   /// HTTP response from the first manifest, not from a later media request.
   int? get terminalHttpStatus =>
       _values['httpResult'] == 1 && (_values['httpResponses'] ?? 0) > 0

@@ -2,7 +2,8 @@ part of 'adaptive_screen.dart';
 
 extension _AdaptiveConnection on _AdaptiveScreenState {
   void _connection() {
-    if (!mounted || _legacy || _AdaptiveScreenState._owner != this) return;
+    if (!mounted || _legacy || _comparisonBudget.expired ||
+        _AdaptiveScreenState._owner != this) return;
     if (_vpn.ready.value) {
       _resumeConnection();
       return;
@@ -35,6 +36,7 @@ extension _AdaptiveConnection on _AdaptiveScreenState {
   void _resumeConnection() {
     if (!mounted ||
         _legacy ||
+        _comparisonBudget.expired ||
         _AdaptiveScreenState._owner != this ||
         ModalRoute.of(context)?.isCurrent != true)
       return;
@@ -64,6 +66,10 @@ extension _AdaptiveConnection on _AdaptiveScreenState {
   }
 
   void _retryConnection() {
+    if (_comparisonBudget.expired) {
+      _select();
+      return;
+    }
     _reconnect.requestPlay();
     if (_vpn.ready.value) {
       _resumeConnection();

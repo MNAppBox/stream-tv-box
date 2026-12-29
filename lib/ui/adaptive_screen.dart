@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../core/models/channel.dart';
 import '../core/services/channel_playback.dart';
+import '../core/services/comparison_budget.dart';
 import '../core/services/live_health.dart';
 import '../core/services/neighbor_origins.dart';
 import '../core/services/playback_recovery.dart';
@@ -30,6 +31,7 @@ part 'adaptive_events.dart';
 part 'adaptive_connection.dart';
 part 'adaptive_diagnostics.dart';
 part 'adaptive_smart.dart';
+part 'adaptive_comparison.dart';
 
 class AdaptiveScreen extends StatefulWidget {
   const AdaptiveScreen({
@@ -87,6 +89,8 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   final _clock = Stopwatch()..start();
   final _stalls = StallWindow();
   final _retry = StartupRetry();
+  final _comparisonBudget = ComparisonBudget();
+  Timer? _comparisonTimer;
   final _recoveryGate = RecoveryGate();
   final _requestGuard = RequestGuard();
   final _probe = TrackProbe(_trackHistory);
@@ -234,8 +238,15 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
         _background ||
         _owner != this ||
         _networkStopping ||
-        _reconnect.pending)
+        _reconnect.pending ||
+        _comparisonBudget.expired)
       return;
+    if (_comparisonBudget.active &&
+        _comparisonBudget.elapsed(_clock.elapsedMilliseconds) >=
+            ComparisonBudget.limitMs) {
+      await _expireComparison(_smartSelection);
+      return;
+    }
     if (_smart.desired(_smartSelection) != _vpn.vpnRequested) {
       await _switchSmart();
       return;
@@ -440,6 +451,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   Future<void> _compatibility({AlternateMode? remember, int reason = 0}) async {
     if (_error.isNotEmpty && !_allowManualRetry()) return;
     if (_legacy ||
+        _comparisonBudget.expired ||
         _moving ||
         _background ||
         !mounted ||
@@ -453,12 +465,14 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     if (mounted &&
         _owner == this &&
         !_legacy &&
+        !_comparisonBudget.expired &&
         _index == index &&
         revision == _selectionRevision &&
         _id == 0 &&
         !_background &&
         _vpn.ready.value &&
         tunnel == _vpn.tunnelId) {
+      _resetComparisonBudget(outcome: 4);
       _diag(Event.recovery, tag: Tag.compatibility,
           data: {Metric.recoveryReason: reason});
       setState(() {
@@ -471,6 +485,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
 
   void _fromLegacy(int index, int selection) {
     if (!mounted || !_legacy) return;
+    _resetComparisonBudget();
     _AdaptiveScreenState._routeRecovery.clear();
     _selectionRevision++;
     _probeTunnel = 0;
@@ -508,6 +523,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     if (_moving || _legacy || _networkStopping || widget.channels.length < 2)
       return;
     _playerFocus.requestFocus();
+    _resetComparisonBudget();
     _reconnect.reset();
     _selectionRevision++;
     _start
@@ -537,6 +553,27 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
 
   void _select() {
     if (_legacy) return;
+    if (_comparisonBudget.expired) {
+      if (_moving || _networkStopping) return;
+      _smartSelection.resetComparison();
+      _resetComparisonBudget();
+      _reconnect.reset();
+      _AdaptiveScreenState._sourceRecovery.clear(_channel.url);
+      _AdaptiveScreenState._routeRecovery.clear();
+      _AdaptiveScreenState._sourceCatalogMemory.clear();
+      _refreshSelection = -1;
+      _start
+        ..reset()
+        ..start();
+      _redraw(() {
+        _error = '';
+        _paused = false;
+        _waiting = true;
+      });
+      _diag(Event.manualRetry);
+      unawaited(_open());
+      return;
+    }
     if (_reconnect.pending) {
       _retryConnection();
       return;
@@ -605,6 +642,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
 
   @override
   void dispose() {
+    _resetComparisonBudget();
     _clock.stop();
     _vpn.ready.removeListener(_connection);
     WidgetsBinding.instance.removeObserver(this);

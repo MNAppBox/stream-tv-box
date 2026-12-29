@@ -169,6 +169,7 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
                 _manifest < 0 && _media < 0,
           );
         }
+        _startComparison();
         await _switchSmart();
         return true;
       }
@@ -432,6 +433,7 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
       action = LiveAction.stop;
     }
     if (action == LiveAction.stop) {
+      _resetComparisonBudget(outcome: 5);
       _requestGuard.remember(
         _channel.url,
         _vpn.tunnelId,
@@ -453,6 +455,14 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
       if (!_runtime.rendered && !_paused) {
         unawaited(_vpn.noteDirect(_channel.url, started: false));
       }
+      final transportMessage = !_frame && _manifest < 0 && _media < 0 &&
+          (problem.isEmpty || problem == 'Netzwerk')
+          ? _manifestAttempt.startupTransportMessage : null;
+      final transportCode = transportMessage == null
+          ? null : _manifestAttempt.startupTransportCode;
+      if (transportCode != null) {
+        _diag(Event.startupTransport, data: {Metric.startupTransportCode: transportCode});
+      }
       unawaited(_stop());
       _redraw(() {
         _waiting = false;
@@ -460,6 +470,8 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
             ? 'Wiedergabe hängt'
             : problem == 'Puffer'
             ? 'Puffer erschöpft'
+            : transportMessage != null
+            ? transportMessage
             : problem.isNotEmpty
             ? problem
             : (_runtime.rendered

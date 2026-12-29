@@ -37,6 +37,7 @@ extension _AdaptiveEvents on _AdaptiveScreenState {
       _AdaptiveScreenState._sourceRecovery.clear(_channel.url);
     }
     if (first) {
+      _resetComparisonBudget(outcome: 3);
       _frame = true;
       _runtime.started();
       _AdaptiveScreenState._sourceRecovery.clear(_channel.url);

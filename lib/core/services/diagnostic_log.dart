@@ -62,6 +62,9 @@ enum Event {
   activeTestStart,
   activeTestEnd,
   recoveryGuard,
+  comparisonBudget,
+  startupTransport,
+  vpnFallbackOrder,
 }
 
 enum Tag {
@@ -225,6 +228,8 @@ enum Metric {
   recoveryGuardReason,
   sourceFaultCode,
   routeRecoveryDecision,
+  comparisonOutcome,
+  startupTransportCode,
 }
 
 enum AppErrorKind {
@@ -497,6 +502,8 @@ class DiagnosticLog {
         event == Event.vpnAttemptDeferred ||
         event == Event.startupRetrySuppressed ||
         event == Event.recoveryGuard ||
+        event == Event.comparisonBudget ||
+        event == Event.startupTransport ||
         (tag == Tag.sourceAlternative &&
             (event == Event.playlistReady || event == Event.playlistFailure)) ||
         event == Event.activeTestStart ||
@@ -578,6 +585,10 @@ class DiagnosticLog {
         'routeRecoveryDecision=1 nur ein Host, 2 Quellenfehler auf beiden Wegen, '
         '3 unzureichende Evidenz, 4 zwei Hosts derselben VPN-Route. '
         'Beobachtungen sind keine endgültige Fehlerursache.',
+    'Recovery V5: comparisonOutcome=1 Start, 2 Zeitbudget erreicht (18 s ab Vergleichsbeginn), '
+        '3 Bildstart, 4 Übergabe an alternativen Player, 5 beendet. '
+        'startupTransportCode=1 TCP fehlgeschlagen, 2 TLS noch offen, 3 TLS fehlgeschlagen. '
+        'Keine Aussage über die Gültigkeit des Links.',
     'Ältere Detailzeilen verworfen: $_dropped',
     'Zähler: ${_counts.entries.map((e) => "${e.key.name}=${e.value}").join(", ")}',
     'Player: playerState=3 bereit, playIntent=1 Wiedergabe angefordert, '

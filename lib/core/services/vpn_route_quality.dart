@@ -199,6 +199,29 @@ class VpnRouteQuality {
     return [best, ...ranked.where((s) => s != best)];
   }
 
+  /// Keep all fallbacks, but prefer a recently verified, reasonably fast
+  /// candidate over an unmeasured one. Preserve the existing host-diverse
+  /// order within each evidence group; failed routes remain last.
+  List<String> fallbackOrder(
+    List<String> ranked,
+    int now,
+    bool Function(String) failed, {
+    bool Function(String)? weakPlayback,
+  }) {
+    if (ranked.any((s) => !_valid(s))) return ranked;
+    int group(String s) {
+      if (failed(s) || coolingDown(s, now)) return 3;
+      if (poor(s, now) || (weakPlayback?.call(s) ?? false)) return 2;
+      final verified = readyMs(s, now);
+      return verified != null && verified <= 6000 ? 0 : 1;
+    }
+    final groups = [<String>[], <String>[], <String>[], <String>[]];
+    for (final s in ranked) {
+      groups[group(s)].add(s);
+    }
+    return [for (final bucket in groups) ...bucket];
+  }
+
   String encode() => [
     if (_geoWinner case final winner?)
       'geo|${winner.backup ? "Country.is" : "IPinfo"}|${winner.at}|1',

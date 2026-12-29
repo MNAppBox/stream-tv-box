@@ -30,14 +30,24 @@ class RequestGuard {
     _ => 0,
   };
 
-  static String description(String message) => switch (status(message)) {
-    401 || 403 => 'Zugriff vom Anbieter abgelehnt · OK nach 10 s',
-    204 => 'Leere Senderantwort · OK nach 10 s',
-    404 || 410 => 'Senderquelle nicht verfügbar · OK nach 10 s',
-    429 => 'Zu viele Anfragen · Bitte eine Minute warten',
-    441 => 'Anbieterfehler (HTTP 441) · OK nach 10 s',
-    _ => 'Sender nicht verfügbar · OK zum Wiederholen',
-  };
+  static String description(String message) {
+    if (const {
+      'VPN-Vergleichszeit abgelaufen',
+      'TCP-Verbindung ohne Antwort',
+      'TLS-Verbindungsaufbau ohne Antwort',
+      'TLS-Verbindungsaufbau fehlgeschlagen',
+    }.contains(message)) {
+      return '$message · OK zum Wiederholen';
+    }
+    return switch (status(message)) {
+      401 || 403 => 'Zugriff vom Anbieter abgelehnt · OK nach 10 s',
+      204 => 'Leere Senderantwort · OK nach 10 s',
+      404 || 410 => 'Senderquelle nicht verfügbar · OK nach 10 s',
+      429 => 'Zu viele Anfragen · Bitte eine Minute warten',
+      441 => 'Anbieterfehler (HTTP 441) · OK nach 10 s',
+      _ => 'Sender nicht verfügbar · OK zum Wiederholen',
+    };
+  }
 
   void remember(String source, int tunnel, int now, String problem) {
     final delay = delayFor(problem);
