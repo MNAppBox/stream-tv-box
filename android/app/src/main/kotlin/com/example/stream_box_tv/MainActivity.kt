@@ -40,11 +40,14 @@ class MainActivity : FlutterActivity() {
         .retryOnConnectionFailure(false).build()
     private var updates: MethodChannel? = null
     private var diagnostics: MethodChannel? = null
+    private var activeDiagnostics: ActiveVpnDiagnostics? = null
     private var live: LiveEngine? = null
     private var wireGuard: WireGuardBridge? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        activeDiagnostics?.close()
+        activeDiagnostics = ActiveVpnDiagnostics(this, flutterEngine.dartExecutor.binaryMessenger)
         val journal = runCatching { DiagnosticJournal.get(this) }.getOrNull()
         live?.dispose()
         live = LiveEngine(this, flutterEngine)
@@ -406,6 +409,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        activeDiagnostics?.close()
+        activeDiagnostics = null
         wireGuard?.close()
         wireGuard = null
         live?.dispose()
@@ -420,7 +425,14 @@ class MainActivity : FlutterActivity() {
         super.cleanUpFlutterEngine(flutterEngine)
     }
 
+    override fun onStop() {
+        activeDiagnostics?.cancel()
+        super.onStop()
+    }
+
     override fun onDestroy() {
+        activeDiagnostics?.close()
+        activeDiagnostics = null
         verifier.shutdownNow()
         geoCalls.values.forEach { it.cancel() }
         geoCalls.clear()

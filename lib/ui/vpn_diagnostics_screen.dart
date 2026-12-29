@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../core/services/vpn_evidence.dart';
 import '../core/services/vpn_evidence_runtime.dart';
+import 'active_vpn_diagnostics_screen.dart';
 
 /// Explicit refresh of the archive only. No probes or routing controls.
 class VpnDiagnosticsScreen extends StatefulWidget {
@@ -93,6 +94,15 @@ class _VpnDiagnosticsScreenState extends State<VpnDiagnosticsScreen> {
                     onPressed: _busy ? null : _refresh,
                     icon: const Icon(Icons.refresh),
                     label: const Text('Aktualisieren'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const ActiveVpnDiagnosticsScreen(),
+                      ),
+                    ),
+                    icon: const Icon(Icons.speed),
+                    label: const Text('Aktiver Netzwerktest'),
                   ),
                   OutlinedButton.icon(
                     onPressed: snapshot == null || _busy ? null : _copy,
