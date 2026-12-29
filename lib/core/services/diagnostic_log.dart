@@ -61,6 +61,7 @@ enum Event {
   startupRetrySuppressed,
   activeTestStart,
   activeTestEnd,
+  recoveryGuard,
 }
 
 enum Tag {
@@ -221,6 +222,9 @@ enum Metric {
   sourceRefreshOutcome,
   sourceRefreshCached,
   sourceTcpCorroborated,
+  recoveryGuardReason,
+  sourceFaultCode,
+  routeRecoveryDecision,
 }
 
 enum AppErrorKind {
@@ -492,6 +496,7 @@ class DiagnosticLog {
         event == Event.playerFailure ||
         event == Event.vpnAttemptDeferred ||
         event == Event.startupRetrySuppressed ||
+        event == Event.recoveryGuard ||
         (tag == Tag.sourceAlternative &&
             (event == Event.playlistReady || event == Event.playlistFailure)) ||
         event == Event.activeTestStart ||
@@ -568,6 +573,11 @@ class DiagnosticLog {
         'sourceRefreshCached=1 lokaler Katalog (max. 20 s), '
         'sourceTcpCorroborated=1 derselbe Link ohne HTTP-Antwort auf beiden Wegen '
         'und Katalog unverändert; nur zusätzliche Startwiederholung unterdrückt.',
+    'Recovery V4: recoveryGuardReason=1 Vergleich unterdrückt, 2 Startwiederholung '
+        'unterdrückt, 3 Routenentscheidung; sourceFaultCode=1 TCP, sonst HTTP-Code. '
+        'routeRecoveryDecision=1 nur ein Host, 2 Quellenfehler auf beiden Wegen, '
+        '3 unzureichende Evidenz, 4 zwei Hosts derselben VPN-Route. '
+        'Beobachtungen sind keine endgültige Fehlerursache.',
     'Ältere Detailzeilen verworfen: $_dropped',
     'Zähler: ${_counts.entries.map((e) => "${e.key.name}=${e.value}").join(", ")}',
     'Player: playerState=3 bereit, playIntent=1 Wiedergabe angefordert, '

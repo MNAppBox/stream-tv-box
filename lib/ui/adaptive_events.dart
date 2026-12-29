@@ -34,12 +34,12 @@ extension _AdaptiveEvents on _AdaptiveScreenState {
     final newMedia = _media < 0 && (data['media'] as int? ?? -1) >= 0;
     final redraw = first || _waiting != waiting || _ratio != ratio;
     if (newManifest || newMedia) {
-      _AdaptiveScreenState._sourceTcpMemory.clear(_channel.url);
+      _AdaptiveScreenState._sourceRecovery.clear(_channel.url);
     }
     if (first) {
       _frame = true;
       _runtime.started();
-      _AdaptiveScreenState._sourceTcpMemory.clear(_channel.url);
+      _AdaptiveScreenState._sourceRecovery.clear(_channel.url);
       final nativeFrame = data['frameMs'] as int? ?? -1;
       _sourceStart.stop();
       final refreshed = _pendingRefresh;
@@ -67,6 +67,7 @@ extension _AdaptiveEvents on _AdaptiveScreenState {
           recovered: _sources.used || _learnedSource,
         );
       }
+      _AdaptiveScreenState._routeRecovery.clear();
       _vpn.playbackStarted();
       _probe.remember(
         _vpn.tunnelId,

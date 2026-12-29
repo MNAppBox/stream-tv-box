@@ -12,6 +12,7 @@ import '../core/services/request_guard.dart';
 import '../core/services/manifest_attempt.dart';
 import '../core/services/source_failover.dart';
 import '../core/services/source_refresh.dart';
+import '../core/services/intelligent_recovery.dart';
 import '../core/services/playlist_service.dart';
 import '../core/services/diagnostic_log.dart';
 import '../core/services/startup_media.dart' show StartupMediaWatch;
@@ -71,7 +72,8 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   static final _sourceHistory = SourceHistory();
   static final _refreshedSources = RefreshedSourceMemory();
   static final _sourceCatalogMemory = SourceCatalogMemory();
-  static final _sourceTcpMemory = SourceTcpMemory();
+  static final _sourceRecovery = SourceRecoveryMemory();
+  static final _routeRecovery = RouteRecoveryGuard();
   static final _age = Stopwatch()..start();
   String get _keyId => _channel.url;
   static _AdaptiveScreenState? _owner;
@@ -469,6 +471,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
 
   void _fromLegacy(int index, int selection) {
     if (!mounted || !_legacy) return;
+    _AdaptiveScreenState._routeRecovery.clear();
     _selectionRevision++;
     _probeTunnel = 0;
     _sources.reset();
@@ -542,7 +545,8 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     if (_error.isNotEmpty || (_paused && _id == 0)) {
       if (_error.isNotEmpty && !_allowManualRetry()) return;
       if (_error.isNotEmpty) {
-        _AdaptiveScreenState._sourceTcpMemory.clear(_channel.url);
+        _AdaptiveScreenState._sourceRecovery.clear(_channel.url);
+        _AdaptiveScreenState._routeRecovery.clear();
         _AdaptiveScreenState._sourceCatalogMemory.clear();
         _refreshSelection = -1;
         _diag(Event.manualRetry, failure: Failure.classify(_error));

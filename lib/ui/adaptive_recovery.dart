@@ -152,10 +152,7 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
     if (_paused) action = LiveAction.stop;
     // Refresh only the original trusted catalog, once per selection.
     final access = SourceRefresh.accessFailure(problem);
-    if (access) {
-      _AdaptiveScreenState._sourceTcpMemory.clear(_channel.url);
-      action = LiveAction.stop;
-    }
+    if (access) action = LiveAction.stop;
     Future<bool> compareRoute() async {
       if (!_paused &&
           !_runtime.rendered &&
@@ -179,19 +176,45 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
     }
     final tcp = _manifestAttempt.tcpFailureWithoutResponse &&
         _manifest < 0 && _media < 0;
-    final corroboratedTcp = !_paused && !_frame && !_runtime.rendered &&
-        _vpn.ready.value && tcp &&
+    final sourceMemory = _AdaptiveScreenState._sourceRecovery;
+    final routeGuard = _AdaptiveScreenState._routeRecovery;
+    int age() => _AdaptiveScreenState._age.elapsedMilliseconds;
+    final eligibleTcp = tcp && (problem.isEmpty || problem == 'Netzwerk');
+    bool currentRoute() => _vpn.ready.value &&
         _diagEvidenceEpoch == _vpn.evidenceRouteEpoch &&
-        _diagEvidenceIntent == (_vpn.vpnRequested ? 1 : 0) &&
-        (problem.isEmpty || problem == 'Netzwerk') &&
-        _AdaptiveScreenState._sourceTcpMemory.observe(
-          _channel.url,
-          vpn: _vpn.vpnRequested,
-          now: _AdaptiveScreenState._age.elapsedMilliseconds,
-        );
-    if (!access && await compareRoute()) return;
+        _diagEvidenceIntent == (_vpn.vpnRequested ? 1 : 0);
+    final status = RequestGuard.status(problem);
+    final accessAtManifest = access && _manifest < 0 && _media < 0 &&
+        status == _manifestAttempt.terminalHttpStatus;
+    final fault = !_paused && !_frame && !_runtime.rendered && currentRoute()
+        ? (accessAtManifest
+            ? SourceFault.access(status)
+            : eligibleTcp ? SourceFault.tcp : null)
+        : null;
+    if (fault != null) {
+      sourceMemory.observe(_channel.url, fault,
+          vpn: _vpn.vpnRequested, now: age());
+    }
+    bool paired() => fault != null &&
+        sourceMemory.paired(_channel.url, fault, age());
+    bool unchangedPair() => fault != null &&
+        sourceMemory.unchangedPair(_channel.url, fault, age());
+    if (paired()) routeGuard.forget(_channel.url);
+    void logGuard(int reason, {RotationDecision? rotation}) {
+      _diag(Event.recoveryGuard, tag: Tag.sourceAlternative, data: {
+        Metric.recoveryGuardReason: reason,
+        Metric.sourceFaultCode: fault?.code,
+        Metric.routeRecoveryDecision: rotation?.code,
+      });
+    }
+    if (!access) {
+      if (_smart.mode.value == SmartMode.automatic && unchangedPair()) {
+        logGuard(1);
+      } else if (await compareRoute()) {
+        return;
+      }
+    }
     if (!_current(id) || _background || _moving) return;
-    var catalogUnchanged = false;
     if (!_paused &&
         _vpn.ready.value && (access || (tcp && !_frame && !_runtime.rendered)) &&
         _refreshSelection != _diagSelection) {
@@ -256,7 +279,18 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
       if (!valid() || result == null) return;
       final outcome = result.outcome;
       final replacement = result.channel;
-      catalogUnchanged = outcome == SourceRefreshOutcome.unchanged;
+      final catalogUnchanged = outcome == SourceRefreshOutcome.unchanged;
+      if (fault != null) {
+        // Request failure is unknown, not evidence that the URL changed.
+        if (outcome == SourceRefreshOutcome.unchanged ||
+            outcome == SourceRefreshOutcome.changed ||
+            outcome == SourceRefreshOutcome.missingIdentity ||
+            outcome == SourceRefreshOutcome.ambiguous ||
+            outcome == SourceRefreshOutcome.rejected) {
+          sourceMemory.catalog(selected.url,
+              unchanged: catalogUnchanged, now: age());
+        }
+      }
       final failed = outcome == SourceRefreshOutcome.timeout ||
           outcome == SourceRefreshOutcome.fetchFailed ||
           outcome == SourceRefreshOutcome.invalidCatalog ||
@@ -281,7 +315,13 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
         return;
       }
     }
-    if (access && (problem == 'HTTP 403') && await compareRoute()) return;
+    if (access && problem == 'HTTP 403') {
+      if (_smart.mode.value == SmartMode.automatic && unchangedPair()) {
+        logGuard(1);
+      } else if (await compareRoute()) {
+        return;
+      }
+    }
     if (!_current(id) || _background || _moving) return;
     final duplicateTcpRetry = _smartSelection.skipDuplicateVpnRetry(
       mode: _smart.mode.value,
@@ -304,8 +344,9 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
           waitingMs: _stall.elapsedMilliseconds,
           changedRoute: _changed,
         )) {
-      final repeatedAcrossRoutes = corroboratedTcp && catalogUnchanged;
+      final repeatedAcrossRoutes = fault == SourceFault.tcp && unchangedPair();
       if (duplicateTcpRetry || repeatedAcrossRoutes) {
+        if (repeatedAcrossRoutes) logGuard(2);
         _diag(Event.startupRetrySuppressed, tag: Tag.startupRetry,
             data: {Metric.sourceTcpCorroborated: repeatedAcrossRoutes ? 1 : 0});
       } else {
@@ -326,8 +367,7 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
         _runtime.rendered &&
         (cause == 'Netzwerk' || cause.isEmpty) &&
         (action == LiveAction.switchRoute || action == LiveAction.stop);
-    final corroborated =
-        !_paused && postTransient && _vpn.confirmSourceFailure(_channel.url);
+
     final identified = (_channel.tvgId ?? '').trim().isNotEmpty;
     final alternative =
         !_paused &&
@@ -374,10 +414,21 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
       await _compatibility(remember: mode);
       return;
     }
-    if (action == LiveAction.switchRoute &&
-        (_runtime.rendered
-            ? !corroborated
-            : !_vpn.confirmSourceFailure(_channel.url))) {
+    var corroborated = false;
+    if (!_paused && currentRoute() && _vpn.vpnRequested &&
+        (action == LiveAction.switchRoute || paired())) {
+      final decision = routeGuard.observe(
+        url: _channel.url,
+        tunnel: _vpn.tunnelId,
+        epoch: _vpn.evidenceRouteEpoch,
+        now: age(),
+        eligible: eligibleTcp || postTransient,
+        isolated: paired(),
+      );
+      corroborated = decision == RotationDecision.corroborated;
+      logGuard(3, rotation: decision);
+    }
+    if (action == LiveAction.switchRoute && !corroborated) {
       action = LiveAction.stop;
     }
     if (action == LiveAction.stop) {
