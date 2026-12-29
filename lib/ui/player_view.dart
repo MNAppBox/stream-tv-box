@@ -48,36 +48,43 @@ extension _PlayerView on _PlayerScreenState {
                   ),
                 ),
               if (_showInfo)
-                Positioned(
-                  left: 24,
-                  bottom: 24,
-                  child: Container(
-                    color: Colors.black87,
-                    padding: const EdgeInsets.all(12),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          '${_index + 1}/${widget.channels.length}  '
-                          '${Library.favorites.contains(_key) ? '★ ' : ''}'
-                          '${widget.channels[_index].name}',
-                          style: const TextStyle(fontSize: 20),
-                        ),
-                        NowNext(widget.channels[_index]),
-                        VpnSwitch(
-                          onToggle: _toggleSmart,
-                          enabled:
-                              !_recovering && !_networkStopping && !_returning,
-                        ),
-                        PlayerControls(
-                          buttons: [
-                            (Icons.skip_previous, 'Zurück', () => _zap(-1)),
-                            (Icons.play_arrow, 'Play / Pause', _select),
-                            (Icons.skip_next, 'Weiter', () => _zap(1)),
-                            (Icons.list, 'Senderliste', _openList),
+                Positioned.fill(
+                  child: SafeArea(
+                    minimum: const EdgeInsets.all(16),
+                    child: Align(
+                      alignment: AlignmentDirectional.bottomStart,
+                      child: SingleChildScrollView(
+                        child: PlayerBanner(
+                          channel: widget.channels[_index],
+                          number: _index + 1,
+                          total: widget.channels.length,
+                          favorite: Library.favorites.contains(_key),
+                          live: _opened &&
+                              !_loading &&
+                              !_failed &&
+                              !_userPaused &&
+                              !_returning &&
+                              !_reconnect.pending &&
+                              _player.state.playing &&
+                              !_player.state.buffering,
+                          children: [
+                            VpnSwitch(
+                              onToggle: _toggleSmart,
+                              enabled: !_recovering &&
+                                  !_networkStopping &&
+                                  !_returning,
+                            ),
+                            PlayerControls(
+                              buttons: [
+                                (Icons.skip_previous, 'Zurück', () => _zap(-1)),
+                                (Icons.play_arrow, 'Play / Pause', _select),
+                                (Icons.skip_next, 'Weiter', () => _zap(1)),
+                                (Icons.list, 'Senderliste', _openList),
+                              ],
+                            ),
                           ],
                         ),
-                      ],
+                      ),
                     ),
                   ),
                 ),

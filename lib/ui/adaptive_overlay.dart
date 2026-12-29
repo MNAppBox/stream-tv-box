@@ -18,85 +18,76 @@ extension _AdaptiveOverlay on _AdaptiveScreenState {
 
   Widget _details(bool pending) => SafeArea(
     child: Align(
-      alignment: pending ? Alignment.center : Alignment.bottomLeft,
+      alignment: pending ? Alignment.center : AlignmentDirectional.bottomStart,
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(14),
-        child: Container(
-          color: Colors.black87,
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                '${_index + 1}/${widget.channels.length}  ${_channel.name}',
-                textAlign: TextAlign.center,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-              const SizedBox(height: 8),
-              NowNext(_channel),
-              PlayerControls(
-                buttons: [
-                  (Icons.skip_previous, 'Zurück', () => _zap(-1)),
-                  (
-                    _paused ? Icons.play_arrow : Icons.pause,
-                    'Play / Pause',
-                    _select,
-                  ),
-                  (Icons.skip_next, 'Weiter', () => _zap(1)),
-                  (Icons.list, 'Senderliste', _leave),
-                  (
-                    Icons.swap_horiz,
-                    'Alternativer Player',
-                    () {
-                      unawaited(_compatibility());
-                    },
-                  ),
-                ],
-              ),
-              VpnSwitch(
-                onToggle: _toggleSmart,
-                focusNode: _vpnFocus,
-                enabled: !_moving && !_networkStopping,
-              ),
-              VpnAutoButton(
-                focusNode: _autoFocus,
-                onPressed: _moving || _networkStopping
-                    ? null
-                    : () => _changeSmartMode(SmartMode.automatic),
-              ),
-              if (pending && _error.isEmpty && (!_paused || _reconnect.pending))
-                const Padding(
-                  padding: EdgeInsets.all(8),
-                  child: CircularProgressIndicator(),
+        child: PlayerBanner(
+          channel: _channel,
+          number: _index + 1,
+          total: widget.channels.length,
+          live: _frame && !pending && !_paused,
+          children: [
+            PlayerControls(
+              buttons: [
+                (Icons.skip_previous, 'Zurück', () => _zap(-1)),
+                (
+                  _paused ? Icons.play_arrow : Icons.pause,
+                  'Play / Pause',
+                  _select,
                 ),
-              if (_reconnect.pending) ...[
-                Text(
-                  _vpn.vpnRequested
-                      ? 'VPN unterbrochen · Sender bleibt gewählt'
-                      : 'Direktverbindung unterbrochen · Sender bleibt gewählt',
+                (Icons.skip_next, 'Weiter', () => _zap(1)),
+                (Icons.list, 'Senderliste', _leave),
+                (
+                  Icons.swap_horiz,
+                  'Alternativer Player',
+                  () {
+                    unawaited(_compatibility());
+                  },
                 ),
-                const Text('Verbindung wird wiederhergestellt …'),
-                TextButton(
-                  onPressed: _retryConnection,
-                  child: const Text('Erneut versuchen'),
-                ),
-              ] else if (_moving)
-                const Text('Verbindung wird wiederhergestellt …')
-              else ...[
-                if (_error.isNotEmpty) Text(RequestGuard.description(_error)),
-                if (_paused) const Text('Pause · OK zum Fortsetzen'),
-                if (pending && _error.isEmpty && !_paused)
-                  const Text('Wiedergabe wird vorbereitet …'),
-                if (pending)
-                  const Text(
-                    '← / lange drücken · Alternativer Player',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 12),
-                  ),
               ],
+            ),
+            VpnSwitch(
+              onToggle: _toggleSmart,
+              focusNode: _vpnFocus,
+              enabled: !_moving && !_networkStopping,
+            ),
+            VpnAutoButton(
+              focusNode: _autoFocus,
+              onPressed: _moving || _networkStopping
+                  ? null
+                  : () => _changeSmartMode(SmartMode.automatic),
+            ),
+            if (pending && _error.isEmpty && (!_paused || _reconnect.pending))
+              const Padding(
+                padding: EdgeInsets.all(8),
+                child: CircularProgressIndicator(),
+              ),
+            if (_reconnect.pending) ...[
+              Text(
+                _vpn.vpnRequested
+                    ? 'VPN unterbrochen · Sender bleibt gewählt'
+                    : 'Direktverbindung unterbrochen · Sender bleibt gewählt',
+              ),
+              const Text('Verbindung wird wiederhergestellt …'),
+              TextButton(
+                onPressed: _retryConnection,
+                child: const Text('Erneut versuchen'),
+              ),
+            ] else if (_moving)
+              const Text('Verbindung wird wiederhergestellt …')
+            else ...[
+              if (_error.isNotEmpty) Text(RequestGuard.description(_error)),
+              if (_paused) const Text('Pause · OK zum Fortsetzen'),
+              if (pending && _error.isEmpty && !_paused)
+                const Text('Wiedergabe wird vorbereitet …'),
+              if (pending)
+                const Text(
+                  '← / lange drücken · Alternativer Player',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 12),
+                ),
             ],
-          ),
+          ],
         ),
       ),
     ),
