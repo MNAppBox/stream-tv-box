@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/channel.dart';
+import 'diagnostic_log.dart';
 import 'playlist_cache.dart';
 import 'supplemental_catalog.dart';
 
@@ -55,10 +56,15 @@ class SupplementalPlaylist {
     }
   }
 
-  Future<String> _download(http.Client client, String url) async {
+  Future<String> _download(
+    http.Client client,
+    String url,
+    void Function(int) onStatus,
+  ) async {
     final request = http.Request('GET', Uri.parse(url))
       ..followRedirects = false;
     final response = await client.send(request);
+    onStatus(response.statusCode);
     if (response.statusCode != 200 || (response.contentLength ?? 0) > _limit) {
       throw const FormatException('Zusatzliste nicht verfügbar');
     }
@@ -81,14 +87,18 @@ class SupplementalPlaylist {
     if (_closed) throw StateError('Abgebrochen');
     final client = _clientFactory();
     _clients.add(client);
+    final timer = Stopwatch()..start();
+    int? status;
     try {
       final body = await _download(
         client,
         SupplementalCatalog.urls[index],
+        (code) => status = code,
       ).timeout(_budget);
       if (_closed) throw StateError('Abgebrochen');
-      final candidates = SupplementalCatalog.parse(body, requireEntries: true);
-      final items = SupplementalCatalog.unique(candidates);
+      final scan = SupplementalCatalog.scan(body, requireEntries: true);
+      final items = SupplementalCatalog.unique(scan.items);
+      _record(index, 1, timer, status: status, scan: scan, count: items.length);
       // A formally valid empty catalog replaces old entries, rather than
       // showing deleted channels indefinitely.
       if (prefs != null && !_closed) {
@@ -103,13 +113,58 @@ class SupplementalPlaylist {
         }
       }
       return items;
-    } catch (_) {
-      if (_closed || !allowCache) rethrow;
-      return prefs == null ? [] : _cached(prefs, index);
+    } catch (error) {
+      if (_closed) rethrow;
+      final fallback = allowCache && prefs != null
+          ? _cached(prefs, index)
+          : const <Channel>[];
+      final outcome = error is TimeoutException
+          ? 2
+          : status != null && status != 200
+          ? 3
+          : error is FormatException
+          ? 4
+          : 5;
+      _record(
+        index,
+        outcome,
+        timer,
+        status: status,
+        cacheCount: allowCache ? fallback.length : null,
+      );
+      if (!allowCache) rethrow;
+      return fallback;
     } finally {
       _clients.remove(client);
       client.close();
     }
+  }
+
+  void _record(
+    int index,
+    int outcome,
+    Stopwatch timer, {
+    int? status,
+    SupplementalScan? scan,
+    int? count,
+    int? cacheCount,
+  }) {
+    DiagnosticLog.instance.add(
+      Event.supplementalCatalog,
+      data: {
+        Metric.supplementalSource: index + 1,
+        Metric.supplementalOutcome: outcome,
+        Metric.durationMs: timer.elapsedMilliseconds,
+        Metric.httpStatus: status,
+        Metric.supplementalRows: scan?.rows,
+        Metric.supplementalKnown: scan?.known,
+        Metric.supplementalBlocked: scan?.blocked,
+        Metric.supplementalRejected: scan?.rejected,
+        Metric.supplementalCandidates: scan?.items.length,
+        Metric.count: count,
+        Metric.supplementalCacheCount: cacheCount,
+      },
+    );
   }
 
   Future<List<Channel>> refresh({bool allowCache = true}) async {

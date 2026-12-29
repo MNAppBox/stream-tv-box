@@ -1,5 +1,14 @@
 import '../models/channel.dart';
 
+/// Catalog-policy counts, not playback or availability checks.
+typedef SupplementalScan = ({
+  List<Channel> items,
+  int rows,
+  int known,
+  int blocked,
+  int rejected,
+});
+
 /// Restricted identity/endpoint policy for supplemental public catalogs.
 /// This is not a playback or licensing check. Never accept arbitrary entries,
 /// test streams, service overrides, account tokens or premium editions.
@@ -112,17 +121,20 @@ class SupplementalCatalog {
       'motorvisionclassic.de',
       'automotorundsport.de',
       'grip.de',
-      'morethansportstv.de',
     ].contains(key)) {
       return group;
     }
+    if (key == 'morethansportstv.de') return 'Sports';
     return key == 'ntv.de' ? 'News' : 'General';
   }
 
   static bool isAutomotive(Channel c) {
     final key = identity(c.tvgId);
-    return (key != null && _group(key) == group) ||
+    if (key == 'morethansportstv.de') return false;
+    final automotive =
+        (key != null && _group(key) == group) ||
         c.group.split(';').any((g) => g.trim().toLowerCase() == 'auto');
+    return automotive && _nameKey(c.name) != 'morethansportstv';
   }
 
   static Channel? _channel(String? rawId, String url) {
@@ -139,7 +151,10 @@ class SupplementalCatalog {
 
   /// Parse strict entry pairs. Options that would change network/player
   /// behaviour make the entire entry ineligible.
-  static List<Channel> parse(String body, {bool requireEntries = false}) {
+  static List<Channel> parse(String body, {bool requireEntries = false}) =>
+      scan(body, requireEntries: requireEntries).items;
+
+  static SupplementalScan scan(String body, {bool requireEntries = false}) {
     final header = body.trimLeft().split(RegExp(r'\r?\n')).first.trim();
     if (body.length > 1500000 ||
         !(header == '#EXTM3U' || header.startsWith('#EXTM3U '))) {
@@ -150,6 +165,7 @@ class SupplementalCatalog {
     var blocked = false;
     var hasEntry = false;
     var pending = false;
+    var rows = 0, known = 0, excludedOptions = 0, excludedUrl = 0;
     for (final raw in body.split(RegExp(r'\r?\n'))) {
       final line = raw.trim();
       if (line.isEmpty) continue;
@@ -179,9 +195,21 @@ class SupplementalCatalog {
           hasEntry = true;
         }
       }
-      if (!blocked && pending) {
-        final c = _channel(id, line);
-        if (c != null) items.add(c);
+      if (pending) {
+        rows++;
+        if (identity(id) != null) {
+          known++;
+          if (blocked) {
+            excludedOptions++;
+          } else {
+            final c = _channel(id, line);
+            if (c == null) {
+              excludedUrl++;
+            } else {
+              items.add(c);
+            }
+          }
+        }
       }
       id = null;
       pending = false;
@@ -190,7 +218,13 @@ class SupplementalCatalog {
     if (requireEntries && !hasEntry) {
       throw const FormatException('Leere Zusatzliste');
     }
-    return items;
+    return (
+      items: items,
+      rows: rows,
+      known: known,
+      blocked: excludedOptions,
+      rejected: excludedUrl,
+    );
   }
 
   /// If a catalog publishes multiple eligible URLs, refuse to guess.

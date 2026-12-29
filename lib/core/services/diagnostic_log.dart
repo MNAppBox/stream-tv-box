@@ -65,6 +65,8 @@ enum Event {
   comparisonBudget,
   startupTransport,
   vpnFallbackOrder,
+  supplementalCatalog,
+  supplementalMerge,
 }
 
 enum Tag {
@@ -230,6 +232,15 @@ enum Metric {
   routeRecoveryDecision,
   comparisonOutcome,
   startupTransportCode,
+  supplementalSource,
+  supplementalOutcome,
+  supplementalRows,
+  supplementalKnown,
+  supplementalBlocked,
+  supplementalRejected,
+  supplementalCandidates,
+  supplementalCacheCount,
+  supplementalAdded,
 }
 
 enum AppErrorKind {
@@ -507,7 +518,9 @@ class DiagnosticLog {
         (tag == Tag.sourceAlternative &&
             (event == Event.playlistReady || event == Event.playlistFailure)) ||
         event == Event.activeTestStart ||
-        event == Event.activeTestEnd) {
+        event == Event.activeTestEnd ||
+        event == Event.supplementalCatalog ||
+        event == Event.supplementalMerge) {
       while (_critical.isNotEmpty &&
           (_critical.length >= 160 || _criticalChars + line.length > 24000)) {
         _criticalChars -= _critical.removeFirst().length;
@@ -589,6 +602,14 @@ class DiagnosticLog {
         '3 Bildstart, 4 Übergabe an alternativen Player, 5 beendet. '
         'startupTransportCode=1 TCP fehlgeschlagen, 2 TLS noch offen, 3 TLS fehlgeschlagen. '
         'Keine Aussage über die Gültigkeit des Links.',
+    'Zusatzlisten: supplementalSource=1 DE, 2 Auto; '
+        'supplementalOutcome=1 gültige Liste, 2 Zeitlimit, 3 HTTP-Fehler, '
+        '4 ungültige/zu große Liste, 5 Abruffehler. '
+        'Rows=Einträge, Known=Zielidentitäten, Blocked=Optionen/Markierungen, '
+        'Rejected=URL abgelehnt, Candidates=zugelassene Einträge vor Deduplizierung. '
+        'count=Eindeutige Kandidaten bei Erfolg; supplementalCacheCount=Rückfallanzahl. '
+        'supplementalMerge: count=Gesamtliste, supplementalCandidates=Zusatzkandidaten, '
+        'supplementalAdded=neu eingefügt. Keine Aussage über die Wiedergabefähigkeit.',
     'Ältere Detailzeilen verworfen: $_dropped',
     'Zähler: ${_counts.entries.map((e) => "${e.key.name}=${e.value}").join(", ")}',
     'Player: playerState=3 bereit, playIntent=1 Wiedergabe angefordert, '

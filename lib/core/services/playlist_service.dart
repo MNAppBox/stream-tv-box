@@ -6,6 +6,7 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:http/http.dart' as http;
 
 import '../models/channel.dart';
+import 'diagnostic_log.dart';
 import 'playlist_cache.dart';
 import 'supplemental_catalog.dart';
 import 'supplemental_playlist.dart';
@@ -117,7 +118,18 @@ class PlaylistService {
         ? await _supplemental.refresh()
         : await SupplementalPlaylist.cached();
     if (id != _request) throw StateError('Abgebrochen');
-    return SupplementalCatalog.merge(primary, extra);
+    final items = SupplementalCatalog.merge(primary, extra);
+    if (supplementOnline) {
+      DiagnosticLog.instance.add(
+        Event.supplementalMerge,
+        data: {
+          Metric.count: items.length,
+          Metric.supplementalCandidates: extra.length,
+          Metric.supplementalAdded: items.length - primary.length,
+        },
+      );
+    }
+    return items;
   }
 
   /// In-play recovery must use fresh data, never stale fallback entries.

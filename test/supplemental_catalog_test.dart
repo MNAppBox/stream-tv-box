@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stream_box_tv/core/models/channel.dart';
+import 'package:stream_box_tv/core/services/diagnostic_log.dart';
 import 'package:stream_box_tv/core/services/source_refresh.dart';
 import 'package:stream_box_tv/core/services/supplemental_catalog.dart';
 
@@ -15,6 +16,29 @@ const motor = 'https://stream.ads.ottera.tv/playlist.m3u8?network_id=535';
 const mts = 'https://mts1.iptv-playoutcenter.de/mts/mts-web/playlist.m3u8';
 
 void main() {
+  test('supplement catalog counts survive main journal eviction', () {
+    final log = DiagnosticLog(capacity: 1);
+    log.add(
+      Event.supplementalCatalog,
+      data: {
+        Metric.supplementalSource: 1,
+        Metric.supplementalOutcome: 1,
+        Metric.supplementalKnown: 3,
+        Metric.supplementalRejected: 2,
+      },
+    );
+    log.add(
+      Event.supplementalMerge,
+      data: {Metric.count: 10, Metric.supplementalAdded: 1},
+    );
+    log.add(Event.foreground);
+    final report = log.report();
+    expect(report, contains('supplementalKnown=3'));
+    expect(report, contains('supplementalRejected=2'));
+    expect(report, contains('supplementalAdded=1'));
+    expect(report, contains('supplementalOutcome=1'));
+  });
+
   test(
     'recognized public provider candidates, stable IDs and German category',
     () {
@@ -31,11 +55,56 @@ void main() {
         'More Than Sports TV',
       ]);
       expect(channels.every(SupplementalCatalog.isSupplemental), isTrue);
-      expect(channels.every(SupplementalCatalog.isAutomotive), isTrue);
-      expect(channels.every((c) => c.group == 'Auto & Motor'), isTrue);
+      expect(
+        channels.where(SupplementalCatalog.isAutomotive).map((c) => c.name),
+        ['Motorvision'],
+      );
+      expect(channels.map((c) => c.group), ['Auto & Motor', 'Sports']);
+      expect(
+        SupplementalCatalog.parse(SupplementalCatalog.encode(channels))
+            .last
+            .group,
+        'Sports',
+      );
       expect(channels.first.id, 'supplement:motorvision.de');
     },
   );
+
+  test(
+    'general sports never becomes automotive, even with bad upstream group',
+    () {
+      const wrong = Channel(
+        id: 'original',
+        name: 'More Than Sports TV HD',
+        url: 'https://example.test/sports',
+        group: 'Auto',
+      );
+      expect(SupplementalCatalog.isAutomotive(wrong), isFalse);
+    },
+  );
+
+  test('scan reports why target rows do not become candidates', () {
+    final report = SupplementalCatalog.scan(
+      feed([
+        entry('Other.de', 'https://example.test/other.m3u8'),
+        entry(
+          'VOX.de',
+          'https://vox.de/live.m3u8',
+          directive: '#EXTVLCOPT:http-referrer=x',
+        ),
+        entry('RTLup.de', 'https://example.test/live.m3u8'),
+        entry('Motorvision.de', motor),
+        entry('Motorvision.de@HD', motor),
+      ]),
+      requireEntries: true,
+    );
+    expect(report.rows, 5);
+    expect(report.known, 4);
+    expect(report.blocked, 1);
+    expect(report.rejected, 1);
+    expect(report.items.length, 2);
+    expect(SupplementalCatalog.unique(report.items).length, 1);
+  });
 
   test(
     'denies unrelated providers, options, unsafe schemes, premium and test',
