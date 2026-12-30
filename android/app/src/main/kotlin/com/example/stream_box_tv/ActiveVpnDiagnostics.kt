@@ -353,9 +353,14 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
         // Manual test only. Never change VPN policy or route the process.
         // Each request uses a dedicated network-bound DNS resolver and sockets.
         private fun routeSample(http: OkHttpClient,
-                slot: AtomicReference<Call?> = current): DualRouteEvidence.Sample? {
+                slot: AtomicReference<Call?> = current,
+                observer: WakeProbeTrace? = null): DualRouteEvidence.Sample? {
             guard()
-            val call = http.newCall(Request.Builder()
+            // Builder copies share the original network-bound socket factory,
+            // interceptors, dispatcher, pool and timeout configuration.
+            val measuredHttp = if (observer == null) http else
+                http.newBuilder().eventListener(observer).build()
+            val call = measuredHttp.newCall(Request.Builder()
                 .url("https://api.country.is/")
                 .header("Cache-Control", "no-cache, no-store")
                 .header("Connection", "close").build())
@@ -364,13 +369,27 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
                 guard()
                 call.execute().use { response ->
                     guard()
-                    if (response.code != 200) null else {
+                    observer?.httpStatus(response.code)
+                    if (response.code != 200) {
+                        observer?.outcome("httpStatus")
+                        null
+                    } else {
                         val source = response.body?.source()
-                        if (source == null || source.request(4097L)) null
-                        else DualRouteEvidence.decode(source.readUtf8())
+                        if (source == null) {
+                            observer?.outcome("bodyMissing")
+                            null
+                        } else if (source.request(4097L)) {
+                            observer?.outcome("bodyTooLarge")
+                            null
+                        } else {
+                            val decoded = DualRouteEvidence.decode(source.readUtf8())
+                            observer?.outcome(if (decoded != null) "ok" else "bodyInvalid")
+                            decoded
+                        }
                     }
                 }
             } catch (error: Exception) {
+                observer?.outcome(WakeProbeTrace.failure(error))
                 guard() // cancellation/route change must not become probe failure
                 null
             } finally {
@@ -643,10 +662,15 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
             val tunnel = requireNotNull(client)
             val local = requireNotNull(directClient)
             val memory = SleepWakeRouteMap()
-            val beforeStart = now() - begin
-            val before = routeSample(tunnel)
+            val analysis = linkedMapOf<String, Any>()
+            evidence["wakeAnalysis"] = analysis
+            val beforeAt = now()
+            val beforeStart = beforeAt - begin
+            val beforeTrace = WakeProbeTrace(beforeAt)
+            val before = routeSample(tunnel, observer = beforeTrace)
             val beforeEnd = now() - begin
             guardTarget(target)
+            analysis["before"] = beforeTrace.report(beforeStart, beforeEnd - beforeStart)
             if (before == null) return finish("vpnBeforeFailed")
             if (before.address.address.size != 4) return finish("familyMismatch")
             if (before.country != "DE") return finish("vpnNotVerified")
@@ -680,16 +704,21 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
 
             // The return lane must be selected by the run-local memory, not
             // inferred from a failed direct attempt or a channel index.
-            val returnLane = memory.lookup(0) ?: return finish("mapMiss")
+            val lookupAt = SystemClock.elapsedRealtimeNanos()
+            val returnLane = memory.lookup(0)
+            analysis["mapLookupUs"] = (SystemClock.elapsedRealtimeNanos() - lookupAt) / 1000L
+            analysis["mapHit"] = returnLane == SleepWakeRouteMap.Lane.VPN
             if (returnLane != SleepWakeRouteMap.Lane.VPN) return finish("mapMiss")
             guardTarget(target)
-            val wakeStart = now() - begin
-            val wake = routeSample(when (returnLane) {
-                SleepWakeRouteMap.Lane.VPN -> tunnel
-                SleepWakeRouteMap.Lane.DIRECT -> local
-            })
+            val wakeAt = now()
+            val wakeStart = wakeAt - begin
+            val wakeTrace = WakeProbeTrace(wakeAt)
+            // returnLane was read from the map and must be the verified VPN lane.
+            val wake = routeSample(tunnel, observer = wakeTrace)
             val wakeEnd = now() - begin
             guardTarget(target)
+            analysis["wake"] = wakeTrace.report(wakeStart, wakeEnd - wakeStart)
+            analysis["vpnIdleMs"] = wakeStart - beforeEnd
             if (wake == null) return finish("wakeFailed")
             if (wake.address.address.size != 4) return finish("familyMismatch")
             if (wake.country != "DE") return finish("vpnNotVerified")

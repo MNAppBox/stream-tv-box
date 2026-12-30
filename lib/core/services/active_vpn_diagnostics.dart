@@ -34,6 +34,7 @@ class ActiveVpnDiagnostics {
   Map<String, Object?>? _targetedDual;
   Map<String, Object?>? _concurrentDual;
   Map<String, Object?>? _sleepWake;
+  final _sleepWakeHistory = <Map<String, Object?>>[];
   bool _discovering = false, _discoveryCancelled = false;
   final _discoveryHistory = <Map<String, Object>>[];
 
@@ -61,6 +62,7 @@ class ActiveVpnDiagnostics {
     if (_targetedDual != null) 'targetedDualTest': _targetedDual,
     if (_concurrentDual != null) 'concurrentDualTest': _concurrentDual,
     if (_sleepWake != null) 'sleepWakeTest': _sleepWake,
+    if (_sleepWakeHistory.isNotEmpty) 'sleepWakeHistory': _sleepWakeHistory,
     if (_lastDual != null) 'dualRouteTest': {
       ..._lastDual!.toJson(),
       'requestedFamily': _lastDualFamily,
@@ -165,6 +167,7 @@ class ActiveVpnDiagnostics {
       _familyResults.remove(family);
     }
     Timer? watchdog;
+    var routeChangedDuringTest = false;
 
     bool stillCurrent() =>
         _vpn.ready.value &&
@@ -183,7 +186,16 @@ class ActiveVpnDiagnostics {
         'atMs': at,
       };
       if (sleepWake) {
-        _sleepWake = record;
+        // These are app-reported labels, not independent proof of protocol.
+        record.addAll({
+          'routeObservedBefore': route,
+          'routeObservedAfter': _vpn.ready.value && _vpn.vpnRequested ? _route(true) : null,
+          'routeEpochUnchanged': _vpn.evidenceRouteEpoch == epoch,
+          'routeStateStable': stillCurrent() && !routeChangedDuringTest,
+        });
+        _sleepWake = Map.unmodifiable(record);
+        _sleepWakeHistory.add(_sleepWake!);
+        if (_sleepWakeHistory.length > 4) _sleepWakeHistory.removeAt(0);
       } else if (concurrent) {
         _concurrentDual = record;
       } else if (targeted) {
@@ -206,7 +218,10 @@ class ActiveVpnDiagnostics {
     }
 
     void checkRoute() {
-      if (!stillCurrent()) unawaited(cancel());
+      if (!stillCurrent()) {
+        routeChangedDuringTest = true;
+        unawaited(cancel());
+      }
     }
 
     try {

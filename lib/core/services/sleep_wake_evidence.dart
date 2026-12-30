@@ -1,4 +1,5 @@
 import 'target_route_evidence.dart';
+import 'wake_analysis_evidence.dart';
 
 /// Explicit synthetic sleep/wake test. No production routing authority.
 class SleepWakeEvidence {
@@ -40,6 +41,17 @@ class SleepWakeEvidence {
       return null;
     }
 
+    // Older reports did not carry phase timings. New reports are validated
+    // recursively; failure evidence is never promoted to verified egress.
+    Map<String, Object>? analysis;
+    if (raw.containsKey('wakeAnalysis')) {
+      if (!selected) return null;
+      analysis = WakeAnalysisEvidence.decode(raw['wakeAnalysis'], elapsed,
+          status: status, count: count, dnsMs: preflight['dnsMs'] as int);
+      if (analysis == null) return null;
+      out['wakeAnalysis'] = analysis;
+    }
+
     if (_failures.contains(status)) {
       if (_times.any(raw.containsKey) || _flags.any(raw.containsKey) ||
           raw.containsKey('mapEntries') || raw.containsKey('directVisits')) return null;
@@ -72,6 +84,16 @@ class SleepWakeEvidence {
     if (beforeStart < (preflight['dnsMs'] as int) || beforeEnd < beforeStart ||
         wakeEnd < wakeStart || out['wakeMs'] != wakeEnd - wakeStart ||
         out['vpnIdleMs'] != wakeStart - beforeEnd) return null;
+
+    if (analysis != null) {
+      final before = analysis['before'] as Map<String, Object>;
+      final wake = analysis['wake'] as Map<String, Object>;
+      if (before['startMs'] != beforeStart ||
+          before['elapsedMs'] != beforeEnd - beforeStart ||
+          wake['startMs'] != wakeStart ||
+          wake['elapsedMs'] != wakeEnd - wakeStart ||
+          analysis['vpnIdleMs'] != out['vpnIdleMs']) return null;
+    }
 
     final visits = raw['directVisits'];
     if (visits is! List || visits.length != directCount) return null;
