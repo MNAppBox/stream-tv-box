@@ -32,6 +32,7 @@ class ActiveVpnDiagnostics {
   final _routeMaps = <int, Map<String, Object?>>{};
   final _targetRoutes = <int, Map<String, Object?>>{};
   Map<String, Object?>? _targetedDual;
+  Map<String, Object?>? _concurrentDual;
   bool _discovering = false, _discoveryCancelled = false;
   final _discoveryHistory = <Map<String, Object>>[];
 
@@ -57,6 +58,7 @@ class ActiveVpnDiagnostics {
     'routeMapTests': _routeMaps.values.toList(),
     'targetRouteTests': _targetRoutes.values.toList(),
     if (_targetedDual != null) 'targetedDualTest': _targetedDual,
+    if (_concurrentDual != null) 'concurrentDualTest': _concurrentDual,
     if (_lastDual != null) 'dualRouteTest': {
       ..._lastDual!.toJson(),
       'requestedFamily': _lastDualFamily,
@@ -134,7 +136,8 @@ class ActiveVpnDiagnostics {
   /// An explicit user request, sharing the existing test ownership and
   /// cancellation. Never changes the requested VPN mode or trains SmartVpn.
   Future<String> runDualRoute({int family = 4, bool mapOnly = false,
-      bool targetOnly = false, bool targeted = false}) async {
+      bool targetOnly = false, bool targeted = false, bool concurrent = false}) async {
+    if (concurrent && (mapOnly || targetOnly || targeted || family != 4)) return 'invalid';
     if ((mapOnly && targetOnly) || (targeted && (mapOnly || targetOnly || family != 4))) return 'invalid';
     if (family != 4 && family != 6) return 'invalid';
     if (busy) return 'busy';
@@ -144,7 +147,9 @@ class ActiveVpnDiagnostics {
     final route = _route(true);
     _active = id;
     _cancelled = false;
-    if (targeted) {
+    if (concurrent) {
+      _concurrentDual = null;
+    } else if (targeted) {
       _targetedDual = null;
     } else if (targetOnly) {
       _targetRoutes.remove(family);
@@ -164,7 +169,7 @@ class ActiveVpnDiagnostics {
 
     String finish(Object? raw) {
       final result = DualRouteEvidence.decode(raw, expectedFamily: family,
-          mapOnly: mapOnly, targetOnly: targetOnly, targeted: targeted);
+          mapOnly: mapOnly, targetOnly: targetOnly, targeted: targeted, concurrent: concurrent);
       final at = now;
       final record = <String, Object?>{
         ...result.toJson(),
@@ -172,7 +177,9 @@ class ActiveVpnDiagnostics {
         'route': route,
         'atMs': at,
       };
-      if (targeted) {
+      if (concurrent) {
+        _concurrentDual = record;
+      } else if (targeted) {
         _targetedDual = record;
       } else if (targetOnly) {
         _targetRoutes[family] = record;
@@ -203,7 +210,7 @@ class ActiveVpnDiagnostics {
       final raw = await _channel.invokeMapMethod<String, Object?>('run', {
         'id': id,
         'vpn': true,
-        'mode': targeted ? 'targetedDual' : targetOnly ? 'targetRoute' : mapOnly ? 'routeMap' : 'dual',
+        'mode': concurrent ? 'concurrentDual' : targeted ? 'targetedDual' : targetOnly ? 'targetRoute' : mapOnly ? 'routeMap' : 'dual',
         'family': family,
       }).timeout(const Duration(seconds: 22));
       if (!stillCurrent()) return finish({'status': 'routeChanged'});

@@ -17,6 +17,7 @@ import java.net.Proxy
 import java.net.UnknownHostException
 import java.io.InterruptedIOException
 import java.util.concurrent.Executors
+import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicBoolean
@@ -64,10 +65,11 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
                         val mapOnly = mode == "routeMap"
                         val targetOnly = mode == "targetRoute"
                         val targeted = mode == "targetedDual"
+                        val concurrent = mode == "concurrentDual"
                         if (id == null || id <= 0 || vpn == null ||
-                            (mode != "quick" && mode != "stability" && !(((mode == "dual" || mapOnly || targetOnly) && vpn && (family == 4 || family == 6)) || (targeted && vpn && family == 4)))) {
+                            (mode != "quick" && mode != "stability" && !(((mode == "dual" || mapOnly || targetOnly) && vpn && (family == 4 || family == 6)) || ((targeted || concurrent) && vpn && family == 4)))) {
                             reply(result, mapOf("status" to "invalid"))
-                        } else start(id, vpn, if (mapOnly || targetOnly || targeted) "dual" else requireNotNull(mode), family, mapOnly, targetOnly, targeted, result)
+                        } else start(id, vpn, if (mapOnly || targetOnly || targeted || concurrent) "dual" else requireNotNull(mode), family, mapOnly, targetOnly, targeted, concurrent, result)
                     }
                     "cancel" -> {
                         if (active?.id == call.argument<Number>("id")?.toLong()) cancel()
@@ -103,13 +105,13 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
         }
     }
 
-    private fun start(id: Long, vpn: Boolean, mode: String, family: Int?, mapOnly: Boolean, targetOnly: Boolean, targeted: Boolean, result: MethodChannel.Result) {
+    private fun start(id: Long, vpn: Boolean, mode: String, family: Int?, mapOnly: Boolean, targetOnly: Boolean, targeted: Boolean, concurrent: Boolean, result: MethodChannel.Result) {
         if (closed || active != null || !occupied.compareAndSet(false, true)) {
             reply(result, mapOf("status" to "busy"))
             return
         }
         val run = try {
-            Run(id, vpn, mode, family, mapOnly, targetOnly, targeted)
+            Run(id, vpn, mode, family, mapOnly, targetOnly, targeted, concurrent)
         } catch (error: Throwable) {
             occupied.set(false)
             checkRecoverable(error)
@@ -182,10 +184,12 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
         worker.shutdown()
     }
 
-    private inner class Run(val id: Long, val vpn: Boolean, val mode: String, family: Int?, private val mapOnly: Boolean, private val targetOnly: Boolean, private val targeted: Boolean) {
+    private inner class Run(val id: Long, val vpn: Boolean, val mode: String, family: Int?, private val mapOnly: Boolean, private val targetOnly: Boolean, private val targeted: Boolean, private val concurrent: Boolean) {
         private val familyControl = if (mode == "dual") IpFamilyControl(manager, requireNotNull(family)) else null
         val stop = AtomicReference<String?>(null)
         val current = AtomicReference<Call?>(null)
+        private val pairVpn = AtomicReference<Call?>(null)
+        private val pairDirect = AtomicReference<Call?>(null)
         @Volatile var network: Network? = null // assigned only by worker; published before callback registration
         private var registered = false
         private var client: OkHttpClient? = null
@@ -235,7 +239,9 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
             .build()
 
         private fun createTargetedClient(bound: Network,
-                target: TargetRouteVerification.PreparedTarget): OkHttpClient {
+                target: TargetRouteVerification.PreparedTarget,
+                exchange: ((Interceptor.Chain) -> Response)? = null,
+                window: LongArray? = null): OkHttpClient {
             var lastCall: Call? = null
             return OkHttpClient.Builder()
                 .socketFactory(bound.socketFactory)
@@ -255,6 +261,16 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
                 .callTimeout(CALL_MS, TimeUnit.MILLISECONDS)
                 .retryOnConnectionFailure(false)
                 .followRedirects(false).followSslRedirects(false)
+                .apply {
+                    if (window != null) eventListener(object : EventListener() {
+                        override fun requestHeadersStart(call: Call) {
+                            window[0] = now() - begin
+                        }
+                        override fun responseHeadersEnd(call: Call, response: Response) {
+                            window[1] = now() - begin
+                        }
+                    })
+                }
                 .addNetworkInterceptor { chain ->
                     guardTarget(target)
                     // No second HTTP request for one call, even on a protocol follow-up.
@@ -262,7 +278,7 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
                     lastCall = chain.call()
                     val peer = chain.connection()?.route()?.socketAddress?.address
                     if (peer != target.address) throw InterruptedIOException("Unexpected peer")
-                    chain.proceed(chain.request())
+                    if (exchange == null) chain.proceed(chain.request()) else exchange(chain)
                 }
                 .build()
         }
@@ -275,10 +291,9 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
 
         fun abort(reason: String) {
             stop.compareAndSet(null, reason)
-            try {
-                current.get()?.cancel()
-            } catch (error: Throwable) {
-                checkRecoverable(error)
+            for (slot in listOf(current, pairVpn, pairDirect)) {
+                try { slot.get()?.cancel() }
+                catch (error: Throwable) { checkRecoverable(error) }
             }
         }
 
@@ -303,7 +318,7 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
             registered = true
             guard()
             if (mode != "dual") trace.mark("createClient")
-            if (!mapOnly && !targetOnly && !targeted) client = createClient(bound)
+            if (!mapOnly && !targetOnly && !targeted && !concurrent) client = createClient(bound)
             guard()
             return if (mode == "dual") measureDual() else measure()
         }
@@ -318,6 +333,8 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
                 }
             }
             clean { current.getAndSet(null)?.cancel() }
+            clean { pairVpn.getAndSet(null)?.cancel() }
+            clean { pairDirect.getAndSet(null)?.cancel() }
             if (registered) {
                 registered = false
                 clean { manager.unregisterNetworkCallback(callback) }
@@ -334,13 +351,14 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
 
         // Manual test only. Never change VPN policy or route the process.
         // Each request uses a dedicated network-bound DNS resolver and sockets.
-        private fun routeSample(http: OkHttpClient): DualRouteEvidence.Sample? {
+        private fun routeSample(http: OkHttpClient,
+                slot: AtomicReference<Call?> = current): DualRouteEvidence.Sample? {
             guard()
             val call = http.newCall(Request.Builder()
                 .url("https://api.country.is/")
                 .header("Cache-Control", "no-cache, no-store")
                 .header("Connection", "close").build())
-            current.set(call)
+            slot.set(call)
             return try {
                 guard()
                 call.execute().use { response ->
@@ -355,7 +373,7 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
                 guard() // cancellation/route change must not become probe failure
                 null
             } finally {
-                current.compareAndSet(call, null)
+                slot.compareAndSet(call, null)
             }
         }
 
@@ -384,6 +402,7 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
             physical = direct
             guard()
             val vpnNetwork = requireNotNull(network)
+            if (concurrent) return measureConcurrent(vpnNetwork, direct, timing)
             if (targeted) {
                 return measureTargeted(vpnNetwork, direct, timing)
             }
@@ -475,6 +494,124 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
             evidence["sameTargetObserved"] = true
             evidence["sameNetworkObserved"] = true
             return finish(TargetedDualPolicy.comparison(verified, changed, equalBefore, equalAfter))
+        }
+
+        // A new, manual diagnostic only. Both pair clients own independent
+        // network-bound sockets; neither shares the sequential call slot.
+        private fun measureConcurrent(vpnNetwork: Network, direct: Network,
+                                      timing: Map<String, Any>): Map<String, Any> {
+            var prepared: TargetRouteVerification.PreparedTarget? = null
+            val preflight = TargetRouteVerification(manager, 4)
+                .measure(vpnNetwork, direct, ::guard) { prepared = it }
+                ?: return mapOf("status" to "routeChanged")
+            guard()
+            val evidence = linkedMapOf<String, Any>(
+                "targetRoute" to preflight, "selectedTarget" to (prepared != null))
+            fun finish(status: String): Map<String, Any> {
+                guard()
+                return mapOf<String, Any>("status" to "concurrentDualCaptured",
+                    "detailVersion" to 2, "requestedFamily" to 4,
+                    "elapsedMs" to (now() - begin),
+                    "concurrentDual" to (evidence.toMap() + ("status" to status))) + timing
+            }
+            val target = prepared ?: return finish("targetUnavailable")
+            guardTarget(target)
+            client = createTargetedClient(vpnNetwork, target)
+            val tunnel = requireNotNull(client)
+            val beforeStart = now()
+            val before = routeSample(tunnel)
+            val beforeMs = now() - beforeStart
+            guardTarget(target)
+            if (before == null) return finish("vpnBeforeFailed")
+            if (before.address.address.size != 4) return finish("familyMismatch")
+            if (before.country != "DE") return finish("vpnNotVerified")
+
+            val gate = CyclicBarrier(2)
+            // Written exclusively by its lane and read only after both workers
+            // have terminated. Intervals exclude DNS, TCP, TLS and barrier wait.
+            val vpnWindow = LongArray(2) { -1L }
+            val directWindow = LongArray(2) { -1L }
+            val exchange: (Interceptor.Chain) -> Response = { chain ->
+                guardTarget(target)
+                try {
+                    gate.await(3000L, TimeUnit.MILLISECONDS)
+                } catch (_: Exception) {
+                    throw InterruptedIOException("Pair rendezvous failed")
+                }
+                guardTarget(target)
+                chain.proceed(chain.request())
+            }
+            val pairTunnel = createTargetedClient(vpnNetwork, target, exchange, vpnWindow)
+            var pairLocal: OkHttpClient? = null
+            val executor = Executors.newFixedThreadPool(2)
+            var parallelVpn: DualRouteEvidence.Sample? = null
+            var parallelDirect: DualRouteEvidence.Sample? = null
+            try {
+                val local = createTargetedClient(direct, target, exchange, directWindow)
+                pairLocal = local
+                val vpnFuture = executor.submit<DualRouteEvidence.Sample?> {
+                    routeSample(pairTunnel, pairVpn)
+                }
+                val directFuture = executor.submit<DualRouteEvidence.Sample?> {
+                    routeSample(local, pairDirect)
+                }
+                parallelVpn = vpnFuture.get()
+                parallelDirect = directFuture.get()
+            } catch (error: Throwable) {
+                abort("error")
+                checkRecoverable(error)
+                throw error
+            } finally {
+                // A cancelled or failed lane cannot outlive this run's exclusive
+                // ownership. Do not release occupied until both workers exit.
+                pairVpn.get()?.cancel()
+                pairDirect.get()?.cancel()
+                executor.shutdown()
+                var interrupted = false
+                while (!executor.isTerminated) {
+                    try {
+                        executor.awaitTermination(1, TimeUnit.SECONDS)
+                    } catch (_: InterruptedException) {
+                        interrupted = true
+                    }
+                }
+                try {
+                    for (http in listOfNotNull(pairTunnel, pairLocal)) {
+                        http.connectionPool.evictAll()
+                        http.dispatcher.executorService.shutdown()
+                    }
+                } finally {
+                    if (interrupted) Thread.currentThread().interrupt()
+                }
+            }
+            guardTarget(target)
+            val middle = parallelVpn ?: return finish("pairFailed")
+            val local = parallelDirect ?: return finish("pairFailed")
+            if (middle.address.address.size != 4 || local.address.address.size != 4)
+                return finish("familyMismatch")
+            if (middle.country != "DE") return finish("vpnNotVerified")
+            if (vpnWindow.any { it < 0 } || directWindow.any { it < 0 })
+                return finish("pairFailed")
+            val afterStart = now()
+            val after = routeSample(tunnel)
+            val afterMs = now() - afterStart
+            guardTarget(target)
+            if (after == null) return finish("vpnAfterFailed")
+            if (after.address.address.size != 4) return finish("familyMismatch")
+            if (after.country != "DE") return finish("vpnNotVerified")
+
+            val stable = before.address == middle.address && middle.address == after.address
+            val equal = local.address == middle.address
+            val overlap = ConcurrentDualPolicy.overlap(vpnWindow[0], vpnWindow[1],
+                directWindow[0], directWindow[1])
+            evidence.putAll(mapOf(
+                "vpnBeforeMs" to beforeMs, "vpnAfterMs" to afterMs,
+                "vpnRequestStartMs" to vpnWindow[0], "vpnHeadersEndMs" to vpnWindow[1],
+                "directRequestStartMs" to directWindow[0], "directHeadersEndMs" to directWindow[1],
+                "overlapMs" to overlap, "allIpv4" to true, "allVpnVerified" to true,
+                "vpnEgressStable" to stable, "directEqualsConcurrentVpn" to equal,
+                "sameTargetObserved" to true, "sameNetworkObserved" to true))
+            return finish(ConcurrentDualPolicy.outcome(stable, equal, overlap))
         }
 
         private fun waitUntil(at: Long) {

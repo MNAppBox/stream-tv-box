@@ -1,6 +1,7 @@
 import 'route_map_evidence.dart';
 import 'target_route_evidence.dart';
 import 'targeted_dual_evidence.dart';
+import 'concurrent_dual_evidence.dart';
 
 /// Allowlisted manual evidence. Never persists or exposes network addresses.
 class DualRouteEvidence {
@@ -15,6 +16,7 @@ class DualRouteEvidence {
     'routeMapCaptured',
     'targetRouteCaptured',
     'targetedDualCaptured',
+    'concurrentDualCaptured',
     'sameEgress',
     'inconclusive',
     'physicalUnavailable',
@@ -42,7 +44,7 @@ class DualRouteEvidence {
   ];
 
   static DualRouteEvidence decode(Object? raw, {int? expectedFamily,
-      bool mapOnly = false, bool targetOnly = false, bool targeted = false}) {
+      bool mapOnly = false, bool targetOnly = false, bool targeted = false, bool concurrent = false}) {
     const invalid = DualRouteEvidence._('invalid', null, {});
     if (raw is! Map ||
         raw['status'] is! String ||
@@ -50,6 +52,12 @@ class DualRouteEvidence {
       return invalid;
     }
     final status = raw['status'] as String;
+    if (concurrent && (mapOnly || targetOnly || targeted ||
+        (expectedFamily != null && expectedFamily != 4))) return invalid;
+    if (concurrent && !{'concurrentDualCaptured', 'physicalUnavailable',
+        'routeUnavailable', 'routeChanged', 'cancelled', 'deadline',
+        'busy', 'error', 'invalid'}.contains(status)) return invalid;
+    if (!concurrent && status == 'concurrentDualCaptured') return invalid;
     // A local capture must never be accepted as proof of separate egress.
     if (mapOnly && !{'routeMapCaptured', 'physicalUnavailable',
         'routeUnavailable', 'routeChanged', 'cancelled', 'deadline',
@@ -75,6 +83,7 @@ class DualRouteEvidence {
     if (version != 2) {
       if (_complete.contains(status) || status == 'routeMapCaptured' ||
           status == 'targetRouteCaptured' || status == 'targetedDualCaptured' ||
+          status == 'concurrentDualCaptured' ||
           status == 'vpnFamilyRouteUnavailable' ||
           status == 'familyEgressMismatch') return invalid;
       return DualRouteEvidence._(status, elapsed, const {});
@@ -84,6 +93,17 @@ class DualRouteEvidence {
 
     final requested = raw['requestedFamily'];
     if (expectedFamily != null && requested != expectedFamily) return invalid;
+    if (status == 'concurrentDualCaptured') {
+      if (requested != 4 || raw.containsKey('targetRoute') ||
+          raw.containsKey('targetedDual') || raw.containsKey('routeMap') ||
+          _timingKeys.any(raw.containsKey) || _familyKeys.any(raw.containsKey) ||
+          _flagKeys.any(raw.containsKey)) return invalid;
+      final evidence = ConcurrentDualEvidence.decode(raw['concurrentDual'], elapsed);
+      if (evidence == null) return invalid;
+      detail['requestedFamily'] = 4;
+      detail['concurrentDual'] = evidence;
+      return DualRouteEvidence._(status, elapsed, Map.unmodifiable(detail));
+    }
     if (status == 'targetedDualCaptured') {
       if (requested != 4 || raw.containsKey('targetRoute') || raw.containsKey('routeMap') ||
           _timingKeys.any(raw.containsKey) || _familyKeys.any(raw.containsKey) ||

@@ -115,20 +115,21 @@ class _ActiveVpnDiagnosticsScreenState extends State<ActiveVpnDiagnosticsScreen>
   }
 
   Future<void> _runDual(int family, {bool mapOnly = false,
-      bool targetOnly = false, bool targeted = false}) async {
+      bool targetOnly = false, bool targeted = false, bool concurrent = false}) async {
     if (_running || _engine.busy || !_vpn.ready.value ||
         !_vpn.vpnRequested) return;
     setState(() {
       _running = true;
       _cancelling = false;
-      _status = targeted ? 'IPv4 · Zielgebundener Dual-Test läuft …'
+      _status = concurrent ? 'IPv4 · Gleichzeitiger Dual-Test läuft …'
+          : targeted ? 'IPv4 · Zielgebundener Dual-Test läuft …'
           : targetOnly ? 'IPv$family · Zielroute wird geprüft …'
           : mapOnly ? 'IPv$family · Routenkarte wird erfasst …'
           : 'IPv$family · Dual-Route-Test läuft …';
     });
     String result;
     try {
-      result = await _engine.runDualRoute(family: family, mapOnly: mapOnly, targetOnly: targetOnly, targeted: targeted);
+      result = await _engine.runDualRoute(family: family, mapOnly: mapOnly, targetOnly: targetOnly, targeted: targeted, concurrent: concurrent);
     } catch (_) {
       result = 'error';
       await _engine.cancel();
@@ -137,6 +138,7 @@ class _ActiveVpnDiagnosticsScreenState extends State<ActiveVpnDiagnosticsScreen>
     setState(() {
       _running = _cancelling = false;
       final message = switch (result) {
+        'concurrentDualCaptured' => 'Gleichzeitiger Test beendet. JSON kopieren.',
         'targetedDualCaptured' => 'Zielgebundener Test beendet. JSON kopieren.',
         'targetRouteCaptured' => 'Zielrouten-Diagnose beendet. JSON kopieren.',
         'routeMapCaptured' => 'Lokale Routenkarte erfasst. JSON kopieren.',
@@ -486,6 +488,17 @@ class _ActiveVpnDiagnosticsScreenState extends State<ActiveVpnDiagnosticsScreen>
                       onPressed: !_running && ready && _vpn.vpnRequested
                           ? () => _runDual(4, targeted: true) : null,
                       child: const Text('IPv4 – Zielgebundener Dual-Test (HTTPS)'),
+                    ),
+                    const Text(
+                      'Gleichzeitiger Test: bis zu vier HTTPS-Anfragen an '
+                      'Country.is (VPN, zwei parallele Anfragen, VPN). '
+                      'Ihre direkte öffentliche IP-Adresse ist für den Anbieter '
+                      'möglicherweise sichtbar. Keine Änderung der VPN-Regeln.',
+                    ),
+                    FilledButton.tonal(
+                      onPressed: !_running && ready && _vpn.vpnRequested
+                          ? () => _runDual(4, concurrent: true) : null,
+                      child: const Text('IPv4 – Gleichzeitiger Dual-Test (HTTPS)'),
                     ),
                     for (final family in [4, 6])
                       FilledButton.tonal(
