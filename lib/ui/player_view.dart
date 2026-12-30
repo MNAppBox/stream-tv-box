@@ -1,6 +1,33 @@
 part of 'player_screen.dart';
 
 extension _PlayerView on _PlayerScreenState {
+  Widget? _playerStatus() {
+    if (_reconnect.pending) {
+      return PlayerStatusLine(
+        message: 'Verbindung wird wiederhergestellt …',
+        busy: true,
+        onRetry: _retryConnection,
+      );
+    }
+    if (_failed) {
+      return PlayerStatusLine(
+        message: _status,
+        error: true,
+        onRetry: _select,
+      );
+    }
+    if (_loading) {
+      return PlayerStatusLine(
+        message: _status.isEmpty ? 'Wiedergabe wird vorbereitet …' : _status,
+        busy: true,
+      );
+    }
+    if (_userPaused) {
+      return const PlayerStatusLine(message: 'Pause · OK zum Fortsetzen');
+    }
+    return null;
+  }
+
   Widget _buildView(BuildContext context) {
     return PopScope(
       canPop: !_listOpen && !_menuOpen,
@@ -13,6 +40,9 @@ extension _PlayerView on _PlayerScreenState {
           focusNode: _focus,
           autofocus: true,
           onKeyEvent: _onKey,
+          onFocusChange: (focused) {
+            if (focused) _armInfo();
+          },
           child: Stack(
             fit: StackFit.expand,
             children: [
@@ -24,71 +54,71 @@ extension _PlayerView on _PlayerScreenState {
               ),
               if (_reconnect.pending || (_failed && !_opened))
                 const ColoredBox(color: Colors.black),
-              if (_loading || _failed)
-                Center(
-                  child: ExcludeFocus(
-                    excluding: _listOpen || _menuOpen,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (_loading) const CircularProgressIndicator(),
-                        const SizedBox(height: 12),
-                        Text(_status, textAlign: TextAlign.center),
-                        if (_reconnect.pending) ...[
-                          const Text('Verbindung wird wiederhergestellt …'),
-                          VpnSwitch(
-                            onToggle: _toggleSmart,
-                            enabled:
-                                !_recovering && !_networkStopping && !_returning,
-                          ),
-                          TextButton(
-                            onPressed: _retryConnection,
-                            child: const Text('Erneut versuchen'),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-              if (_showInfo && !_listOpen && !_menuOpen)
+              if (!_listOpen && !_menuOpen)
                 Positioned.fill(
-                  child: SafeArea(
-                    minimum: const EdgeInsets.all(16),
-                    child: Align(
-                      alignment: AlignmentDirectional.bottomStart,
-                      child: SingleChildScrollView(
-                        child: PlayerBanner(
-                          channel: widget.channels[_index],
-                          number: _index + 1,
-                          total: widget.channels.length,
-                          favorite: Library.favorites.contains(_key),
-                          live: _opened &&
-                              !_loading &&
-                              !_failed &&
-                              !_userPaused &&
-                              !_returning &&
-                              !_reconnect.pending &&
-                              _player.state.playing &&
-                              !_player.state.buffering,
-                          children: [
-                            VpnSwitch(
-                              onToggle: _toggleSmart,
-                              enabled: !_recovering &&
-                                  !_networkStopping &&
-                                  !_returning,
+                  child: ValueListenableBuilder<bool>(
+                    valueListenable: _infoVisibility,
+                    builder: (_, visible, child) {
+                      final status = _playerStatus();
+                      if (!visible && status == null) {
+                        return const SizedBox.shrink();
+                      }
+                      return Focus(
+                        canRequestFocus: false,
+                        onFocusChange: (focused) {
+                          if (focused && mounted && !_disposing) {
+                            _infoVisibility.value = true;
+                            _armInfo();
+                          }
+                        },
+                        child: SafeArea(
+                          top: false,
+                          child: Align(
+                            alignment: Alignment.bottomCenter,
+                            child: SingleChildScrollView(
+                              child: PlayerBanner(
+                                channel: widget.channels[_index],
+                                number: _index + 1,
+                                total: widget.channels.length,
+                                favorite: Library.favorites.contains(_key),
+                                status: status,
+                                live: _opened &&
+                                    !_loading &&
+                                    !_failed &&
+                                    !_userPaused &&
+                                    !_returning &&
+                                    !_reconnect.pending &&
+                                    _player.state.playing &&
+                                    !_player.state.buffering,
+                                children: [
+                                  PlayerControls(
+                                    buttons: [
+                                      (Icons.skip_previous, 'Zurück', () => _zap(-1)),
+                                      (
+                                        _userPaused
+                                            ? Icons.play_arrow
+                                            : Icons.pause,
+                                        'Play / Pause',
+                                        _select,
+                                      ),
+                                      (Icons.skip_next, 'Weiter', () => _zap(1)),
+                                      (Icons.list, 'Senderliste', _openList),
+                                    ],
+                                  ),
+                                  VpnSwitch(
+                                    onToggle: _toggleSmart,
+                                    inPlayer: true,
+                                    enabled: !_recovering &&
+                                        !_networkStopping &&
+                                        !_returning,
+                                  ),
+                                ],
+                              ),
                             ),
-                            PlayerControls(
-                              buttons: [
-                                (Icons.skip_previous, 'Zurück', () => _zap(-1)),
-                                (Icons.play_arrow, 'Play / Pause', _select),
-                                (Icons.skip_next, 'Weiter', () => _zap(1)),
-                                (Icons.list, 'Senderliste', _openList),
-                              ],
-                            ),
-                          ],
+                          ),
                         ),
-                      ),
-                    ),
+                      );
+                    },
                   ),
                 ),
               if (_menuOpen)

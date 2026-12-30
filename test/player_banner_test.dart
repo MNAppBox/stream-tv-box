@@ -148,4 +148,78 @@ void main() {
     expect(calls, 1);
     expect(tester.takeException(), isNull);
   });
+
+  for (final width in [640.0, 960.0, 1920.0]) {
+    for (final direction in TextDirection.values) {
+      testWidgets('TV dock fills width and stays at bottom: $width $direction',
+          (tester) async {
+        final size = Size(width, width * 9 / 16);
+        await tester.binding.setSurfaceSize(size);
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: TvDesignTokens.theme,
+            home: Scaffold(
+              body: Directionality(
+                textDirection: direction,
+                child: Align(
+                  alignment: Alignment.bottomCenter,
+                  child: SingleChildScrollView(
+                    child: PlayerBanner(
+                      channel: channel,
+                      number: 134,
+                      total: 170,
+                      live: false,
+                      status: const PlayerStatusLine(
+                        message: 'Wiedergabe wird vorbereitet …',
+                        busy: true,
+                      ),
+                      children: [
+                        PlayerControls(
+                          buttons: [
+                            (Icons.skip_previous, 'Zurück', () {}),
+                            (Icons.pause, 'Play / Pause', () {}),
+                            (Icons.skip_next, 'Weiter', () {}),
+                            (Icons.list, 'Senderliste', () {}),
+                          ],
+                        ),
+                        TextButton(onPressed: () {}, child: const Text('VPN EIN')),
+                        TextButton(onPressed: () {}, child: const Text('Automatisch')),
+                        TextButton(onPressed: () {}, child: const Text('Alternativer Player')),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        final dock = tester.getRect(find.byKey(const ValueKey('tv-player-dock')));
+        expect(dock.width, closeTo(size.width, 1));
+        expect(dock.bottom, closeTo(size.height, 1));
+        expect(dock.height, lessThan(size.height * 0.7));
+        expect(find.byType(CircularProgressIndicator), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
+
+  testWidgets('status retry invokes only its provided callback', (tester) async {
+    var calls = 0;
+    await tester.pumpWidget(
+      host(
+        PlayerStatusLine(
+          message: 'Verbindung unterbrochen',
+          error: true,
+          onRetry: () => calls++,
+        ),
+      ),
+    );
+    await tester.tap(find.text('Erneut versuchen'));
+    await tester.pump();
+    expect(calls, 1);
+    expect(tester.takeException(), isNull);
+  });
+
 }

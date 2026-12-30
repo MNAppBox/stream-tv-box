@@ -1,29 +1,99 @@
 part of 'adaptive_screen.dart';
 
 extension _AdaptiveOverlay on _AdaptiveScreenState {
+  // Engine callers may also have changed other screen fields.
   void _info() {
-    _infoTimer?.cancel();
+    if (!mounted || _legacy || _AdaptiveScreenState._owner != this) return;
     _redraw(() => _overlay = true);
-    _infoTimer = Timer(const Duration(seconds: 5), () {
-      if (mounted &&
-          !_vpnFocus.hasFocus &&
-          !_autoFocus.hasFocus &&
-          !_alternateFocus.hasFocus) {
-        _redraw(() => _overlay = false);
-      }
-    });
+    _armInfo();
+  }
+
+  // Remote-only reveal does not rebuild the texture or player screen.
+  void _revealInfo() {
+    if (!mounted || _legacy || _AdaptiveScreenState._owner != this) return;
+    _overlay = true;
+    _armInfo();
+  }
+
+  // Observe keys even when a focused child consumes them; never consume a key.
+  bool _infoKeyActivity(KeyEvent event) {
+    if (mounted && _AdaptiveScreenState._owner == this && !_legacy && !_background &&
+        _playerFocus.hasFocus &&
+        (event is KeyDownEvent || event is KeyRepeatEvent)) {
+      _armInfo();
+    }
+    return false;
+  }
+
+  void _armInfo() {
+    if (!mounted || _legacy || _AdaptiveScreenState._owner != this) return;
+    _infoVisibility.restart(
+      canHide: () =>
+          mounted &&
+          !_legacy &&
+          _AdaptiveScreenState._owner == this &&
+          !_background &&
+          !_listOpen &&
+          !_waiting &&
+          !_moving &&
+          !_paused &&
+          !_reconnect.pending &&
+          _error.isEmpty &&
+          ModalRoute.of(context)?.isCurrent == true,
+      beforeHide: () {
+        if (_playerFocus.hasFocus && !_playerFocus.hasPrimaryFocus) {
+          _playerFocus.requestFocus();
+        }
+      },
+    );
+  }
+
+  Widget? _playerStatus(bool pending) {
+    if (_reconnect.pending) {
+      return PlayerStatusLine(
+        message: _vpn.vpnRequested
+            ? 'VPN unterbrochen · Verbindung wird wiederhergestellt …'
+            : 'Direktverbindung unterbrochen · Verbindung wird wiederhergestellt …',
+        busy: true,
+        onRetry: _retryConnection,
+      );
+    }
+    if (_moving) {
+      return const PlayerStatusLine(
+        message: 'Verbindung wird wiederhergestellt …',
+        busy: true,
+      );
+    }
+    if (_error.isNotEmpty) {
+      return PlayerStatusLine(
+        message: RequestGuard.description(_error),
+        error: true,
+        onRetry: _select,
+      );
+    }
+    if (_paused) {
+      return const PlayerStatusLine(message: 'Pause · OK zum Fortsetzen');
+    }
+    if (pending) {
+      return const PlayerStatusLine(
+        message: 'Wiedergabe wird vorbereitet …',
+        busy: true,
+      );
+    }
+    return null;
   }
 
   Widget _details(bool pending) => SafeArea(
+    top: false,
     child: Align(
-      alignment: pending ? Alignment.center : AlignmentDirectional.bottomStart,
+      alignment: Alignment.bottomCenter,
       child: SingleChildScrollView(
-        padding: const EdgeInsets.all(14),
         child: PlayerBanner(
           channel: _channel,
           number: _index + 1,
           total: widget.channels.length,
           live: _frame && !pending && !_paused,
+          status: _playerStatus(pending),
           children: [
             PlayerControls(
               buttons: [
@@ -41,6 +111,7 @@ extension _AdaptiveOverlay on _AdaptiveScreenState {
               onToggle: _toggleSmart,
               focusNode: _vpnFocus,
               enabled: !_moving && !_networkStopping,
+              inPlayer: true,
             ),
             VpnAutoButton(
               focusNode: _autoFocus,
@@ -55,36 +126,6 @@ extension _AdaptiveOverlay on _AdaptiveScreenState {
                   : () => unawaited(_compatibility()),
               child: const Text('Alternativer Player'),
             ),
-            if (pending && _error.isEmpty && (!_paused || _reconnect.pending))
-              const Padding(
-                padding: EdgeInsets.all(8),
-                child: CircularProgressIndicator(),
-              ),
-            if (_reconnect.pending) ...[
-              Text(
-                _vpn.vpnRequested
-                    ? 'VPN unterbrochen · Sender bleibt gewählt'
-                    : 'Direktverbindung unterbrochen · Sender bleibt gewählt',
-              ),
-              const Text('Verbindung wird wiederhergestellt …'),
-              TextButton(
-                onPressed: _retryConnection,
-                child: const Text('Erneut versuchen'),
-              ),
-            ] else if (_moving)
-              const Text('Verbindung wird wiederhergestellt …')
-            else ...[
-              if (_error.isNotEmpty) Text(RequestGuard.description(_error)),
-              if (_paused) const Text('Pause · OK zum Fortsetzen'),
-              if (pending && _error.isEmpty && !_paused)
-                const Text('Wiedergabe wird vorbereitet …'),
-              if (pending)
-                const Text(
-                  'Alternativer Player · über die Bedienelemente',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 12),
-                ),
-            ],
           ],
         ),
       ),
@@ -141,12 +182,17 @@ extension _AdaptiveView on _AdaptiveScreenState {
           focusNode: _playerFocus,
           autofocus: true,
           onKeyEvent: _key,
+          onFocusChange: (focused) {
+            if (focused) _armInfo();
+          },
           child: Stack(
             fit: StackFit.expand,
             children: [
               GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onTap: _error.isEmpty && !_reconnect.pending ? _info : _select,
+                onTap: _error.isEmpty && !_reconnect.pending
+                    ? _revealInfo
+                    : _select,
                 onDoubleTap: _select,
                 onLongPress: _compatibility,
                 onVerticalDragEnd: (d) =>
@@ -161,11 +207,30 @@ extension _AdaptiveView on _AdaptiveScreenState {
                           child: Texture(textureId: _texture!),
                         ),
                       ),
-                    if (pending || (!_listOpen && (_overlay || _paused)))
-                      ExcludeFocus(
-                        excluding: _listOpen,
-                        child: _details(pending),
-                      ),
+                    ValueListenableBuilder<bool>(
+                      valueListenable: _infoVisibility,
+                      builder: (_, visible, child) {
+                        if (_listOpen ||
+                            (!pending && !visible && !_paused)) {
+                          return const SizedBox.shrink();
+                        }
+                        return ExcludeFocus(
+                          excluding: _listOpen,
+                          child: Focus(
+                            canRequestFocus: false,
+                            onFocusChange: (focused) {
+                              if (focused && mounted && !_listOpen) {
+                                _revealInfo();
+                              }
+                            },
+                            child: Listener(
+                              onPointerDown: (_) => _revealInfo(),
+                              child: _details(pending),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
                   ],
                 ),
               ),

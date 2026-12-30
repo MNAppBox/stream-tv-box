@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../core/services/smart_vpn.dart';
 import '../core/services/vpn_service.dart';
+import 'tv_design_tokens.dart';
 
 String smartModeLabel(SmartMode mode) => switch (mode) {
   SmartMode.automatic => 'Automatisch',
@@ -40,10 +41,12 @@ class VpnSwitch extends StatelessWidget {
     required this.onToggle,
     this.focusNode,
     this.enabled = true,
+    this.inPlayer = false,
   });
   final VoidCallback onToggle;
   final FocusNode? focusNode;
   final bool enabled;
+  final bool inPlayer;
 
   @override
   Widget build(BuildContext context) {
@@ -81,25 +84,61 @@ class VpnSwitch extends StatelessWidget {
             child: FilledButton(
               focusNode: focusNode,
               onPressed: canToggle ? onToggle : null,
-              style: FilledButton.styleFrom(
-                backgroundColor: on
-                    ? const Color(0xff087e47)
-                    : Colors.grey.shade700,
-                foregroundColor: Colors.white,
-                shape: const StadiumBorder(),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
-                ),
-              ),
+              style: inPlayer
+                  ? ButtonStyle(
+                      backgroundColor: const WidgetStatePropertyAll(
+                        TvDesignTokens.surfaceRaised,
+                      ),
+                      foregroundColor: WidgetStateProperty.resolveWith<Color?>(
+                        (states) => states.contains(WidgetState.disabled)
+                            ? TvDesignTokens.secondaryText
+                            : TvDesignTokens.text,
+                      ),
+                      side: WidgetStateProperty.resolveWith<BorderSide>(
+                        (states) => TvDesignTokens.focusBorder(
+                          states.contains(WidgetState.focused),
+                        ),
+                      ),
+                      shape: WidgetStatePropertyAll(
+                        RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                      ),
+                      padding: const WidgetStatePropertyAll(
+                        EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      ),
+                    )
+                  : FilledButton.styleFrom(
+                      backgroundColor: on
+                          ? const Color(0xff087e47)
+                          : Colors.grey.shade700,
+                      foregroundColor: Colors.white,
+                      shape: const StadiumBorder(),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                    ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (!on) const Icon(Icons.circle, size: 18),
-                  if (!on) const SizedBox(width: 8),
+                  if (inPlayer) ...[
+                    Icon(
+                      Icons.circle,
+                      size: 10,
+                      color: on && ready
+                          ? TvDesignTokens.success
+                          : on
+                              ? TvDesignTokens.warning
+                              : TvDesignTokens.secondaryText,
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  if (!inPlayer && !on) const Icon(Icons.circle, size: 18),
+                  if (!inPlayer && !on) const SizedBox(width: 8),
                   Text(label),
-                  if (on) const SizedBox(width: 8),
-                  if (on) const Icon(Icons.circle, size: 18),
+                  if (!inPlayer && on) const SizedBox(width: 8),
+                  if (!inPlayer && on) const Icon(Icons.circle, size: 18),
                 ],
               ),
             ),
