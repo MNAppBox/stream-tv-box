@@ -1,4 +1,5 @@
 import 'route_map_evidence.dart';
+import 'target_route_evidence.dart';
 
 /// Allowlisted manual evidence. Never persists or exposes network addresses.
 class DualRouteEvidence {
@@ -11,6 +12,7 @@ class DualRouteEvidence {
   static const _statuses = {
     'distinctEgress',
     'routeMapCaptured',
+    'targetRouteCaptured',
     'sameEgress',
     'inconclusive',
     'physicalUnavailable',
@@ -38,7 +40,7 @@ class DualRouteEvidence {
   ];
 
   static DualRouteEvidence decode(Object? raw, {int? expectedFamily,
-      bool mapOnly = false}) {
+      bool mapOnly = false, bool targetOnly = false}) {
     const invalid = DualRouteEvidence._('invalid', null, {});
     if (raw is! Map ||
         raw['status'] is! String ||
@@ -51,6 +53,11 @@ class DualRouteEvidence {
         'routeUnavailable', 'routeChanged', 'cancelled', 'deadline',
         'busy', 'error', 'invalid'}.contains(status)) return invalid;
     if (!mapOnly && status == 'routeMapCaptured') return invalid;
+    if (mapOnly && targetOnly) return invalid;
+    if (targetOnly && !{'targetRouteCaptured', 'physicalUnavailable',
+        'routeUnavailable', 'routeChanged', 'cancelled', 'deadline',
+        'busy', 'error', 'invalid'}.contains(status)) return invalid;
+    if (!targetOnly && status == 'targetRouteCaptured') return invalid;
     final value = raw['elapsedMs'];
     final elapsed = value is int && value >= 0 && value <= 18000
         ? value : null;
@@ -61,6 +68,7 @@ class DualRouteEvidence {
     // a completed comparison requires the precision schema.
     if (version != 2) {
       if (_complete.contains(status) || status == 'routeMapCaptured' ||
+          status == 'targetRouteCaptured' ||
           status == 'vpnFamilyRouteUnavailable' ||
           status == 'familyEgressMismatch') return invalid;
       return DualRouteEvidence._(status, elapsed, const {});
@@ -70,6 +78,18 @@ class DualRouteEvidence {
 
     final requested = raw['requestedFamily'];
     if (expectedFamily != null && requested != expectedFamily) return invalid;
+    if (status == 'targetRouteCaptured') {
+      if (requested is! int || (requested != 4 && requested != 6) ||
+          _timingKeys.any(raw.containsKey) || _familyKeys.any(raw.containsKey) ||
+          _flagKeys.any(raw.containsKey) || raw.containsKey('routeMap') ||
+          raw.containsKey('familyFailureStage') || raw.containsKey('familyFailure') ||
+          raw.containsKey('unexpectedEgressFamily')) return invalid;
+      final target = TargetRouteEvidence.decode(raw['targetRoute'], requested, elapsed);
+      if (target == null) return invalid;
+      detail['requestedFamily'] = requested;
+      detail['targetRoute'] = target;
+      return DualRouteEvidence._(status, elapsed, Map.unmodifiable(detail));
+    }
     if (requested != null || raw.containsKey('requestedFamily')) {
       if (requested is! int || (requested != 4 && requested != 6)) return invalid;
       detail['requestedFamily'] = requested;

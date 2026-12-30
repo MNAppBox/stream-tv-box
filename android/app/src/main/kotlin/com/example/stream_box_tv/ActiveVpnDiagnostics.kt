@@ -62,10 +62,11 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
                         val mode = call.argument<String>("mode")
                         val family = call.argument<Number>("family")?.toInt()
                         val mapOnly = mode == "routeMap"
+                        val targetOnly = mode == "targetRoute"
                         if (id == null || id <= 0 || vpn == null ||
-                            (mode != "quick" && mode != "stability" && !((mode == "dual" || mapOnly) && vpn && (family == 4 || family == 6)))) {
+                            (mode != "quick" && mode != "stability" && !((mode == "dual" || mapOnly || targetOnly) && vpn && (family == 4 || family == 6)))) {
                             reply(result, mapOf("status" to "invalid"))
-                        } else start(id, vpn, if (mapOnly) "dual" else requireNotNull(mode), family, mapOnly, result)
+                        } else start(id, vpn, if (mapOnly || targetOnly) "dual" else requireNotNull(mode), family, mapOnly, targetOnly, result)
                     }
                     "cancel" -> {
                         if (active?.id == call.argument<Number>("id")?.toLong()) cancel()
@@ -101,13 +102,13 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
         }
     }
 
-    private fun start(id: Long, vpn: Boolean, mode: String, family: Int?, mapOnly: Boolean, result: MethodChannel.Result) {
+    private fun start(id: Long, vpn: Boolean, mode: String, family: Int?, mapOnly: Boolean, targetOnly: Boolean, result: MethodChannel.Result) {
         if (closed || active != null || !occupied.compareAndSet(false, true)) {
             reply(result, mapOf("status" to "busy"))
             return
         }
         val run = try {
-            Run(id, vpn, mode, family, mapOnly)
+            Run(id, vpn, mode, family, mapOnly, targetOnly)
         } catch (error: Throwable) {
             occupied.set(false)
             checkRecoverable(error)
@@ -180,7 +181,7 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
         worker.shutdown()
     }
 
-    private inner class Run(val id: Long, val vpn: Boolean, val mode: String, family: Int?, private val mapOnly: Boolean) {
+    private inner class Run(val id: Long, val vpn: Boolean, val mode: String, family: Int?, private val mapOnly: Boolean, private val targetOnly: Boolean) {
         private val familyControl = if (mode == "dual") IpFamilyControl(manager, requireNotNull(family)) else null
         val stop = AtomicReference<String?>(null)
         val current = AtomicReference<Call?>(null)
@@ -262,7 +263,7 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
             registered = true
             guard()
             if (mode != "dual") trace.mark("createClient")
-            if (!mapOnly) client = createClient(bound)
+            if (!mapOnly && !targetOnly) client = createClient(bound)
             guard()
             return if (mode == "dual") measureDual() else measure()
         }
@@ -343,6 +344,13 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
             physical = direct
             guard()
             val vpnNetwork = requireNotNull(network)
+            if (targetOnly) {
+                val evidence = TargetRouteVerification(manager, check.family)
+                    .measure(vpnNetwork, direct, ::guard)
+                    ?: return mapOf("status" to "routeChanged")
+                guard()
+                return result("targetRouteCaptured", mapOf("targetRoute" to evidence))
+            }
             val covered = check.inspect(vpnNetwork, direct, includeMap = mapOnly)
             guard()
             if (mapOnly) {

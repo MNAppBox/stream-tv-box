@@ -12,6 +12,33 @@ internal object RouteCoverageMath {
     private val ZERO = BigInteger.ZERO
     private val ONE = BigInteger.ONE
 
+    data class TargetMatch(val kind: String, val prefix: Int?)
+
+    /** Same longest-prefix rule as aggregate coverage, for one destination. */
+    fun match(prefixes: List<Prefix>, address: ByteArray): TargetMatch {
+        val bits = address.size * 8
+        require(bits == 32 || bits == 128)
+        require(prefixes.size <= MAX_ROUTES)
+        val candidate = BigInteger(1, address)
+        var best = -1
+        var allowed = false
+        for (route in prefixes) {
+            if (route.address.size != address.size) continue
+            require(route.length in 0..bits)
+            if (route.length < best) continue
+            val shift = bits - route.length
+            if (candidate.shiftRight(shift) != BigInteger(1, route.address).shiftRight(shift)) continue
+            if (route.length > best) {
+                best = route.length
+                allowed = route.usable
+            } else {
+                allowed = allowed && route.usable
+            }
+        }
+        return if (best < 0) TargetMatch("unrouted", null)
+            else TargetMatch(if (allowed) "unicast" else "blocked", best)
+    }
+
     fun summarize(bits: Int, prefixes: List<Prefix>, explicitTypes: Boolean): Map<String, Any> {
         require(bits == 32 || bits == 128)
         if (prefixes.size > MAX_ROUTES) return mapOf("status" to "limit")

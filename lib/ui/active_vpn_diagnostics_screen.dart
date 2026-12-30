@@ -114,18 +114,20 @@ class _ActiveVpnDiagnosticsScreenState extends State<ActiveVpnDiagnosticsScreen>
     });
   }
 
-  Future<void> _runDual(int family, {bool mapOnly = false}) async {
+  Future<void> _runDual(int family, {bool mapOnly = false,
+      bool targetOnly = false}) async {
     if (_running || _engine.busy || !_vpn.ready.value ||
         !_vpn.vpnRequested) return;
     setState(() {
       _running = true;
       _cancelling = false;
-      _status = mapOnly ? 'IPv$family · Routenkarte wird erfasst …'
+      _status = targetOnly ? 'IPv$family · Zielroute wird geprüft …'
+          : mapOnly ? 'IPv$family · Routenkarte wird erfasst …'
           : 'IPv$family · Dual-Route-Test läuft …';
     });
     String result;
     try {
-      result = await _engine.runDualRoute(family: family, mapOnly: mapOnly);
+      result = await _engine.runDualRoute(family: family, mapOnly: mapOnly, targetOnly: targetOnly);
     } catch (_) {
       result = 'error';
       await _engine.cancel();
@@ -134,6 +136,7 @@ class _ActiveVpnDiagnosticsScreenState extends State<ActiveVpnDiagnosticsScreen>
     setState(() {
       _running = _cancelling = false;
       final message = switch (result) {
+        'targetRouteCaptured' => 'Zielrouten-Diagnose beendet. JSON kopieren.',
         'routeMapCaptured' => 'Lokale Routenkarte erfasst. JSON kopieren.',
         'distinctEgress' => 'Zwei unterschiedliche Ausgänge beobachtet. '
             'VPN blieb aktiv. Noch keine Freigabe für Wiedergabe.',
@@ -450,7 +453,10 @@ class _ActiveVpnDiagnosticsScreenState extends State<ActiveVpnDiagnosticsScreen>
                 'Keine IP-Adressen im Bericht; keine Änderung der VPN-Regeln. '
                 'Ohne vollständige VPN-Route für die gewählte IP-Familie '
                 'wird keine HTTP-Prüfung gestartet. Die Routenkarte arbeitet '
-                'ohne DNS- oder HTTP-Anfragen.',
+                'ohne DNS- oder HTTP-Anfragen. Die Zielroute verwendet die '
+                'DNS-Auflösung des VPN-Netzes für api.country.is; kein HTTP, '
+                'kein zusätzlicher Direkt-DNS-Aufruf. Der DNS-Anbieter kann '
+                'die Anfrage sehen. Kein Nachweis der tatsächlichen DNS-Route.',
               ),
               ValueListenableBuilder<bool>(
                 valueListenable: _vpn.ready,
@@ -462,6 +468,12 @@ class _ActiveVpnDiagnosticsScreenState extends State<ActiveVpnDiagnosticsScreen>
                         onPressed: !_running && ready && _vpn.vpnRequested
                             ? () => _runDual(family, mapOnly: true) : null,
                         child: Text('IPv$family – Routenkarte (lokal)'),
+                      ),
+                    for (final family in [4, 6])
+                      FilledButton.tonal(
+                        onPressed: !_running && ready && _vpn.vpnRequested
+                            ? () => _runDual(family, targetOnly: true) : null,
+                        child: Text('IPv$family – Zielroute (DNS)'),
                       ),
                     for (final family in [4, 6])
                       FilledButton.tonal(
