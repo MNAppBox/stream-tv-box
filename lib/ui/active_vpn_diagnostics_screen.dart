@@ -115,19 +115,20 @@ class _ActiveVpnDiagnosticsScreenState extends State<ActiveVpnDiagnosticsScreen>
   }
 
   Future<void> _runDual(int family, {bool mapOnly = false,
-      bool targetOnly = false}) async {
+      bool targetOnly = false, bool targeted = false}) async {
     if (_running || _engine.busy || !_vpn.ready.value ||
         !_vpn.vpnRequested) return;
     setState(() {
       _running = true;
       _cancelling = false;
-      _status = targetOnly ? 'IPv$family · Zielroute wird geprüft …'
+      _status = targeted ? 'IPv4 · Zielgebundener Dual-Test läuft …'
+          : targetOnly ? 'IPv$family · Zielroute wird geprüft …'
           : mapOnly ? 'IPv$family · Routenkarte wird erfasst …'
           : 'IPv$family · Dual-Route-Test läuft …';
     });
     String result;
     try {
-      result = await _engine.runDualRoute(family: family, mapOnly: mapOnly, targetOnly: targetOnly);
+      result = await _engine.runDualRoute(family: family, mapOnly: mapOnly, targetOnly: targetOnly, targeted: targeted);
     } catch (_) {
       result = 'error';
       await _engine.cancel();
@@ -136,6 +137,7 @@ class _ActiveVpnDiagnosticsScreenState extends State<ActiveVpnDiagnosticsScreen>
     setState(() {
       _running = _cancelling = false;
       final message = switch (result) {
+        'targetedDualCaptured' => 'Zielgebundener Test beendet. JSON kopieren.',
         'targetRouteCaptured' => 'Zielrouten-Diagnose beendet. JSON kopieren.',
         'routeMapCaptured' => 'Lokale Routenkarte erfasst. JSON kopieren.',
         'distinctEgress' => 'Zwei unterschiedliche Ausgänge beobachtet. '
@@ -475,6 +477,16 @@ class _ActiveVpnDiagnosticsScreenState extends State<ActiveVpnDiagnosticsScreen>
                             ? () => _runDual(family, targetOnly: true) : null,
                         child: Text('IPv$family – Zielroute (DNS)'),
                       ),
+                    const Text(
+                      'Zielgebundener Test: bis zu drei HTTPS-Anfragen an dieselbe '
+                      'IPv4-Zieladresse (VPN, direkt, VPN). Country.is kann Ihre '
+                      'direkte öffentliche IP-Adresse sehen. Keine Änderung der VPN-Regeln.',
+                    ),
+                    FilledButton.tonal(
+                      onPressed: !_running && ready && _vpn.vpnRequested
+                          ? () => _runDual(4, targeted: true) : null,
+                      child: const Text('IPv4 – Zielgebundener Dual-Test (HTTPS)'),
+                    ),
                     for (final family in [4, 6])
                       FilledButton.tonal(
                         onPressed: !_running && ready && _vpn.vpnRequested

@@ -63,10 +63,11 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
                         val family = call.argument<Number>("family")?.toInt()
                         val mapOnly = mode == "routeMap"
                         val targetOnly = mode == "targetRoute"
+                        val targeted = mode == "targetedDual"
                         if (id == null || id <= 0 || vpn == null ||
-                            (mode != "quick" && mode != "stability" && !((mode == "dual" || mapOnly || targetOnly) && vpn && (family == 4 || family == 6)))) {
+                            (mode != "quick" && mode != "stability" && !(((mode == "dual" || mapOnly || targetOnly) && vpn && (family == 4 || family == 6)) || (targeted && vpn && family == 4)))) {
                             reply(result, mapOf("status" to "invalid"))
-                        } else start(id, vpn, if (mapOnly || targetOnly) "dual" else requireNotNull(mode), family, mapOnly, targetOnly, result)
+                        } else start(id, vpn, if (mapOnly || targetOnly || targeted) "dual" else requireNotNull(mode), family, mapOnly, targetOnly, targeted, result)
                     }
                     "cancel" -> {
                         if (active?.id == call.argument<Number>("id")?.toLong()) cancel()
@@ -102,13 +103,13 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
         }
     }
 
-    private fun start(id: Long, vpn: Boolean, mode: String, family: Int?, mapOnly: Boolean, targetOnly: Boolean, result: MethodChannel.Result) {
+    private fun start(id: Long, vpn: Boolean, mode: String, family: Int?, mapOnly: Boolean, targetOnly: Boolean, targeted: Boolean, result: MethodChannel.Result) {
         if (closed || active != null || !occupied.compareAndSet(false, true)) {
             reply(result, mapOf("status" to "busy"))
             return
         }
         val run = try {
-            Run(id, vpn, mode, family, mapOnly, targetOnly)
+            Run(id, vpn, mode, family, mapOnly, targetOnly, targeted)
         } catch (error: Throwable) {
             occupied.set(false)
             checkRecoverable(error)
@@ -181,7 +182,7 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
         worker.shutdown()
     }
 
-    private inner class Run(val id: Long, val vpn: Boolean, val mode: String, family: Int?, private val mapOnly: Boolean, private val targetOnly: Boolean) {
+    private inner class Run(val id: Long, val vpn: Boolean, val mode: String, family: Int?, private val mapOnly: Boolean, private val targetOnly: Boolean, private val targeted: Boolean) {
         private val familyControl = if (mode == "dual") IpFamilyControl(manager, requireNotNull(family)) else null
         val stop = AtomicReference<String?>(null)
         val current = AtomicReference<Call?>(null)
@@ -233,6 +234,45 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
             .followRedirects(false).followSslRedirects(false)
             .build()
 
+        private fun createTargetedClient(bound: Network,
+                target: TargetRouteVerification.PreparedTarget): OkHttpClient {
+            var lastCall: Call? = null
+            return OkHttpClient.Builder()
+                .socketFactory(bound.socketFactory)
+                .dns(object : Dns {
+                    override fun lookup(hostname: String): List<java.net.InetAddress> {
+                        guardTarget(target)
+                        if (hostname != TargetRouteVerification.HOST) throw UnknownHostException("Unexpected host")
+                        return listOf(target.address)
+                    }
+                })
+                .proxy(Proxy.NO_PROXY)
+                .protocols(listOf(Protocol.HTTP_1_1))
+                .connectionPool(ConnectionPool(0, 15, TimeUnit.SECONDS))
+                .connectTimeout(3000, TimeUnit.MILLISECONDS)
+                .readTimeout(3000, TimeUnit.MILLISECONDS)
+                .writeTimeout(3000, TimeUnit.MILLISECONDS)
+                .callTimeout(CALL_MS, TimeUnit.MILLISECONDS)
+                .retryOnConnectionFailure(false)
+                .followRedirects(false).followSslRedirects(false)
+                .addNetworkInterceptor { chain ->
+                    guardTarget(target)
+                    // No second HTTP request for one call, even on a protocol follow-up.
+                    if (lastCall === chain.call()) throw InterruptedIOException("Repeated request")
+                    lastCall = chain.call()
+                    val peer = chain.connection()?.route()?.socketAddress?.address
+                    if (peer != target.address) throw InterruptedIOException("Unexpected peer")
+                    chain.proceed(chain.request())
+                }
+                .build()
+        }
+
+        private fun guardTarget(target: TargetRouteVerification.PreparedTarget) {
+            guard()
+            if (!target.isCurrent()) abort("routeChanged")
+            guard()
+        }
+
         fun abort(reason: String) {
             stop.compareAndSet(null, reason)
             try {
@@ -263,7 +303,7 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
             registered = true
             guard()
             if (mode != "dual") trace.mark("createClient")
-            if (!mapOnly && !targetOnly) client = createClient(bound)
+            if (!mapOnly && !targetOnly && !targeted) client = createClient(bound)
             guard()
             return if (mode == "dual") measureDual() else measure()
         }
@@ -344,6 +384,9 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
             physical = direct
             guard()
             val vpnNetwork = requireNotNull(network)
+            if (targeted) {
+                return measureTargeted(vpnNetwork, direct, timing)
+            }
             if (targetOnly) {
                 val evidence = TargetRouteVerification(manager, check.family)
                     .measure(vpnNetwork, direct, ::guard)
@@ -379,6 +422,59 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
             if (!check.vpnCovered(vpnNetwork)) return result("routeChanged")
             return result(DualRouteEvidence.compare(first, local, last),
                 DualRouteEvidence.details(first, local, last))
+        }
+
+        private fun measureTargeted(vpnNetwork: Network, direct: Network,
+                                    timing: Map<String, Any>): Map<String, Any> {
+            var prepared: TargetRouteVerification.PreparedTarget? = null
+            val preflight = TargetRouteVerification(manager, 4)
+                .measure(vpnNetwork, direct, ::guard) { prepared = it }
+                ?: return mapOf("status" to "routeChanged")
+            guard()
+            val evidence = linkedMapOf<String, Any>("targetRoute" to preflight,
+                "selectedTarget" to (prepared != null))
+            fun finish(status: String) = mapOf<String, Any>(
+                "status" to "targetedDualCaptured", "detailVersion" to 2,
+                "requestedFamily" to 4, "elapsedMs" to (now() - begin),
+                "targetedDual" to (evidence.toMap() + ("status" to status))
+            ) + timing
+            val target = prepared ?: return finish("targetUnavailable")
+            guardTarget(target)
+            client = createTargetedClient(vpnNetwork, target)
+            directClient = createTargetedClient(direct, target)
+            fun run(http: OkHttpClient, stage: String): DualRouteEvidence.Sample? {
+                guardTarget(target)
+                val started = now()
+                val value = routeSample(http)
+                guardTarget(target)
+                evidence[stage + "Ms"] = now() - started
+                if (value != null) evidence[stage + "Family"] =
+                    if (value.address.address.size == 4) 4 else 6
+                return value
+            }
+            val first = run(requireNotNull(client), "vpnBefore")
+                ?: return finish("vpnBeforeFailed")
+            if (first.address.address.size != 4) return finish("familyMismatch")
+            evidence["vpnBeforeVerified"] = first.country == "DE"
+            if (first.country != "DE") return finish("vpnNotVerified")
+            val local = run(requireNotNull(directClient), "direct")
+                ?: return finish("directFailed")
+            if (local.address.address.size != 4) return finish("familyMismatch")
+            val last = run(requireNotNull(client), "vpnAfter")
+                ?: return finish("vpnAfterFailed")
+            if (last.address.address.size != 4) return finish("familyMismatch")
+            guardTarget(target)
+            val changed = first.address != last.address
+            val equalBefore = local.address == first.address
+            val equalAfter = local.address == last.address
+            val verified = last.country == "DE"
+            evidence["vpnAfterVerified"] = verified
+            evidence["vpnEgressChanged"] = changed
+            evidence["directEqualsVpnBefore"] = equalBefore
+            evidence["directEqualsVpnAfter"] = equalAfter
+            evidence["sameTargetObserved"] = true
+            evidence["sameNetworkObserved"] = true
+            return finish(TargetedDualPolicy.comparison(verified, changed, equalBefore, equalAfter))
         }
 
         private fun waitUntil(at: Long) {

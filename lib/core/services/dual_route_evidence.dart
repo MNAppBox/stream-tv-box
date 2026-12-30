@@ -1,5 +1,6 @@
 import 'route_map_evidence.dart';
 import 'target_route_evidence.dart';
+import 'targeted_dual_evidence.dart';
 
 /// Allowlisted manual evidence. Never persists or exposes network addresses.
 class DualRouteEvidence {
@@ -13,6 +14,7 @@ class DualRouteEvidence {
     'distinctEgress',
     'routeMapCaptured',
     'targetRouteCaptured',
+    'targetedDualCaptured',
     'sameEgress',
     'inconclusive',
     'physicalUnavailable',
@@ -40,7 +42,7 @@ class DualRouteEvidence {
   ];
 
   static DualRouteEvidence decode(Object? raw, {int? expectedFamily,
-      bool mapOnly = false, bool targetOnly = false}) {
+      bool mapOnly = false, bool targetOnly = false, bool targeted = false}) {
     const invalid = DualRouteEvidence._('invalid', null, {});
     if (raw is! Map ||
         raw['status'] is! String ||
@@ -53,11 +55,15 @@ class DualRouteEvidence {
         'routeUnavailable', 'routeChanged', 'cancelled', 'deadline',
         'busy', 'error', 'invalid'}.contains(status)) return invalid;
     if (!mapOnly && status == 'routeMapCaptured') return invalid;
-    if (mapOnly && targetOnly) return invalid;
+    if ((mapOnly && targetOnly) || (targeted && (mapOnly || targetOnly))) return invalid;
     if (targetOnly && !{'targetRouteCaptured', 'physicalUnavailable',
         'routeUnavailable', 'routeChanged', 'cancelled', 'deadline',
         'busy', 'error', 'invalid'}.contains(status)) return invalid;
     if (!targetOnly && status == 'targetRouteCaptured') return invalid;
+    if (targeted && !{'targetedDualCaptured', 'physicalUnavailable',
+        'routeUnavailable', 'routeChanged', 'cancelled', 'deadline',
+        'busy', 'error', 'invalid'}.contains(status)) return invalid;
+    if (!targeted && status == 'targetedDualCaptured') return invalid;
     final value = raw['elapsedMs'];
     final elapsed = value is int && value >= 0 && value <= 18000
         ? value : null;
@@ -68,7 +74,7 @@ class DualRouteEvidence {
     // a completed comparison requires the precision schema.
     if (version != 2) {
       if (_complete.contains(status) || status == 'routeMapCaptured' ||
-          status == 'targetRouteCaptured' ||
+          status == 'targetRouteCaptured' || status == 'targetedDualCaptured' ||
           status == 'vpnFamilyRouteUnavailable' ||
           status == 'familyEgressMismatch') return invalid;
       return DualRouteEvidence._(status, elapsed, const {});
@@ -78,6 +84,17 @@ class DualRouteEvidence {
 
     final requested = raw['requestedFamily'];
     if (expectedFamily != null && requested != expectedFamily) return invalid;
+    if (status == 'targetedDualCaptured') {
+      if (requested != 4 || raw.containsKey('targetRoute') || raw.containsKey('routeMap') ||
+          _timingKeys.any(raw.containsKey) || _familyKeys.any(raw.containsKey) ||
+          _flagKeys.any(raw.containsKey) || raw.containsKey('familyFailureStage') ||
+          raw.containsKey('familyFailure') || raw.containsKey('unexpectedEgressFamily')) return invalid;
+      final target = TargetedDualEvidence.decode(raw['targetedDual'], elapsed);
+      if (target == null) return invalid;
+      detail['requestedFamily'] = 4;
+      detail['targetedDual'] = target;
+      return DualRouteEvidence._(status, elapsed, Map.unmodifiable(detail));
+    }
     if (status == 'targetRouteCaptured') {
       if (requested is! int || (requested != 4 && requested != 6) ||
           _timingKeys.any(raw.containsKey) || _familyKeys.any(raw.containsKey) ||

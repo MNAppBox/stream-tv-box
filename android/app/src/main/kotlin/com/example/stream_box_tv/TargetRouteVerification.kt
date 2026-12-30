@@ -15,10 +15,13 @@ internal class TargetRouteVerification(
     private val family: Int
 ) {
     companion object {
-        private const val HOST = "api.country.is"
+        const val HOST = "api.country.is"
         private const val MAX_ANSWERS = 64
         private const val MAX_RESOLVERS = 16
     }
+
+    /** Ephemeral selection, never serialized. */
+    class PreparedTarget(val address: InetAddress, val isCurrent: () -> Boolean)
 
     private fun snapshot(network: Network): LinkProperties? =
         try { manager.getLinkProperties(network) } catch (_: RuntimeException) { null }
@@ -40,7 +43,8 @@ internal class TargetRouteVerification(
     )
 
     /** null means an observed change invalidated the measurement. */
-    fun measure(vpn: Network, direct: Network, guard: () -> Unit): Map<String, Any>? {
+    fun measure(vpn: Network, direct: Network, guard: () -> Unit,
+                onPrepared: ((PreparedTarget) -> Unit)? = null): Map<String, Any>? {
         require(family == 4 || family == 6)
         val evidence = linkedMapOf<String, Any>("dnsAttempted" to false)
         fun result(status: String) = evidence.toMap() + ("status" to status)
@@ -107,7 +111,16 @@ internal class TargetRouteVerification(
         evidence["bothUnicastCount"] = vpnMatches.indices.count {
             vpnMatches[it].kind == "unicast" && directMatches[it].kind == "unicast"
         }
-        // Addresses remain local, are never retained in report, and are not used to connect.
-        return finish("resolved")
+        // The DNS-only mode never provides an address. The separate opt-in HTTPS
+        // mode can receive one eligible address from this exact snapshot.
+        val report = finish("resolved") ?: return null
+        if (onPrepared != null && family == 4) {
+            val index = selected.indices.firstOrNull {
+                vpnMatches[it].kind == "unicast" && directMatches[it].kind == "unicast" &&
+                    TargetedDualPolicy.publicIpv4(selected[it].address)
+            }
+            if (index != null) onPrepared(PreparedTarget(selected[index], ::unchanged))
+        }
+        return report
     }
 }
