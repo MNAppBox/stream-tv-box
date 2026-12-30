@@ -11,6 +11,12 @@ extension _AdaptiveNavigation on _AdaptiveScreenState {
         _reconnect.pending ||
         !_vpn.ready.value)
       return;
+    if (_warmDirect) {
+      // The compatibility backend cannot bind to the physical lane.
+      // Return to the regular direct route; never hand it the warm tunnel.
+      await _fallbackWarm(_id);
+      return;
+    }
     final index = _index;
     final revision = _selectionRevision;
     final tunnel = _vpn.tunnelId;

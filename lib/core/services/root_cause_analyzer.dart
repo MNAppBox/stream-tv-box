@@ -350,7 +350,7 @@ class RootCauseAnalyzer {
         Event.bufferStart,
         Event.playerClosed,
       };
-      if (!playerEvents.contains(r.event)) continue;
+      if (!playerEvents.contains(r.event) || _int(r, Metric.warmPlayback) == 1) continue;
       final key = _player(r);
       if (key == null) {
         ignored++;

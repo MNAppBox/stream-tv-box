@@ -27,6 +27,7 @@ extension _AdaptiveDiagnostics on _AdaptiveScreenState {
   // Route identity is captured before native open. Never attribute a late
   // callback or watchdog to a different or unverified network.
   HealthRoute? get _healthRoute {
+    if (_warmDirect) return null;
     final epoch = _vpn.evidenceRouteEpoch;
     final vpn = _vpn.vpnRequested;
     if (!_vpn.ready.value || _diagTunnel != _vpn.tunnelId ||
@@ -95,7 +96,7 @@ extension _AdaptiveDiagnostics on _AdaptiveScreenState {
   }) {
     if (sample == null) return;
     final dns = sample['httpDnsMs'];
-    if (event == Event.manifestHttp &&
+    if (!_warmDirect && event == Event.manifestHttp &&
         sample['httpResult'] == 1 &&
         (sample['httpStatus'] ?? 0) >= 200 &&
         (sample['httpStatus'] ?? 0) < 300 &&
@@ -135,7 +136,7 @@ extension _AdaptiveDiagnostics on _AdaptiveScreenState {
   }
 
   void _learnEarlyStall(int stallMs) {
-    if (_diagPlaying < 0 || !_vpn.ready.value) return;
+    if (_warmDirect || _diagPlaying < 0 || !_vpn.ready.value) return;
     final playingAge = _attempt.elapsedMilliseconds - _diagPlaying;
     if (_AdaptiveScreenState._channelPlayback.earlyBuffering(
       _vpn.tunnelId,
@@ -173,6 +174,7 @@ extension _AdaptiveDiagnostics on _AdaptiveScreenState {
           Metric.evidenceEngine: 1,
           Metric.evidenceRouteEpoch: _diagEvidenceEpoch,
           Metric.evidenceRouteIntent: _diagEvidenceIntent,
+          if (_warmDirect) Metric.warmPlayback: 1,
         },
         ...data,
       },
@@ -197,7 +199,7 @@ extension _AdaptiveDiagnostics on _AdaptiveScreenState {
     num? n(String key) => data[key] is num ? data[key] as num : null;
     if (manifest) {
       final load = n('manifestLoadMs')?.toInt();
-      if (load != null && load >= 0 && _vpn.ready.value) {
+      if (!_warmDirect && load != null && load >= 0 && _vpn.ready.value) {
         _AdaptiveScreenState._channelPlayback.recordManifest(
           _vpn.tunnelId,
           _channel.url,
@@ -270,7 +272,7 @@ extension _AdaptiveDiagnostics on _AdaptiveScreenState {
       data: {
         Metric.segments: _segments,
         Metric.hlsMbps: _segments > 0 ? _rate : null,
-        Metric.routeMbps: _vpn.mbps,
+        Metric.routeMbps: _warmDirect ? null : _vpn.mbps,
         Metric.bufferMs: (_buffer * 1000).round(),
         Metric.height: _height > 0 ? _height : null,
         Metric.positionMs: n('positionMs'),

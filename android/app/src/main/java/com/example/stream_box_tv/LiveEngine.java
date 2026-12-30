@@ -244,7 +244,8 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         }
         openStage = 0;
         try {
-            if ("open".equals(call.method) || "openBound".equals(call.method)) {
+            if ("open".equals(call.method) || "openBound".equals(call.method)
+                    || "openWarmDirect".equals(call.method)) {
                 openStage = 1;
                 if (releaseFailed) {
                     result.error("PLAYER", "Player nicht verfügbar", 1200);
@@ -260,11 +261,16 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
                 boolean resilient = Boolean.TRUE.equals(call.argument("resilient"));
                 // The distinct method prevents an older engine from silently
                 // opening an unbound stream for an opted-in Flutter caller.
-                boolean bound = "openBound".equals(call.method)
+                boolean warmDirect = "openWarmDirect".equals(call.method);
+                boolean bound = warmDirect || "openBound".equals(call.method)
                         || Boolean.TRUE.equals(call.argument("boundPlayback"));
                 Boolean expectedVpn = call.argument("expectedVpn");
+                if (warmDirect && !Boolean.FALSE.equals(expectedVpn)) {
+                    result.error("BOUND_ROUTE", "Netzwerkpfad nicht verfügbar", null);
+                    return;
+                }
                 boolean validBinding = bound && expectedVpn != null
-                        && playbackBinding != null && playbackBinding.matches(expectedVpn);
+                        && playbackBinding != null && playbackBinding.matches(expectedVpn, warmDirect);
                 boolean replaceClient = PlaybackRouteLease.replaceClient(
                         tunnel, network.longValue(), bound, playbackBinding != null, validBinding);
                 if (!parked || replaceClient
@@ -278,7 +284,9 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
                 }
                 boolean retained = bound && playbackBinding != null && client != null;
                 if (bound && playbackBinding == null && expectedVpn != null) {
-                    playbackBinding = BoundPlaybackNetwork.capture(activity, expectedVpn);
+                    playbackBinding = warmDirect
+                            ? BoundPlaybackNetwork.captureWarmDirect(activity)
+                            : BoundPlaybackNetwork.capture(activity, expectedVpn);
                 }
                 if (bound && (playbackBinding == null || !playbackBinding.current())) {
                     clearPool();
@@ -287,7 +295,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
                 }
                 resetNeighborWarm();
                 List<?> origins = call.argument("neighborOrigins");
-                if (origins != null) {
+                if (!warmDirect && origins != null) {
                     for (Object origin : origins) {
                         if (neighborOrigins.size() >= 2) break;
                         if (origin instanceof String && !neighborOrigins.contains(origin)) {

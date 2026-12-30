@@ -144,6 +144,7 @@ class VpnEvidence {
     Metric.evidenceRouteIntent,
     Metric.evidenceEngine,
     Metric.evidenceDiagnostic,
+    Metric.warmPlayback,
   };
 
   static final _sessionPattern = RegExp(r'^[0-9a-f]{24}$');
@@ -158,6 +159,7 @@ class VpnEvidence {
         return value is int && value > 0 && value <= 65535;
       case Metric.dnsServerCount:
         return value is int && value <= 64;
+      case Metric.warmPlayback:
       case Metric.evidenceDiagnostic:
       case Metric.evidenceRouteIntent:
       case Metric.vpnTransport:
@@ -201,6 +203,7 @@ class VpnEvidence {
       Metric.evidenceEngine,
       Metric.evidenceRouteEpoch,
       Metric.evidenceRouteIntent,
+      Metric.warmPlayback,
     };
     return VpnEvidence._(
       session,

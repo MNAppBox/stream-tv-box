@@ -10,6 +10,7 @@ internal object DualRouteEvidence {
     class Sample(val address: InetAddress, val country: String)
 
     // Ambiguous physical networks are deliberately not selected.
+    @JvmStatic
     @Suppress("DEPRECATION")
     fun physical(manager: ConnectivityManager): Network? = try {
         manager.allNetworks.filter { network ->

@@ -45,6 +45,12 @@ public final class PlaybackRouteLeaseTest {
         expect(PlaybackRouteLease.replaceClient(1, 1, true, true, true), false);
         expect(PlaybackRouteLease.replaceClient(1, 1, true, true, false), true);
         expect(PlaybackRouteLease.replaceClient(1, 2, true, true, true), true);
+        expect(PlaybackRouteLease.sameLane(false, false, true, true), true);
+        expect(PlaybackRouteLease.sameLane(false, false, true, false), false);
+        expect(PlaybackRouteLease.sameLane(false, false, false, true), false);
+        expect(PlaybackRouteLease.sameLane(true, false, false, true), false);
+        expect(PlaybackRouteLease.sameLane(true, true, true, true), false);
+        expect(PlaybackRouteLease.sameLane(true, true, false, false), true);
         System.out.println("PASS: " + assertions + " route lease assertions");
     }
 }

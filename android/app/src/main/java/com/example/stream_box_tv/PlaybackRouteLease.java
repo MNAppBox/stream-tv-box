@@ -28,6 +28,12 @@ final class PlaybackRouteLease<T> {
                 || (requestedBound && !validLease);
     }
 
+    static boolean sameLane(boolean requestedVpn, boolean capturedVpn,
+                            boolean requestedWarm, boolean capturedWarm) {
+        return requestedVpn == capturedVpn && requestedWarm == capturedWarm
+                && !(requestedVpn && requestedWarm);
+    }
+
     synchronized boolean isRevoked() { return revoked; }
 
     synchronized void revoke() { revoked = true; }

@@ -69,6 +69,7 @@ enum Event {
   supplementalMerge,
   boundPlayback,
   routeHealth,
+  warmRoute,
 }
 
 enum Tag {
@@ -254,6 +255,8 @@ enum Metric {
   routeHealthSource,
   routeHealthTransportHosts,
   routeHealthHeaderHosts,
+  warmPlayback,
+  warmRouteOutcome,
 }
 
 enum AppErrorKind {
@@ -356,6 +359,7 @@ class DiagnosticLog {
   int _criticalChars = 0, _criticalDropped = 0;
   final _counts = <Event, int>{};
   final _sourceRefreshCounts = <int, int>{};
+  final _warmRouteCounts = <int, int>{};
   final _routeHealthCounts = <(Tag, int), int>{};
   final _routeHealthPeaks = <Tag, ({int transport, int header})>{};
   final _starts = <Event, List<int>>{};
@@ -500,6 +504,12 @@ class DiagnosticLog {
       );
     }
     _counts.update(event, (n) => n + 1, ifAbsent: () => 1);
+    if (event == Event.warmRoute) {
+      final result = values[Metric.warmRouteOutcome];
+      if (result is int && result >= 1 && result <= 4) {
+        _warmRouteCounts.update(result, (n) => n + 1, ifAbsent: () => 1);
+      }
+    }
     if (event == Event.routeHealth && (tag == Tag.vpn || tag == Tag.direct)) {
       final kind = values[Metric.routeHealthKind];
       final transport = values[Metric.routeHealthTransportHosts];
@@ -543,6 +553,7 @@ class DiagnosticLog {
         (event == Event.routeHealth &&
             (values[Metric.routeHealthKind] == 3 ||
                 values[Metric.routeHealthKind] == 4)) ||
+        event == Event.warmRoute ||
         event == Event.playerIssue ||
         event == Event.appError ||
         event == Event.vpnFailure ||
@@ -657,6 +668,11 @@ class DiagnosticLog {
         '3 Netzwerkpfad nicht verfügbar/ungültig, 4 nativer Playerstart fehlgeschlagen, '
         '5 ungebundener Client (nativer Standardpfad). '
         'Kein Nachweis eines bestimmten Internet-Ausgangs.',
+    'Schlafmodus-Pilot: ${List.generate(4, (i) => "${i + 1}=${_warmRouteCounts[i + 1] ?? 0}").join(", ")}',
+    'Schlafmodus-Pilot: warmPlayback=1 physischer Direktpfad angefordert bei aktivem VPN; '
+        'warmRouteOutcome=1 Versuch, 2 Bild + laufender Player, 3 Rückfall angefordert, '
+        '4 VPN-Bereitschaft verloren. VPN-Intent bezeichnet weiterhin den Tunnel; '
+        'kein Nachweis des Internet-Ausgangs. Keine Trainingsdaten für VPN-Qualität oder Routenlernen.',
     'VPN-Routenlernen: vpnGeoBackoffMs=temporäre Präferenz nach unklarer Netzwerk-Länderprüfung; vpnGeoBackoffActive=1 bisher erster Kandidat temporär zurückgestellt, anderer Kandidat gewählt. vpnDnsPressureCount=Manifest-DNS-Samples ab 1500 ms des ursprünglichen Kandidaten. Keine Sperre, kein Nachweis einer defekten Route.',
     _healthSummary(Tag.direct),
     _healthSummary(Tag.vpn),

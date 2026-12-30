@@ -35,7 +35,11 @@ extension _AdaptiveEvents on _AdaptiveScreenState {
     _diagTransport(data);
     final problem = data['error'] as String;
     if (problem == 'Gebundener Netzwerkpfad') {
-      _haltBoundPlayback(id, 3);
+      if (_warmDirect) {
+        await _fallbackWarm(id);
+      } else {
+        _haltBoundPlayback(id, 3);
+      }
       return;
     }
     if (problem.isNotEmpty) {
@@ -50,19 +54,19 @@ extension _AdaptiveEvents on _AdaptiveScreenState {
     final newManifest = _manifest < 0 && (data['manifest'] as int? ?? -1) >= 0;
     final newMedia = _media < 0 && (data['media'] as int? ?? -1) >= 0;
     final redraw = first || _waiting != waiting || _ratio != ratio;
-    if (newManifest || newMedia) {
+    if (!_warmDirect && (newManifest || newMedia)) {
       _AdaptiveScreenState._sourceRecovery.clear(_channel.url);
     }
     if (first) {
       _resetComparisonBudget(outcome: 3);
       _frame = true;
       _runtime.started();
-      _AdaptiveScreenState._sourceRecovery.clear(_channel.url);
+      if (!_warmDirect) _AdaptiveScreenState._sourceRecovery.clear(_channel.url);
       final nativeFrame = data['frameMs'] as int? ?? -1;
       _sourceStart.stop();
       final refreshed = _pendingRefresh;
       _pendingRefresh = null;
-      if (refreshed != null &&
+      if (!_warmDirect && refreshed != null &&
           _vpn.ready.value &&
           refreshed.tunnel == _vpn.tunnelId &&
           refreshed.revision == _selectionRevision &&
@@ -72,7 +76,7 @@ extension _AdaptiveEvents on _AdaptiveScreenState {
           _AdaptiveScreenState._age.elapsedMilliseconds,
         );
       }
-      if (_vpn.ready.value &&
+      if (!_warmDirect && _vpn.ready.value &&
           !_changed &&
           !_runtime.retried &&
           nativeFrame >= 0) {
@@ -85,15 +89,17 @@ extension _AdaptiveEvents on _AdaptiveScreenState {
           recovered: _sources.used || _learnedSource,
         );
       }
-      _AdaptiveScreenState._routeRecovery.clear();
-      _vpn.playbackStarted();
-      _probe.remember(
-        _vpn.tunnelId,
-        _channel.url,
-        _AdaptiveScreenState._age.elapsedMilliseconds,
-      );
+      if (!_warmDirect) {
+        _AdaptiveScreenState._routeRecovery.clear();
+        _vpn.playbackStarted();
+        _probe.remember(
+          _vpn.tunnelId,
+          _channel.url,
+          _AdaptiveScreenState._age.elapsedMilliseconds,
+        );
+      }
       _start.stop();
-      if (_vpn.ready.value &&
+      if (!_warmDirect && _vpn.ready.value &&
           !_changed &&
           !_retry.used &&
           !_probe.active &&
@@ -145,8 +151,15 @@ extension _AdaptiveEvents on _AdaptiveScreenState {
         !_waiting &&
         !_paused) {
       _smartStarted = true;
-      unawaited(_vpn.noteDirect(_channel.url, started: true));
-      _smart.started(_smartSelection, _channel.url, _diagTunnel);
+      if (_warmDirect) {
+        _diag(Event.warmRoute, tag: Tag.direct, data: {
+          Metric.warmRouteOutcome: 2,
+          Metric.totalMs: _attempt.elapsedMilliseconds,
+        });
+      } else {
+        unawaited(_vpn.noteDirect(_channel.url, started: true));
+        _smart.started(_smartSelection, _channel.url, _diagTunnel);
+      }
     }
     final observed = _playback.observe(
       _clock.elapsedMilliseconds,
@@ -155,7 +168,7 @@ extension _AdaptiveEvents on _AdaptiveScreenState {
       _buffer,
       playing: _frame && !_waiting && !_paused && data['playing'] == true,
     );
-    if (observed != null && _vpn.ready.value) {
+    if (!_warmDirect && observed != null && _vpn.ready.value) {
       _vpn.recordPlayback(observed);
       _AdaptiveScreenState._channelPlayback.stable(
         _vpn.tunnelId,

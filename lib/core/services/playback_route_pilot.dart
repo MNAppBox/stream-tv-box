@@ -6,4 +6,8 @@ class PlaybackRoutePilot {
   PlaybackRoutePilot._();
 
   static final enabled = ValueNotifier<bool>(false);
+
+  // Separate explicit consent. Native warm direct always requires binding,
+  // even when the ordinary default-network pilot is disabled.
+  static final warmDirect = ValueNotifier<bool>(false);
 }

@@ -29,6 +29,19 @@ class SettingsScreen extends StatelessWidget {
             onChanged: (value) => PlaybackRoutePilot.enabled.value = value,
           ),
         ),
+        ValueListenableBuilder<bool>(
+          valueListenable: PlaybackRoutePilot.warmDirect,
+          builder: (context, enabled, _) => SwitchListTile(
+            title: const Text('VPN Schlafmodus (experimentell)'),
+            subtitle: const Text(
+              'Automatisch · bekannte Direkt-Sender über gebundenes '
+              'physisches Netz, VPN bleibt verbunden. Bei Problemen zurück '
+              'zum bisherigen Modus. Nur bis App-Neustart.',
+            ),
+            value: enabled,
+            onChanged: (value) => PlaybackRoutePilot.warmDirect.value = value,
+          ),
+        ),
         ListTile(
           leading: const Icon(Icons.vpn_lock),
           title: const Text('WireGuard VPN'),

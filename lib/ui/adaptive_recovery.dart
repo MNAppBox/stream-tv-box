@@ -3,6 +3,15 @@ part of 'adaptive_screen.dart';
 extension _AdaptiveRecovery on _AdaptiveScreenState {
   Future<void> _recover(int id, String problem) async {
     if (!_current(id) || _moving || _background) return;
+    if (_warmDirect) {
+      if ((_paused && problem.isNotEmpty) || _warmSession.shouldFallback(
+        paused: _paused,
+        frame: _frame,
+        waitingMs: _stall.elapsedMilliseconds,
+        problem: problem,
+      )) await _fallbackWarm(id);
+      return;
+    }
     if (!_recoveryGate.enter(id)) return;
     try {
       await _recoverOwned(id, problem);

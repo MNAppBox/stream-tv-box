@@ -10,6 +10,7 @@ import '../core/services/live_health.dart';
 import '../core/services/neighbor_origins.dart';
 import '../core/services/playback_recovery.dart';
 import '../core/services/playback_route_pilot.dart';
+import '../core/services/warm_direct_session.dart';
 import '../core/services/request_guard.dart';
 import '../core/services/manifest_attempt.dart';
 import '../core/services/route_health_monitor.dart';
@@ -37,6 +38,7 @@ part 'adaptive_connection.dart';
 part 'adaptive_diagnostics.dart';
 part 'adaptive_smart.dart';
 part 'adaptive_comparison.dart';
+part 'adaptive_warm_direct.dart';
 
 class AdaptiveScreen extends StatefulWidget {
   const AdaptiveScreen({
@@ -90,6 +92,9 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   final _vpn = VpnService.instance;
   final _smart = SmartVpn.instance;
   late SmartSelection _smartSelection;
+  final _warmSession = WarmDirectSession();
+  int _warmAttempt = 0;
+  bool get _warmDirect => _id != 0 && _warmAttempt == _id;
   final _vpnFocus = FocusNode();
   final _autoFocus = FocusNode();
   final _playerFocus = FocusNode();
@@ -257,7 +262,8 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       await _expireComparison(_smartSelection);
       return;
     }
-    if (_smart.desired(_smartSelection) != _vpn.vpnRequested) {
+    final warm = _canWarmDirect;
+    if (!warm && _smart.desired(_smartSelection) != _vpn.vpnRequested) {
       await _switchSmart();
       return;
     }
@@ -268,7 +274,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     if (!resume) {
       _sources.reset();
       _pendingRefresh = null;
-      _alternateSource = _refreshedSources.choose(
+      _alternateSource = warm ? null : _refreshedSources.choose(
         _vpn.tunnelId, _primary, _age.elapsedMilliseconds,
       ) ?? _sourceHistory.choose(
         _vpn.tunnelId,
@@ -280,6 +286,12 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       _changed = false;
       _retry.reset();
       _runtime.reset();
+    }
+    if (warm) {
+      // Only the exact previously confirmed primary URL is admitted.
+      _alternateSource = null;
+      _learnedSource = false;
+      _pendingRefresh = null;
     }
     if (resume &&
         _learnedSource &&
@@ -296,11 +308,11 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     }
     final now = _age.elapsedMilliseconds;
     final tunnel = _vpn.tunnelId;
-    if (!resume || _probeTunnel != tunnel) {
+    if (!warm && (!resume || _probeTunnel != tunnel)) {
       _probeTunnel = tunnel;
       _probe.select(tunnel, _channel.url, now);
     }
-    final mode = _alternate.read(tunnel, _channel.url, now);
+    final mode = warm ? null : _alternate.read(tunnel, _channel.url, now);
     if (mode != null) {
       await _compatibility(remember: mode, reason: 1);
       return;
@@ -311,6 +323,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     }
     final stopped = _stop(keepParked: true);
     final id = _id = ++_next;
+    _warmAttempt = warm ? id : 0;
     if (!_start.isRunning || _frame) {
       _start
         ..reset()
@@ -331,8 +344,8 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       _rate = _buffer = 0;
       _ratio = 16 / 9;
     });
-    final boundPlayback = PlaybackRoutePilot.enabled.value;
-    final openMethod = boundPlayback ? 'openBound' : 'open';
+    final boundPlayback = warm || PlaybackRoutePilot.enabled.value;
+    final openMethod = warm ? 'openWarmDirect' : boundPlayback ? 'openBound' : 'open';
     _smartStarted = false;
     _diagReset();
     _diag(
@@ -343,6 +356,9 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
         Metric.boundPlaybackRequested: boundPlayback ? 1 : 0,
       },
     );
+    if (warm) {
+      _diag(Event.warmRoute, tag: Tag.direct, data: {Metric.warmRouteOutcome: 1});
+    }
     try {
       await stopped;
       if (!_current(id) || _background || !_vpn.ready.value) return;
@@ -359,7 +375,8 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     }
     if (!_current(id) || _background || !_vpn.ready.value ||
         _vpn.tunnelId != tunnel ||
-        _smart.desired(_smartSelection) != _vpn.vpnRequested) {
+        !_routeMatches(warm)) {
+      if (_current(id) && warm && _vpn.ready.value) await _fallbackWarm(id);
       return;
     }
     _deadline = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -371,15 +388,15 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       _attempt
         ..reset()
         ..start();
-      final normal = LiveHealth.initialEstimate(_vpn.recentHls);
+      final normal = LiveHealth.initialEstimate(warm ? null : _vpn.recentHls);
       final age = _age.elapsedMilliseconds;
-      final plan = _channelPlayback.plan(
+      final plan = warm ? (seed: normal, resilient: false) : _channelPlayback.plan(
         _vpn.tunnelId,
         _channel.url,
         age,
         normal,
       );
-      final seed = _history.seed(_keyId, age, plan.seed, tunnel: _vpn.tunnelId);
+      final seed = warm ? normal : _history.seed(_keyId, age, plan.seed, tunnel: _vpn.tunnelId);
       final initial = _runtime.estimate(seed);
       _resilient = plan.resilient;
       _diag(
@@ -387,7 +404,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
         tag: Tag.native,
         data: {
           Metric.initialKbps: initial / 1000,
-          Metric.routeMbps: _vpn.mbps,
+          Metric.routeMbps: warm ? null : _vpn.mbps,
           Metric.resilient: _resilient ? 1 : 0,
         },
       );
@@ -396,18 +413,18 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       final arguments = <String, Object?>{
         'id': id,
         'url': _channel.url,
-        'neighborOrigins': neighborOrigins(
+        'neighborOrigins': warm ? <String>[] : neighborOrigins(
           widget.channels.map((channel) => channel.url).toList(),
           _index,
           _channel.url,
         ),
-        'inspectTracks': _probe.active,
+        'inspectTracks': !warm && _probe.active,
         'tunnel': _vpn.tunnelId,
         'initial': initial,
         'resilient': _resilient,
         'freshEstimate': initial < normal || _runtime.retried,
         'boundPlayback': boundPlayback,
-        'expectedVpn': _vpn.vpnRequested,
+        'expectedVpn': !warm && _vpn.vpnRequested,
       };
       int? texture;
       try {
@@ -443,6 +460,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
           if (encoded != null) Metric.nativeOpenStage: (encoded - 1000) ~/ 100,
           if (encoded != null) Metric.nativeOpenType: (encoded ~/ 10) % 10,
         });
+        if (warm) rethrow;
         // Retry only an invalid native state, once, on the same verified route.
         if ((kind != 1 && kind != 4) || _background || !_vpn.ready.value ||
             _vpn.tunnelId != tunnel) rethrow;
@@ -462,7 +480,9 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       if (texture == null) {
         _diag(Event.playerIssue, tag: Tag.native,
             data: {Metric.nativeOpenFault: 7});
-        if (boundPlayback) {
+        if (warm) {
+          await _fallbackWarm(id);
+        } else if (boundPlayback) {
           _haltBoundPlayback(id, 4);
         } else {
           await _compatibility();
@@ -472,14 +492,18 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       }
     } on PlatformException catch (error) {
       if (!_current(id)) return;
-      if (boundPlayback) {
+      if (warm) {
+        await _fallbackWarm(id);
+      } else if (boundPlayback) {
         _haltBoundPlayback(id, error.code == 'BOUND_ROUTE' ? 3 : 4);
       } else {
         await _compatibility(reason: 3);
       }
     } catch (_) {
       if (!_current(id)) return;
-      if (boundPlayback) {
+      if (warm) {
+        await _fallbackWarm(id);
+      } else if (boundPlayback) {
         _haltBoundPlayback(id, 4);
       } else {
         await _compatibility(reason: 3);

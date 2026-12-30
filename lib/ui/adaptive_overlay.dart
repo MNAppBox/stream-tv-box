@@ -73,6 +73,11 @@ extension _AdaptiveOverlay on _AdaptiveScreenState {
                 (Icons.list, 'Senderliste', _openList),
               ],
             ),
+            if (_warmDirect)
+              const Text(
+                'Direktpfad angefordert · VPN bleibt verbunden',
+                style: TextStyle(color: Colors.white),
+              ),
             VpnSwitch(
               onToggle: _toggleSmart,
               focusNode: _vpnFocus,
