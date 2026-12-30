@@ -1,3 +1,5 @@
+import 'route_map_evidence.dart';
+
 /// Allowlisted manual evidence. Never persists or exposes network addresses.
 class DualRouteEvidence {
   const DualRouteEvidence._(this.status, this.elapsedMs, this.details);
@@ -8,6 +10,7 @@ class DualRouteEvidence {
 
   static const _statuses = {
     'distinctEgress',
+    'routeMapCaptured',
     'sameEgress',
     'inconclusive',
     'physicalUnavailable',
@@ -34,7 +37,8 @@ class DualRouteEvidence {
     'vpnCountryVerified', 'sameNetworkObserved',
   ];
 
-  static DualRouteEvidence decode(Object? raw, {int? expectedFamily}) {
+  static DualRouteEvidence decode(Object? raw, {int? expectedFamily,
+      bool mapOnly = false}) {
     const invalid = DualRouteEvidence._('invalid', null, {});
     if (raw is! Map ||
         raw['status'] is! String ||
@@ -42,6 +46,11 @@ class DualRouteEvidence {
       return invalid;
     }
     final status = raw['status'] as String;
+    // A local capture must never be accepted as proof of separate egress.
+    if (mapOnly && !{'routeMapCaptured', 'physicalUnavailable',
+        'routeUnavailable', 'routeChanged', 'cancelled', 'deadline',
+        'busy', 'error', 'invalid'}.contains(status)) return invalid;
+    if (!mapOnly && status == 'routeMapCaptured') return invalid;
     final value = raw['elapsedMs'];
     final elapsed = value is int && value >= 0 && value <= 18000
         ? value : null;
@@ -51,7 +60,8 @@ class DualRouteEvidence {
     // Older, incomplete native results may be shown as non-positive;
     // a completed comparison requires the precision schema.
     if (version != 2) {
-      if (_complete.contains(status) || status == 'vpnFamilyRouteUnavailable' ||
+      if (_complete.contains(status) || status == 'routeMapCaptured' ||
+          status == 'vpnFamilyRouteUnavailable' ||
           status == 'familyEgressMismatch') return invalid;
       return DualRouteEvidence._(status, elapsed, const {});
     }
@@ -107,6 +117,16 @@ class DualRouteEvidence {
       if (_complete.contains(status) && !full.contains(vpnCoverage)) return invalid;
     } else if (status == 'vpnFamilyRouteUnavailable' || status == 'familyEgressMismatch') {
       return invalid;
+    }
+
+    if (status == 'routeMapCaptured') {
+      if (requested is! int || _timingKeys.any(raw.containsKey) ||
+          _familyKeys.any(raw.containsKey) || _flagKeys.any(raw.containsKey)) {
+        return invalid;
+      }
+      final routeMap = RouteMapEvidence.decode(raw['routeMap'], requested);
+      if (routeMap == null) return invalid;
+      detail['routeMap'] = routeMap;
     }
 
     var total = 0;

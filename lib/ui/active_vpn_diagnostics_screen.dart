@@ -114,17 +114,18 @@ class _ActiveVpnDiagnosticsScreenState extends State<ActiveVpnDiagnosticsScreen>
     });
   }
 
-  Future<void> _runDual(int family) async {
+  Future<void> _runDual(int family, {bool mapOnly = false}) async {
     if (_running || _engine.busy || !_vpn.ready.value ||
         !_vpn.vpnRequested) return;
     setState(() {
       _running = true;
       _cancelling = false;
-      _status = 'IPv$family · Dual-Route-Test läuft …';
+      _status = mapOnly ? 'IPv$family · Routenkarte wird erfasst …'
+          : 'IPv$family · Dual-Route-Test läuft …';
     });
     String result;
     try {
-      result = await _engine.runDualRoute(family: family);
+      result = await _engine.runDualRoute(family: family, mapOnly: mapOnly);
     } catch (_) {
       result = 'error';
       await _engine.cancel();
@@ -133,6 +134,7 @@ class _ActiveVpnDiagnosticsScreenState extends State<ActiveVpnDiagnosticsScreen>
     setState(() {
       _running = _cancelling = false;
       final message = switch (result) {
+        'routeMapCaptured' => 'Lokale Routenkarte erfasst. JSON kopieren.',
         'distinctEgress' => 'Zwei unterschiedliche Ausgänge beobachtet. '
             'VPN blieb aktiv. Noch keine Freigabe für Wiedergabe.',
         'sameEgress' => 'Gleicher öffentlicher Ausgang. Trennung nicht belegt.',
@@ -447,13 +449,20 @@ class _ActiveVpnDiagnosticsScreenState extends State<ActiveVpnDiagnosticsScreen>
                 'IP-Adresse kann für den Anbieter sichtbar sein. '
                 'Keine IP-Adressen im Bericht; keine Änderung der VPN-Regeln. '
                 'Ohne vollständige VPN-Route für die gewählte IP-Familie '
-                'wird keine HTTP-Prüfung gestartet.',
+                'wird keine HTTP-Prüfung gestartet. Die Routenkarte arbeitet '
+                'ohne DNS- oder HTTP-Anfragen.',
               ),
               ValueListenableBuilder<bool>(
                 valueListenable: _vpn.ready,
                 builder: (_, ready, __) => Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    for (final family in [4, 6])
+                      FilledButton.tonal(
+                        onPressed: !_running && ready && _vpn.vpnRequested
+                            ? () => _runDual(family, mapOnly: true) : null,
+                        child: Text('IPv$family – Routenkarte (lokal)'),
+                      ),
                     for (final family in [4, 6])
                       FilledButton.tonal(
                         onPressed: !_running && ready && _vpn.vpnRequested

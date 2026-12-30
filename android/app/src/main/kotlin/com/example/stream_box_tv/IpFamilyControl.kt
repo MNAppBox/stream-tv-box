@@ -11,6 +11,8 @@ import java.net.UnknownHostException
 internal class IpFamilyControl(private val manager: ConnectivityManager, val family: Int) {
     private val values = linkedMapOf<String, Any>("requestedFamily" to family)
     private var dnsIssue: String? = null
+    var mapSnapshotStable = false
+        private set
 
     init { require(family == 4 || family == 6) }
 
@@ -40,9 +42,31 @@ internal class IpFamilyControl(private val manager: ConnectivityManager, val fam
 
     private fun full(value: String) = value == "default" || value == "splitDefault"
 
-    fun inspect(vpn: Network, direct: Network): Boolean {
-        values["vpnRouteCoverage"] = coverage(vpn)
-        values["directRouteCoverage"] = coverage(direct)
+    private fun snapshot(network: Network): List<RouteInfo>? =
+        try { routes(network) } catch (_: RuntimeException) { null }
+
+    private fun map(routes: List<RouteInfo>?): Map<String, Any> {
+        if (routes == null) return mapOf("status" to "unknown")
+        if (routes.size > RouteCoverageMath.MAX_ROUTES) return mapOf("status" to "limit")
+        return try {
+            RouteCoverageMath.summarize(if (family == 4) 32 else 128,
+                routes.map { RouteCoverageMath.Prefix(it.destination.address.address,
+                    it.destination.prefixLength, unicast(it)) },
+                Build.VERSION.SDK_INT >= 33)
+        } catch (_: RuntimeException) { mapOf("status" to "unknown") }
+    }
+
+    fun inspect(vpn: Network, direct: Network, includeMap: Boolean = false): Boolean {
+        val vpnRoutes = snapshot(vpn)
+        val directRoutes = snapshot(direct)
+        values["vpnRouteCoverage"] = coverage(vpnRoutes)
+        values["directRouteCoverage"] = coverage(directRoutes)
+        if (includeMap) {
+            values["routeMap"] = mapOf("vpn" to map(vpnRoutes), "direct" to map(directRoutes),
+                "targetCoverage" to "notResolved")
+            // A second observation detects visible changes during calculation.
+            mapSnapshotStable = snapshot(vpn) == vpnRoutes && snapshot(direct) == directRoutes
+        }
         return full(values["vpnRouteCoverage"] as String)
     }
 
