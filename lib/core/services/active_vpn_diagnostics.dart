@@ -33,6 +33,7 @@ class ActiveVpnDiagnostics {
   final _targetRoutes = <int, Map<String, Object?>>{};
   Map<String, Object?>? _targetedDual;
   Map<String, Object?>? _concurrentDual;
+  Map<String, Object?>? _sleepWake;
   bool _discovering = false, _discoveryCancelled = false;
   final _discoveryHistory = <Map<String, Object>>[];
 
@@ -59,6 +60,7 @@ class ActiveVpnDiagnostics {
     'targetRouteTests': _targetRoutes.values.toList(),
     if (_targetedDual != null) 'targetedDualTest': _targetedDual,
     if (_concurrentDual != null) 'concurrentDualTest': _concurrentDual,
+    if (_sleepWake != null) 'sleepWakeTest': _sleepWake,
     if (_lastDual != null) 'dualRouteTest': {
       ..._lastDual!.toJson(),
       'requestedFamily': _lastDualFamily,
@@ -136,7 +138,8 @@ class ActiveVpnDiagnostics {
   /// An explicit user request, sharing the existing test ownership and
   /// cancellation. Never changes the requested VPN mode or trains SmartVpn.
   Future<String> runDualRoute({int family = 4, bool mapOnly = false,
-      bool targetOnly = false, bool targeted = false, bool concurrent = false}) async {
+      bool targetOnly = false, bool targeted = false, bool concurrent = false, bool sleepWake = false}) async {
+    if (sleepWake && (mapOnly || targetOnly || targeted || concurrent || family != 4)) return 'invalid';
     if (concurrent && (mapOnly || targetOnly || targeted || family != 4)) return 'invalid';
     if ((mapOnly && targetOnly) || (targeted && (mapOnly || targetOnly || family != 4))) return 'invalid';
     if (family != 4 && family != 6) return 'invalid';
@@ -147,7 +150,9 @@ class ActiveVpnDiagnostics {
     final route = _route(true);
     _active = id;
     _cancelled = false;
-    if (concurrent) {
+    if (sleepWake) {
+      _sleepWake = null;
+    } else if (concurrent) {
       _concurrentDual = null;
     } else if (targeted) {
       _targetedDual = null;
@@ -169,7 +174,7 @@ class ActiveVpnDiagnostics {
 
     String finish(Object? raw) {
       final result = DualRouteEvidence.decode(raw, expectedFamily: family,
-          mapOnly: mapOnly, targetOnly: targetOnly, targeted: targeted, concurrent: concurrent);
+          mapOnly: mapOnly, targetOnly: targetOnly, targeted: targeted, concurrent: concurrent, sleepWake: sleepWake);
       final at = now;
       final record = <String, Object?>{
         ...result.toJson(),
@@ -177,7 +182,9 @@ class ActiveVpnDiagnostics {
         'route': route,
         'atMs': at,
       };
-      if (concurrent) {
+      if (sleepWake) {
+        _sleepWake = record;
+      } else if (concurrent) {
         _concurrentDual = record;
       } else if (targeted) {
         _targetedDual = record;
@@ -210,9 +217,9 @@ class ActiveVpnDiagnostics {
       final raw = await _channel.invokeMapMethod<String, Object?>('run', {
         'id': id,
         'vpn': true,
-        'mode': concurrent ? 'concurrentDual' : targeted ? 'targetedDual' : targetOnly ? 'targetRoute' : mapOnly ? 'routeMap' : 'dual',
+        'mode': sleepWake ? 'sleepWake' : concurrent ? 'concurrentDual' : targeted ? 'targetedDual' : targetOnly ? 'targetRoute' : mapOnly ? 'routeMap' : 'dual',
         'family': family,
-      }).timeout(const Duration(seconds: 22));
+      }).timeout(Duration(seconds: sleepWake ? 51 : 22));
       if (!stillCurrent()) return finish({'status': 'routeChanged'});
       if (_cancelled) return finish({'status': 'cancelled'});
       return finish(raw);

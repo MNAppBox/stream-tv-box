@@ -66,10 +66,11 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
                         val targetOnly = mode == "targetRoute"
                         val targeted = mode == "targetedDual"
                         val concurrent = mode == "concurrentDual"
+                        val sleepWake = mode == "sleepWake"
                         if (id == null || id <= 0 || vpn == null ||
-                            (mode != "quick" && mode != "stability" && !(((mode == "dual" || mapOnly || targetOnly) && vpn && (family == 4 || family == 6)) || ((targeted || concurrent) && vpn && family == 4)))) {
+                            (mode != "quick" && mode != "stability" && !(((mode == "dual" || mapOnly || targetOnly) && vpn && (family == 4 || family == 6)) || ((targeted || concurrent || sleepWake) && vpn && family == 4)))) {
                             reply(result, mapOf("status" to "invalid"))
-                        } else start(id, vpn, if (mapOnly || targetOnly || targeted || concurrent) "dual" else requireNotNull(mode), family, mapOnly, targetOnly, targeted, concurrent, result)
+                        } else start(id, vpn, if (mapOnly || targetOnly || targeted || concurrent || sleepWake) "dual" else requireNotNull(mode), family, mapOnly, targetOnly, targeted, concurrent, sleepWake, result)
                     }
                     "cancel" -> {
                         if (active?.id == call.argument<Number>("id")?.toLong()) cancel()
@@ -105,13 +106,13 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
         }
     }
 
-    private fun start(id: Long, vpn: Boolean, mode: String, family: Int?, mapOnly: Boolean, targetOnly: Boolean, targeted: Boolean, concurrent: Boolean, result: MethodChannel.Result) {
+    private fun start(id: Long, vpn: Boolean, mode: String, family: Int?, mapOnly: Boolean, targetOnly: Boolean, targeted: Boolean, concurrent: Boolean, sleepWake: Boolean, result: MethodChannel.Result) {
         if (closed || active != null || !occupied.compareAndSet(false, true)) {
             reply(result, mapOf("status" to "busy"))
             return
         }
         val run = try {
-            Run(id, vpn, mode, family, mapOnly, targetOnly, targeted, concurrent)
+            Run(id, vpn, mode, family, mapOnly, targetOnly, targeted, concurrent, sleepWake)
         } catch (error: Throwable) {
             occupied.set(false)
             checkRecoverable(error)
@@ -184,7 +185,7 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
         worker.shutdown()
     }
 
-    private inner class Run(val id: Long, val vpn: Boolean, val mode: String, family: Int?, private val mapOnly: Boolean, private val targetOnly: Boolean, private val targeted: Boolean, private val concurrent: Boolean) {
+    private inner class Run(val id: Long, val vpn: Boolean, val mode: String, family: Int?, private val mapOnly: Boolean, private val targetOnly: Boolean, private val targeted: Boolean, private val concurrent: Boolean, private val sleepWake: Boolean) {
         private val familyControl = if (mode == "dual") IpFamilyControl(manager, requireNotNull(family)) else null
         val stop = AtomicReference<String?>(null)
         val current = AtomicReference<Call?>(null)
@@ -196,7 +197,7 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
         private var probeIndex = 0
         private val begin = now()
         private val deadline = begin + when (mode) {
-            "dual" -> 18000L
+            "dual" -> if (sleepWake) 45000L else 18000L
             "quick" -> 35000L
             else -> 70000L
         }
@@ -318,7 +319,7 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
             registered = true
             guard()
             if (mode != "dual") trace.mark("createClient")
-            if (!mapOnly && !targetOnly && !targeted && !concurrent) client = createClient(bound)
+            if (!mapOnly && !targetOnly && !targeted && !concurrent && !sleepWake) client = createClient(bound)
             guard()
             return if (mode == "dual") measureDual() else measure()
         }
@@ -402,6 +403,7 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
             physical = direct
             guard()
             val vpnNetwork = requireNotNull(network)
+            if (sleepWake) return measureSleepWake(vpnNetwork, direct, timing)
             if (concurrent) return measureConcurrent(vpnNetwork, direct, timing)
             if (targeted) {
                 return measureTargeted(vpnNetwork, direct, timing)
@@ -612,6 +614,97 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
                 "vpnEgressStable" to stable, "directEqualsConcurrentVpn" to equal,
                 "sameTargetObserved" to true, "sameNetworkObserved" to true))
             return finish(ConcurrentDualPolicy.outcome(stable, equal, overlap))
+        }
+
+        // A bounded, explicit simulation of home -> 10 direct visits -> home.
+        // No player access, background traffic, VPN restart, or policy training.
+        private fun measureSleepWake(vpnNetwork: Network, direct: Network,
+                                     timing: Map<String, Any>): Map<String, Any> {
+            var prepared: TargetRouteVerification.PreparedTarget? = null
+            val preflight = TargetRouteVerification(manager, 4)
+                .measure(vpnNetwork, direct, ::guard) { prepared = it }
+                ?: return mapOf("status" to "routeChanged")
+            guard()
+            val evidence = linkedMapOf<String, Any>(
+                "targetRoute" to preflight, "selectedTarget" to (prepared != null))
+            var completed = 0
+            fun finish(status: String): Map<String, Any> {
+                guard()
+                return mapOf<String, Any>("status" to "sleepWakeCaptured",
+                    "detailVersion" to 2, "requestedFamily" to 4,
+                    "elapsedMs" to (now() - begin),
+                    "sleepWake" to (evidence.toMap() +
+                        mapOf("status" to status, "completedDirectCount" to completed))) + timing
+            }
+            val target = prepared ?: return finish("targetUnavailable")
+            guardTarget(target)
+            client = createTargetedClient(vpnNetwork, target)
+            directClient = createTargetedClient(direct, target)
+            val tunnel = requireNotNull(client)
+            val local = requireNotNull(directClient)
+            val memory = SleepWakeRouteMap()
+            val beforeStart = now() - begin
+            val before = routeSample(tunnel)
+            val beforeEnd = now() - begin
+            guardTarget(target)
+            if (before == null) return finish("vpnBeforeFailed")
+            if (before.address.address.size != 4) return finish("familyMismatch")
+            if (before.country != "DE") return finish("vpnNotVerified")
+            check(memory.rememberVerified(0, SleepWakeRouteMap.Lane.VPN))
+
+            val visits = ArrayList<Map<String, Long>>(SleepWakeRouteMap.DIRECT_COUNT)
+            var directEgress: java.net.InetAddress? = null
+            var lastEnd = beforeEnd
+            repeat(SleepWakeRouteMap.DIRECT_COUNT) { index ->
+                val due = begin + lastEnd + SleepWakeRouteMap.GAP_MS
+                while (now() < due) {
+                    guardTarget(target)
+                    Thread.sleep(minOf(100L, due - now()).coerceAtLeast(1L))
+                }
+                guardTarget(target)
+                val started = now() - begin
+                val sample = routeSample(local)
+                val ended = now() - begin
+                guardTarget(target)
+                if (sample == null) return finish("directFailed")
+                if (sample.address.address.size != 4) return finish("familyMismatch")
+                if (sample.address == before.address) return finish("sameEgress")
+                if (directEgress != null && sample.address != directEgress)
+                    return finish("directEgressChanged")
+                directEgress = sample.address
+                check(memory.rememberVerified(index + 1, SleepWakeRouteMap.Lane.DIRECT))
+                visits.add(mapOf("startMs" to started, "endMs" to ended))
+                lastEnd = ended
+                completed++
+            }
+
+            // The return lane must be selected by the run-local memory, not
+            // inferred from a failed direct attempt or a channel index.
+            val returnLane = memory.lookup(0) ?: return finish("mapMiss")
+            if (returnLane != SleepWakeRouteMap.Lane.VPN) return finish("mapMiss")
+            guardTarget(target)
+            val wakeStart = now() - begin
+            val wake = routeSample(when (returnLane) {
+                SleepWakeRouteMap.Lane.VPN -> tunnel
+                SleepWakeRouteMap.Lane.DIRECT -> local
+            })
+            val wakeEnd = now() - begin
+            guardTarget(target)
+            if (wake == null) return finish("wakeFailed")
+            if (wake.address.address.size != 4) return finish("familyMismatch")
+            if (wake.country != "DE") return finish("vpnNotVerified")
+            if (wake.address != before.address) return finish("vpnEgressChanged")
+            evidence.putAll(mapOf(
+                "beforeStartMs" to beforeStart, "beforeEndMs" to beforeEnd,
+                "directVisits" to visits, "wakeStartMs" to wakeStart,
+                "wakeEndMs" to wakeEnd, "wakeMs" to (wakeEnd - wakeStart),
+                "vpnIdleMs" to (wakeStart - beforeEnd),
+                "mapEntries" to memory.size, "wakeMapHit" to true,
+                "allIpv4" to true, "vpnBeforeAfterVerified" to true,
+                "vpnEgressStable" to true, "directEgressStable" to true,
+                "directDistinct" to true, "sameTargetObserved" to true,
+                "sameNetworkObserved" to true))
+            return finish("sleepWakeVerified")
         }
 
         private fun waitUntil(at: Long) {
