@@ -7,7 +7,7 @@ Map<String, Object> complete() => {
   'status': 'sleepWakeVerified', 'selectedTarget': true,
   'targetRoute': resolved(), 'completedDirectCount': 10,
   'beforeStartMs': 10, 'beforeEndMs': 510,
-  'directVisits': List.generate<Map<String, Object>>(10, (i) => {
+  'directVisits': List.generate(10, (i) => <String, Object>{
     'startMs': 1260 + i * 850, 'endMs': 1360 + i * 850,
   }),
   'wakeStartMs': 9020, 'wakeEndMs': 9620, 'wakeMs': 600,
