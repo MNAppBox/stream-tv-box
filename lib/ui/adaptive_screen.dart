@@ -415,11 +415,19 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       final arguments = <String, Object?>{
         'id': id,
         'url': _channel.url,
-        'neighborOrigins': warm ? <String>[] : neighborOrigins(
+        'neighborOrigins': routeNeighborOrigins(
           widget.channels.map((channel) => channel.url).toList(),
           _index,
           _channel.url,
+          mode: _smart.mode.value,
+          vpn: _vpn.vpnRequested,
+          warmDirect: warm,
+          bound: boundPlayback,
+          diagnosticActive: _vpn.diagnosticActive,
+          comparing: _comparisonBudget.active,
+          preference: _smart.preference,
         ),
+        'warmNeighborOrigins': warm,
         'inspectTracks': !warm && _probe.active,
         'tunnel': _vpn.tunnelId,
         'initial': initial,

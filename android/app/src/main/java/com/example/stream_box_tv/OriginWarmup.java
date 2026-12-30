@@ -18,13 +18,13 @@ final class OriginWarmup implements Callback {
     OriginWarmup(FailureSink failures) { this.failures = failures; }
     private Call active;
 
-    void start(OkHttpClient player, String origin) {
+    boolean start(OkHttpClient player, String origin) {
         HttpUrl url = HttpUrl.parse(origin);
         if (url == null || !url.isHttps() || url.port() != 443
                 || !url.username().isEmpty() || !url.password().isEmpty()
                 || !url.encodedPath().equals("/") || url.query() != null
                 || url.fragment() != null || !url.host().matches("[a-z0-9.-]+[.][a-z]{2,}")
-                || url.host().endsWith(".local") || url.host().endsWith(".localhost")) return;
+                || url.host().endsWith(".local") || url.host().endsWith(".localhost")) return false;
         OkHttpClient fast = player.newBuilder()
                 .followRedirects(false).followSslRedirects(false)
                 .retryOnConnectionFailure(false)
@@ -39,11 +39,12 @@ final class OriginWarmup implements Callback {
             active = next;
         }
         cancelCall(previous);
-        try { next.enqueue(this); }
+        try { next.enqueue(this); return true; }
         catch (RuntimeException error) {
             finish(next);
             cancelCall(next);
             failures.record(5, error, 0);
+            return false;
         }
     }
 

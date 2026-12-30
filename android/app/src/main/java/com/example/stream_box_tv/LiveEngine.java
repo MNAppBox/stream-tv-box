@@ -89,7 +89,13 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         if (!healthy) warmup.cancel();
         if (index >= 0 && client != null) {
             try {
-                warmup.start(client, neighborOrigins.get(index));
+                // Bound clients keep the request on the captured lane.
+                if (playbackBinding != null && !playbackBinding.current()) return;
+                if (warmup.start(client, neighborOrigins.get(index))) {
+                    Map<String, Object> status = new HashMap<>();
+                    status.put("id", session);
+                    channel.invokeMethod("neighborWarm", status);
+                }
             } catch (RuntimeException failure) {
                 cleanupFailure(5, failure, 0);
                 warmup.cancel();
@@ -295,7 +301,10 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
                 }
                 resetNeighborWarm();
                 List<?> origins = call.argument("neighborOrigins");
-                if (!warmDirect && origins != null) {
+                // Only the new Flutter policy may opt the bound warm-direct
+                // lane into origin-only warming.
+                if ((!warmDirect || Boolean.TRUE.equals(call.argument("warmNeighborOrigins")))
+                        && origins != null) {
                     for (Object origin : origins) {
                         if (neighborOrigins.size() >= 2) break;
                         if (origin instanceof String && !neighborOrigins.contains(origin)) {

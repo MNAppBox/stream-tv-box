@@ -234,6 +234,7 @@ extension _AdaptiveDiagnostics on _AdaptiveScreenState {
         data: {
           Metric.totalMs: _start.elapsedMilliseconds,
           Metric.frameMs: _nativeFrame,
+          Metric.height: _height > 0 ? _height : null,
         },
       );
     final playing = (n('firstPlayingMs') ?? -1).toInt();
@@ -247,6 +248,7 @@ extension _AdaptiveDiagnostics on _AdaptiveScreenState {
         tag: Tag.native,
         data: {
           Metric.totalMs: playing,
+          Metric.height: _height > 0 ? _height : null,
           Metric.bufferMs: (_buffer * 1000).round(),
           Metric.vpnEnabled: _vpn.vpnRequested ? 1 : 0,
         },

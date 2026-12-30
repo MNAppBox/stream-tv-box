@@ -28,6 +28,17 @@ extension _AdaptiveEvents on _AdaptiveScreenState {
       }
       return;
     }
+    if (call.method == 'neighborWarm') {
+      final data = call.arguments;
+      if (data is Map &&
+          data['id'] is int &&
+          _current(data['id'] as int) &&
+          !_moving &&
+          !_background) {
+        _diag(Event.neighborWarm, tag: Tag.native);
+      }
+      return;
+    }
     if (call.method != 'status') return;
     final data = call.arguments as Map;
     final id = data['id'] as int;

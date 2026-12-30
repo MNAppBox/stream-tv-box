@@ -71,6 +71,7 @@ enum Event {
   routeHealth,
   warmRoute,
   idleVpnHold,
+  neighborWarm,
 }
 
 enum Tag {
@@ -366,6 +367,9 @@ class DiagnosticLog {
   final _routeHealthCounts = <(Tag, int), int>{};
   final _routeHealthPeaks = <Tag, ({int transport, int header})>{};
   final _starts = <Event, List<int>>{};
+  final _laneStarts = <(String, Event), List<int>>{};
+  final _laneHeights = <String, List<int>>{};
+  final _laneWarm = <String, int>{};
   final _httpTimes = <Metric, List<int>>{};
   final _pending = <int, ({int at, bool zap})>{};
   final _selectionTimes = <bool, List<int>>{};
@@ -469,6 +473,31 @@ class DiagnosticLog {
       Event.vpnReady,
     ].contains(event)) {
       _remember(_starts.putIfAbsent(event, () => []), values[Metric.totalMs]);
+    }
+    // Actual Internet egress is not inferred. These are native playback
+    // route intents, kept separate from VPN quality/route learning.
+    if (tag == Tag.native &&
+        (event == Event.firstFrame ||
+            event == Event.firstPlaying ||
+            event == Event.neighborWarm)) {
+      final lane = _nativeLane(values);
+      if (lane != null) {
+        if (event == Event.firstFrame || event == Event.firstPlaying) {
+          _remember(
+            _laneStarts.putIfAbsent((lane, event), () => []),
+            values[event == Event.firstFrame ? Metric.frameMs : Metric.totalMs],
+          );
+        }
+        if (event == Event.firstPlaying) {
+          final height = values[Metric.height];
+          if (height != null && height > 0 && height <= 8640) {
+            _remember(_laneHeights.putIfAbsent(lane, () => []), height);
+          }
+        }
+        if (event == Event.neighborWarm) {
+          _laneWarm.update(lane, (n) => n + 1, ifAbsent: () => 1);
+        }
+      }
     }
     if (event == Event.vpnRouteTrial) _trialRoute = tag;
     if (event == Event.vpnReady) {
@@ -616,6 +645,26 @@ class DiagnosticLog {
     return '$title: n=${s.length} · P50=${p(.5)} ms · P95=${p(.95)} ms · max=${s.last} ms';
   }
 
+  static String? _nativeLane(Map<Metric, num> values) {
+    final intent = values[Metric.evidenceRouteIntent];
+    final warm = values[Metric.warmPlayback];
+    if (warm == 1) return intent == 1 ? 'warmDirect' : null;
+    if (warm != null && warm != 0) return null;
+    return switch (intent) {
+      0 => 'direct',
+      1 => 'vpn',
+      _ => null,
+    };
+  }
+
+  String _qualitySummary(String lane) {
+    final heights = _laneHeights[lane] ?? const <int>[];
+    if (heights.isEmpty) return 'Startauflösung $lane: keine Messung';
+    final hd = heights.where((h) => h >= 720).length;
+    final fullHd = heights.where((h) => h >= 1080).length;
+    return 'Startauflösung $lane: n=${heights.length} · >=720p=$hd · >=1080p=$fullHd';
+  }
+
   String _healthSummary(Tag mode) {
     final peak = _routeHealthPeaks[mode];
     if (peak == null) return 'Route Health ${mode.name}: keine Beobachtung';
@@ -638,6 +687,16 @@ class DiagnosticLog {
     _summary('Senderwechsel bis Bild/Start', _selectionTimes[true]),
     _summary('Native Bildstarts', _starts[Event.firstFrame]),
     _summary('Erstes Bild + laufender Player', _starts[Event.firstPlaying]),
+    for (final lane in ['direct', 'vpn', 'warmDirect']) ...[
+      _summary('Native Bildzeit $lane', _laneStarts[(lane, Event.firstFrame)]),
+      _summary('Native Spielzeit $lane', _laneStarts[(lane, Event.firstPlaying)]),
+      _qualitySummary(lane),
+      'Nachbar-Warmup $lane: ${_laneWarm[lane] ?? 0}',
+    ],
+    'Phase 4A: Pfadabsicht, kein Nachweis des Internet-Ausgangs. '
+        'Native Zeiten ab native open; gemeldete Bildhöhe bei firstPlaying, '
+        'je maximal 128 gültige Samples. Nachbar-Warmup zählt eingereihte '
+        'HTTPS-HEAD-Aufrufe, nicht erfolgreiche Verbindungen oder Socket-Reuse.',
     _summary('Erste HLS-Liste', _starts[Event.manifest]),
     _summary('Alternativer Wiedergabestart', _starts[Event.legacyStarted]),
     _summary('Manifest DNS', _httpTimes[Metric.httpDnsMs]),
