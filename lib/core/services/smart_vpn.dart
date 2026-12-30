@@ -34,6 +34,8 @@ class SmartVpn with WidgetsBindingObserver {
   final _idleClock = Stopwatch()..start();
   late final _idle = IdleVpnHold(now: () => _idleClock.elapsedMilliseconds);
   bool get idleHeld => _idle.active;
+  final _idleStatus = ValueNotifier(false);
+  ValueListenable<bool> get idleStatus => _idleStatus;
   int _idleRevision = 0;
 
   int _now() => DateTime.now().millisecondsSinceEpoch;
@@ -223,6 +225,7 @@ class SmartVpn with WidgetsBindingObserver {
   }) {
     if (!_idle.end(lease)) return;
     _logIdle(lease, outcome, selection: selection);
+    _idleStatus.value = false;
     if (disconnect &&
         _active == null &&
         mode.value == SmartMode.automatic &&
@@ -295,6 +298,7 @@ class SmartVpn with WidgetsBindingObserver {
       );
       if (lease != null) {
         _logIdle(lease, 1);
+        _idleStatus.value = true;
         return;
       }
     }

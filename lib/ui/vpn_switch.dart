@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../core/services/smart_vpn.dart';
 import '../core/services/vpn_service.dart';
 import 'tv_design_tokens.dart';
+import 'vpn_status_presentation.dart';
 
 String smartModeLabel(SmartMode mode) => switch (mode) {
   SmartMode.automatic => 'Automatisch',
@@ -42,11 +43,13 @@ class VpnSwitch extends StatelessWidget {
     this.focusNode,
     this.enabled = true,
     this.inPlayer = false,
+    this.warmDirectRequested = false,
   });
   final VoidCallback onToggle;
   final FocusNode? focusNode;
   final bool enabled;
   final bool inPlayer;
+  final bool warmDirectRequested;
 
   @override
   Widget build(BuildContext context) {
@@ -58,17 +61,23 @@ class VpnSwitch extends StatelessWidget {
         vpn.message,
         smart.mode,
         smart.initialized,
+        smart.idleStatus,
       ]),
       builder: (context, _) {
         final on = vpn.vpnRequested && smart.initialized.value;
         final ready = vpn.ready.value;
         final canToggle = enabled && smart.initialized.value;
-        final label = on
-            ? (ready ? 'VPN EIN' : 'VPN …')
-            : (ready ? 'VPN AUS' : 'VPN AUS …');
+        final status = vpnStatusPresentation(
+          requested: on,
+          ready: ready,
+          automatic: smart.mode.value == SmartMode.automatic,
+          standbyRequested: warmDirectRequested || smart.idleHeld,
+        );
+        final standby = status == VpnStatusPresentation.standby;
+        final label = status.label;
         return Semantics(
           toggled: on,
-          label: 'VPN · ${smartModeLabel(smart.mode.value)}',
+          label: '$label · ${smartModeLabel(smart.mode.value)}',
           child: Focus(
             canRequestFocus: false,
             onKeyEvent: (_, event) {
@@ -109,7 +118,9 @@ class VpnSwitch extends StatelessWidget {
                       ),
                     )
                   : FilledButton.styleFrom(
-                      backgroundColor: on
+                      backgroundColor: standby
+                          ? const Color(0xff805500)
+                          : on
                           ? const Color(0xff087e47)
                           : Colors.grey.shade700,
                       foregroundColor: Colors.white,
@@ -126,11 +137,13 @@ class VpnSwitch extends StatelessWidget {
                     Icon(
                       Icons.circle,
                       size: 10,
-                      color: on && ready
+                      color: standby
+                          ? TvDesignTokens.warning
+                          : on && ready
                           ? TvDesignTokens.success
                           : on
-                              ? TvDesignTokens.warning
-                              : TvDesignTokens.secondaryText,
+                          ? TvDesignTokens.warning
+                          : TvDesignTokens.secondaryText,
                     ),
                     const SizedBox(width: 8),
                   ],

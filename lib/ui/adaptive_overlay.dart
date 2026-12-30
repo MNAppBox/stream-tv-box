@@ -83,6 +83,7 @@ extension _AdaptiveOverlay on _AdaptiveScreenState {
               focusNode: _vpnFocus,
               enabled: !_moving && !_networkStopping,
               inPlayer: true,
+              warmDirectRequested: _warmDirect,
             ),
             VpnAutoButton(
               focusNode: _autoFocus,
