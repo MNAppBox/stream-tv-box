@@ -61,6 +61,16 @@ class ManifestAttempt {
     _observedAt = now;
   }
 
+  /// Non-consuming snapshot for an actual startup watchdog decision.
+  /// Stale status and close/cancellation snapshots are not evidence.
+  Map<String, int>? pendingForHealth(int now) {
+    if (_observedAt < 0 || now < _observedAt ||
+        now - _observedAt > 2500 || _values['httpResult'] != 0) {
+      return null;
+    }
+    return Map.unmodifiable(_values);
+  }
+
   /// Failed connection attempt with explicit zero response headers.
   /// This is not a terminal Media3 error; the existing watchdog still owns
   /// its full startup window, including subsequent address/load attempts.

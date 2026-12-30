@@ -68,6 +68,7 @@ enum Event {
   supplementalCatalog,
   supplementalMerge,
   boundPlayback,
+  routeHealth,
 }
 
 enum Tag {
@@ -248,6 +249,11 @@ enum Metric {
   vpnDnsPressureCount,
   boundPlaybackOutcome,
   boundPlaybackRequested,
+  routeHealthKind,
+  routeHealthPhases,
+  routeHealthSource,
+  routeHealthTransportHosts,
+  routeHealthHeaderHosts,
 }
 
 enum AppErrorKind {
@@ -350,6 +356,8 @@ class DiagnosticLog {
   int _criticalChars = 0, _criticalDropped = 0;
   final _counts = <Event, int>{};
   final _sourceRefreshCounts = <int, int>{};
+  final _routeHealthCounts = <(Tag, int), int>{};
+  final _routeHealthPeaks = <Tag, ({int transport, int header})>{};
   final _starts = <Event, List<int>>{};
   final _httpTimes = <Metric, List<int>>{};
   final _pending = <int, ({int at, bool zap})>{};
@@ -492,6 +500,23 @@ class DiagnosticLog {
       );
     }
     _counts.update(event, (n) => n + 1, ifAbsent: () => 1);
+    if (event == Event.routeHealth && (tag == Tag.vpn || tag == Tag.direct)) {
+      final kind = values[Metric.routeHealthKind];
+      final transport = values[Metric.routeHealthTransportHosts];
+      final header = values[Metric.routeHealthHeaderHosts];
+      if (kind is int && kind >= 1 && kind <= 4 &&
+          transport is int && transport >= 0 && transport <= 24 &&
+          header is int && header >= 0 && header <= 24) {
+        final mode = tag!;
+        _routeHealthCounts.update((mode, kind), (n) => n + 1,
+            ifAbsent: () => 1);
+        final old = _routeHealthPeaks[mode];
+        _routeHealthPeaks[mode] = (
+          transport: old == null || transport > old.transport ? transport : old.transport,
+          header: old == null || header > old.header ? header : old.header,
+        );
+      }
+    }
     final sourceOutcome = values[Metric.sourceRefreshOutcome];
     if (tag == Tag.sourceAlternative &&
         (event == Event.playlistReady || event == Event.playlistFailure) &&
@@ -515,6 +540,9 @@ class DiagnosticLog {
     ].join(' | ');
     if ((event == Event.boundPlayback &&
             values[Metric.boundPlaybackOutcome] != 5) ||
+        (event == Event.routeHealth &&
+            (values[Metric.routeHealthKind] == 3 ||
+                values[Metric.routeHealthKind] == 4)) ||
         event == Event.playerIssue ||
         event == Event.appError ||
         event == Event.vpnFailure ||
@@ -565,6 +593,15 @@ class DiagnosticLog {
     final s = list.toList()..sort();
     int p(double q) => s[(s.length * q).ceil() - 1];
     return '$title: n=${s.length} · P50=${p(.5)} ms · P95=${p(.95)} ms · max=${s.last} ms';
+  }
+
+  String _healthSummary(Tag mode) {
+    final peak = _routeHealthPeaks[mode];
+    if (peak == null) return 'Route Health ${mode.name}: keine Beobachtung';
+    final counts = List.generate(4, (i) =>
+        '${i + 1}=${_routeHealthCounts[(mode, i + 1)] ?? 0}').join(', ');
+    return 'Route Health ${mode.name}: $counts · maxTransportHosts=${peak.transport} '
+        '· maxHeaderHosts=${peak.header}';
   }
 
   String report() => [
@@ -621,6 +658,17 @@ class DiagnosticLog {
         '5 ungebundener Client (nativer Standardpfad). '
         'Kein Nachweis eines bestimmten Internet-Ausgangs.',
     'VPN-Routenlernen: vpnGeoBackoffMs=temporäre Präferenz nach unklarer Netzwerk-Länderprüfung; vpnGeoBackoffActive=1 bisher erster Kandidat temporär zurückgestellt, anderer Kandidat gewählt. vpnDnsPressureCount=Manifest-DNS-Samples ab 1500 ms des ursprünglichen Kandidaten. Keine Sperre, kein Nachweis einer defekten Route.',
+    _healthSummary(Tag.direct),
+    _healthSummary(Tag.vpn),
+    'Route Health A (nur Beobachtung): routeHealthKind=1 erfolgreicher Aufruf ohne gemessene langsame Phase, '
+        '2 langsamer erfolgreicher Aufruf, 3 gemeldeter Transportfehler, 4 beim Start-Watchdog noch offen. '
+        'routeHealthPhases=Bitmaske DNS=1, TCP=2, TLS=4, Headerwartezeit=8 (langsam ab 1500 ms). '
+        'routeHealthSource=temporäre Nummer des gewählten Quellhosts, nicht des Zielhosts nach Weiterleitung. '
+        'routeHealthTransportHosts und routeHealthHeaderHosts=verschiedene Quellhosts mit Beobachtungen '
+        'im 60-s-Fenster derselben Route (max. 24 gespeicherte Hosts); keine Fehlerursache oder Routenentscheidung. '
+        'Summen zählen Beobachtungen, nicht Sender; Maxima gelten je Fenster, keine Addition über Routen. '
+        'Tag vpn/direct ist die bestätigte Routenabsicht, kein Nachweis des tatsächlichen Internet-Ausgangs. '
+        'followupIndex=0 erstes Manifest; 1–4 weitere Startlisten. Fehlende Phasen bleiben unbekannt.',
     'Zusatzlisten: supplementalSource=1 DE, 2 Auto, 3 Kodinerds (AUTO BILD TV ausgesetzt); '
         'supplementalOutcome=1 gültige Liste, 2 Zeitlimit, 3 HTTP-Fehler, '
         '4 ungültige/zu große Liste, 5 Abruffehler. '

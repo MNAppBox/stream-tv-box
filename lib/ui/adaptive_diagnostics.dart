@@ -15,9 +15,70 @@ extension _AdaptiveDiagnostics on _AdaptiveScreenState {
     final now = _clock.elapsedMilliseconds;
     _manifestAttempt.observe(data, now);
     _manifestFollowups.observe(data, now);
-    _writeTransport(_manifestAttempt.takeReport());
+    final first = _manifestAttempt.takeReport();
+    _writeTransport(first);
+    _observeRouteHealth(first);
     for (final sample in _manifestFollowups.takeReports()) {
       _writeTransport(sample, event: Event.manifestFollowup);
+      _observeRouteHealth(sample);
+    }
+  }
+
+  // Route identity is captured before native open. Never attribute a late
+  // callback or watchdog to a different or unverified network.
+  HealthRoute? get _healthRoute {
+    final epoch = _vpn.evidenceRouteEpoch;
+    final vpn = _vpn.vpnRequested;
+    if (!_vpn.ready.value || _diagTunnel != _vpn.tunnelId ||
+        _diagEvidenceEpoch != epoch || _diagEvidenceIntent != (vpn ? 1 : 0)) {
+      return null;
+    }
+    return (tunnel: _diagTunnel, epoch: epoch, vpn: vpn);
+  }
+
+  void _beginRouteHealth(int id) {
+    try {
+      final route = _healthRoute;
+      if (route != null && _current(id)) {
+        _AdaptiveScreenState._routeHealth.begin(route, id, _channel.url);
+      }
+    } catch (_) {
+      // Passive diagnostics must never prevent native playback.
+    }
+  }
+
+  void _observeRouteHealth(Map<String, int>? sample, {bool watchdog = false}) {
+    try {
+      final route = _healthRoute;
+      if (sample == null || route == null || !_current(_id) ||
+          _moving || _background || _paused) return;
+      final observation = _AdaptiveScreenState._routeHealth.observe(
+        route: route,
+        attempt: _id,
+        now: _AdaptiveScreenState._age.elapsedMilliseconds,
+        sample: sample,
+        watchdog: watchdog,
+      );
+      if (observation == null) return;
+      _diag(Event.routeHealth, tag: route.vpn ? Tag.vpn : Tag.direct, data: {
+        Metric.routeHealthKind: observation.kind,
+        Metric.routeHealthPhases: observation.phases,
+        Metric.routeHealthSource: observation.sourceId,
+        Metric.routeHealthTransportHosts: observation.transportHosts,
+        Metric.routeHealthHeaderHosts: observation.headerHosts,
+        Metric.followupIndex: sample['followupIndex'] ?? 0,
+        Metric.httpElapsedMs: sample['httpElapsedMs'],
+        Metric.httpStage: sample['httpStage'],
+        Metric.httpResult: sample['httpResult'],
+        if (observation.kind != 1) ...{
+          Metric.httpDnsMs: sample['httpDnsMs'],
+          Metric.httpConnectMs: sample['httpConnectMs'],
+          Metric.httpTlsMs: sample['httpTlsMs'],
+          Metric.httpHeadersMs: sample['httpHeadersMs'],
+        },
+      });
+    } catch (_) {
+      // Logging cannot alter the existing recovery action.
     }
   }
 

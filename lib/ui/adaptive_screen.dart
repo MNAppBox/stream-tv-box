@@ -12,6 +12,7 @@ import '../core/services/playback_recovery.dart';
 import '../core/services/playback_route_pilot.dart';
 import '../core/services/request_guard.dart';
 import '../core/services/manifest_attempt.dart';
+import '../core/services/route_health_monitor.dart';
 import '../core/services/source_failover.dart';
 import '../core/services/source_refresh.dart';
 import '../core/services/intelligent_recovery.dart';
@@ -82,6 +83,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   static final _autoBildCatalogMemory = SourceCatalogMemory();
   static final _sourceRecovery = SourceRecoveryMemory();
   static final _routeRecovery = RouteRecoveryGuard();
+  static final _routeHealth = RouteHealthMonitor();
   static final _age = Stopwatch()..start();
   String get _keyId => _channel.url;
   static _AdaptiveScreenState? _owner;
@@ -390,6 +392,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
         },
       );
       _diagTunnel = _vpn.tunnelId;
+      _beginRouteHealth(id);
       final arguments = <String, Object?>{
         'id': id,
         'url': _channel.url,

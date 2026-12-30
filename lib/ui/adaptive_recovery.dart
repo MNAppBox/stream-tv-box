@@ -148,6 +148,16 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
       action = LiveAction.compatibility;
     }
     if (action == LiveAction.wait) return;
+    // Observe the existing pre-manifest watchdog decision; do not extend
+    // budgets, change actions, or infer a terminal transport failure.
+    if (problem.isEmpty && !_frame && !_runtime.rendered &&
+        !_paused && _manifest < 0 && _media < 0 &&
+        _stall.elapsedMilliseconds >= 8000) {
+      _observeRouteHealth(
+        _manifestAttempt.pendingForHealth(_clock.elapsedMilliseconds),
+        watchdog: true,
+      );
+    }
     rememberBuffering();
     if (_paused) action = LiveAction.stop;
     // Refresh only the original trusted catalog, once per selection.
