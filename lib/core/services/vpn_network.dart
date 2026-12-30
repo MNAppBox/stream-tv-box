@@ -56,6 +56,13 @@ class VpnRequestScope {
 }
 
 class GeoRecheck {
+  static const localBusyDetail = 'Geo-Prüfung belegt';
+
+  static bool localBusy(Object error) =>
+      error is VpnFailure &&
+      (error.detail == localBusyDetail ||
+          error.detail == 'L01 · $localBusyDetail');
+
   static bool temporary(Object error) =>
       error is TimeoutException ||
       error is FormatException ||
@@ -70,26 +77,59 @@ class GeoRecheck {
     required bool Function() stillCurrent,
     Duration delay = const Duration(milliseconds: 750),
     Duration? maxRetryElapsed,
+    VpnRequestScope? scope,
+    Duration busyDelay = const Duration(milliseconds: 350),
   }) async {
     final watch = Stopwatch()..start();
     void guard() {
       if (!stillCurrent()) throw const VpnFailure('Tunnel getrennt');
+      scope?.guard();
     }
 
-    guard();
-    try {
-      await check();
-    } catch (error) {
-      guard();
-      if (!temporary(error) ||
-          (maxRetryElapsed != null && watch.elapsed >= maxRetryElapsed)) {
-        rethrow;
+    Future<void> pause(Duration duration) async {
+      if (scope == null) {
+        await Future<void>.delayed(duration);
+      } else {
+        await scope.wait(duration);
       }
-      await Future<void>.delayed(delay);
       guard();
-      await check();
     }
+
+    var busyRetries = 0;
+    var retried = false;
     guard();
+    while (true) {
+      try {
+        await check();
+        guard();
+        return;
+      } catch (error) {
+        guard();
+        // Saturation is local: keep this tunnel while cancelled probes drain.
+        // Never start additional native workers or accept an unverified route.
+        if (localBusy(error)) {
+          final wait = busyDelay * (busyRetries + 1);
+          if (retried ||
+              busyRetries >= 2 ||
+              watch.elapsed + wait > const Duration(milliseconds: 1600)) {
+            rethrow;
+          }
+          busyRetries++;
+          await pause(wait);
+          continue;
+        }
+        // Keep the original transient retry limit. Do not stack a network
+        // retry on top of a local-contention retry.
+        if (retried ||
+            busyRetries != 0 ||
+            !temporary(error) ||
+            (maxRetryElapsed != null && watch.elapsed >= maxRetryElapsed)) {
+          rethrow;
+        }
+        retried = true;
+        await pause(delay);
+      }
+    }
   }
 }
 

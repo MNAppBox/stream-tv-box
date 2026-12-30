@@ -117,6 +117,7 @@ extension _VpnWireGuard on VpnService {
           epoch == _wgEpoch,
       delay: const Duration(milliseconds: 350),
       maxRetryElapsed: const Duration(milliseconds: 1200),
+      scope: _requestScope,
     );
     final state = await _wireGuardStatus();
     _guardVpn(revision);

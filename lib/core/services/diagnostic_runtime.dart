@@ -274,7 +274,7 @@ class DiagnosticRuntime with WidgetsBindingObserver {
       final args = {
         'token': _token,
         'revision': revision,
-        'report': log.report(),
+        'report': diagnosticJournalSnapshot(log.report()),
       };
       if (!_opened) {
         final history = await channel.invokeListMethod<String>(
@@ -326,23 +326,38 @@ class DiagnosticRuntime with WidgetsBindingObserver {
 
   Future<String> report({bool includePrevious = true}) async {
     await sample();
-    try {
-      await checkpoint(force: true).timeout(const Duration(seconds: 3));
-    } catch (_) {}
+    // A force request can join a write of an older revision. At most two
+    // passes share one three-second wait budget, without queueing snapshots.
+    final flush = Stopwatch();
+    Future<void> flushOnce() async {
+      final left = const Duration(seconds: 3) - flush.elapsed;
+      if (left <= Duration.zero) return;
+      flush.start();
+      try {
+        await checkpoint(force: true).timeout(left);
+      } catch (_) {
+        // Never block opening/copying the report if the writer is stalled.
+      } finally {
+        flush.stop();
+      }
+    }
+
+    await flushOnce();
     if (includePrevious) {
       // Android can publish exit records after the next process has started.
       try {
         await _refreshHistory().timeout(const Duration(seconds: 1));
       } catch (_) {}
     }
-    // Do not block opening/copying the report if the writer is stalled.
     final old = includePrevious
         ? (_history.isNotEmpty ? _history : [if (_legacy != null) _legacy!])
         : const <String>[];
     final trace = includePrevious
         ? await ActiveVpnDiagnostics.readTrace()
         : null;
+    if (_savedRevision != log.revision && !_writeFailed) await flushOnce();
     final current = log.report();
+    final persisted = _opened && !_writeFailed && _savedRevision == log.revision;
     final boundary = current.indexOf('\nZEITVERLAUF');
     final withTrace = trace == null
         ? current
@@ -354,7 +369,7 @@ class DiagnosticRuntime with WidgetsBindingObserver {
     return composeDiagnosticReport(
       withTrace,
       old,
-      persisted: _opened && !_writeFailed && _savedRevision == log.revision,
+      persisted: persisted,
     );
   }
 

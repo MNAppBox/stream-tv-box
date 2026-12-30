@@ -1,7 +1,26 @@
+import 'dart:convert';
+
 /// Report export is bounded separately from the five on-disk sessions.
 /// Keep the headings (including exit reasons) and latest events of each.
 const diagnosticExportLimit = 200000;
 const _timeline = '\nZEITVERLAUF';
+// Leave room for JSON escaping and journal metadata on Android.
+const diagnosticJournalLimit = 100000;
+
+String diagnosticJournalSnapshot(String current) {
+  // Native storage also has a 180 KB serialized JSON limit. Reserve space
+  // for Android JSON escaping and metadata, not just UTF-16 code units.
+  var limit = diagnosticJournalLimit;
+  while (true) {
+    final snapshot = _clip(
+      current,
+      limit,
+      notice: '\nZEITVERLAUF\n[Ältere Detailzeilen für Journal gekürzt]\n',
+    );
+    if (utf8.encode(jsonEncode(snapshot)).length <= 150000) return snapshot;
+    limit ~/= 2;
+  }
+}
 
 String composeDiagnosticReport(
   String current,
@@ -45,10 +64,11 @@ String composeDiagnosticReport(
   return result.toString();
 }
 
-String _clip(String text, int limit) {
+String _clip(String text, int limit, {
+  String notice = '\n[Ältere Detailzeilen für Export gekürzt]\n',
+}) {
   if (limit <= 0) return '';
   if (text.length <= limit) return text;
-  const notice = '\n[Ältere Detailzeilen für Export gekürzt]\n';
   if (limit <= notice.length + 2) return text.substring(0, limit);
   final timeline = text.indexOf(_timeline);
   final headBudget = (limit - notice.length) ~/ 2;

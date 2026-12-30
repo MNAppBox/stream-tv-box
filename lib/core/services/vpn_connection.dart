@@ -126,7 +126,7 @@ extension _VpnConnection on VpnService {
         outcome = 4;
       } else if (outcome == 3 && busy) {
         outcome = 5; // local executor saturation, not server evidence
-        throw const VpnFailure('Geo-Prüfung belegt');
+        throw const VpnFailure(GeoRecheck.localBusyDetail);
       }
       rethrow;
     } finally {
@@ -248,6 +248,7 @@ extension _VpnConnection on VpnService {
             generation == _connectionGeneration,
         delay: const Duration(milliseconds: 350),
         maxRetryElapsed: const Duration(milliseconds: 1200),
+        scope: _requestScope,
       );
     } catch (e) {
       throw VpnFailure('L01 · ${_reason(e)}');
@@ -385,6 +386,7 @@ extension _VpnConnection on VpnService {
                 _isConnected &&
                 generation == _connectionGeneration &&
                 tunnel == _tunnelId,
+            scope: _requestScope,
           );
           _guardVpn(revision);
           if (ready.value) return;
@@ -392,6 +394,13 @@ extension _VpnConnection on VpnService {
           _guardVpn(revision);
           ready.value = false;
           message.value = 'L01 · ${_reason(error)}';
+          if (GeoRecheck.localBusy(error)) {
+            step = 'V02 · Trennen';
+            await _stop();
+            _guardVpn(revision);
+            message.value = 'L01 · ${GeoRecheck.localBusyDetail}\n$again';
+            return;
+          }
         }
       }
       _guardVpn(revision);
@@ -423,6 +432,7 @@ extension _VpnConnection on VpnService {
         _guardVpn(revision);
         step = 'WG01 · WireGuard';
         final profileRevision = _wgProfileRevision;
+        var localGeoBusy = false;
         try {
           if (await _tryWireGuard(revision)) {
             if (ready.value) _wgRetry.clear();
@@ -436,12 +446,17 @@ extension _VpnConnection on VpnService {
             failure: Failure.classify(_reason(e)),
             data: {Metric.totalMs: _elapsed.elapsedMilliseconds},
           );
+          localGeoBusy = GeoRecheck.localBusy(e);
           _previous = 'WireGuard · Verbindung fehlgeschlagen';
         }
         // Never start OpenVPN until the native WireGuard stop has settled.
         step = 'V02 · Trennen';
         await _stop();
         _guardVpn(revision);
+        if (localGeoBusy) {
+          message.value = 'L01 · ${GeoRecheck.localBusyDetail}\n$again';
+          return;
+        }
         if (profileRevision == _wgProfileRevision) {
           _wgRetry.failed(_clock.elapsedMilliseconds);
         }
@@ -530,6 +545,7 @@ extension _VpnConnection on VpnService {
           message.value = '${server.label} · Versuch ${_attempts + 1} …';
           var badLogin = false;
           var geoTransportFailed = false;
+          var localGeoBusy = false;
           final attemptClock = Stopwatch()..start();
           try {
             // Stop at the first connected tunnel with a verified German exit.
@@ -544,6 +560,7 @@ extension _VpnConnection on VpnService {
           } catch (e) {
             _guardVpn(revision);
             final why = e is VpnFailure ? e.detail : 'V03 · ${_reason(e)}';
+            localGeoBusy = GeoRecheck.localBusy(e);
             geoTransportFailed = GeoCandidateCooldown.transportGeoFailure(why);
             final geoBackoffRecorded = !rotate && server.source == 'VPNBook' &&
                 geoTransportFailed &&
@@ -585,6 +602,12 @@ extension _VpnConnection on VpnService {
           await _stop();
           _guardVpn(revision);
           budget.stopped(_clock.elapsedMilliseconds);
+          // A different endpoint shares the same saturated native executor.
+          // Leave retry scheduling to the existing bounded retry window.
+          if (localGeoBusy) {
+            message.value = 'L01 · ${GeoRecheck.localBusyDetail}\n$again';
+            return;
+          }
           if (!budget.allows(_clock.elapsedMilliseconds)) {
             log.add(Event.vpnAttemptDeferred,
               data: {Metric.attempt: _attempts + 1,
