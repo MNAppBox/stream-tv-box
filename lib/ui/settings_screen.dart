@@ -35,8 +35,9 @@ class SettingsScreen extends StatelessWidget {
             title: const Text('VPN Schlafmodus (experimentell)'),
             subtitle: const Text(
               'Automatisch · bekannte Direkt-Sender über gebundenes '
-              'physisches Netz, VPN bleibt verbunden. Bei Problemen zurück '
-              'zum bisherigen Modus. Nur bis App-Neustart.',
+              'physisches Netz, VPN bleibt verbunden. In der Senderliste '
+              'bis zu 45 s bereit; andere App-Anfragen können über VPN laufen. '
+              'Bei Problemen zurück zum bisherigen Modus. Nur bis App-Neustart.',
             ),
             value: enabled,
             onChanged: (value) => PlaybackRoutePilot.warmDirect.value = value,

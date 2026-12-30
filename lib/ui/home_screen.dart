@@ -61,6 +61,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _cancelWarm(keepNavigation: true);
     _highlighted = channel;
     if (PlaybackRoutePilot.enabled.value ||
+        _smart.idleHeld ||
         !_vpn.ready.value ||
         !_canWarm() ||
         _navigationClock.elapsedMilliseconds - _lastNavigation > 450)
@@ -77,6 +78,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       try {
         await _vpn.verify();
         if (PlaybackRoutePilot.enabled.value ||
+            _smart.idleHeld ||
             _highlighted != channel ||
             !_canWarm() ||
             !_vpn.ready.value ||
@@ -203,7 +205,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void _scheduleRefresh() {
     _refreshTimer?.cancel();
     _scheduleGuide();
-    if (_refreshing ||
+    if (_smart.idleHeld ||
+        _refreshing ||
         _loading ||
         _channels.isEmpty ||
         !_vpn.ready.value ||
@@ -214,7 +217,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _nextCatalogRefresh - _navigationClock.elapsedMilliseconds;
     final delay = _refreshWanted || remaining < 6000 ? 6000 : remaining;
     _refreshTimer = Timer(Duration(milliseconds: delay), () {
-      if (_vpn.ready.value && _canWarm() && !_loading && !_refreshing) {
+      if (!_smart.idleHeld &&
+          _vpn.ready.value && _canWarm() && !_loading && !_refreshing) {
         unawaited(_quietRefresh());
       }
     });

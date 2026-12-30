@@ -76,6 +76,12 @@ class VpnService {
   final message = ValueNotifier('VPN wird vorbereitet …');
   bool _diagnosticActive = false, _diagnosticCancelled = false;
   bool get diagnosticActive => _diagnosticActive;
+  // The idle policy must not retain an unverified, changing, diagnostic
+  // or background tunnel. Actual playback still calls verify().
+  bool get canHoldIdleVpn =>
+      vpnRequested && ready.value && _isConnected &&
+      !_busy && !_diagnosticActive && _foreground;
+
   bool get canTestDiagnosticRoute =>
       vpnRequested && !_busy && !_diagnosticActive;
   bool _busy = false, _enabled = true, _initialized = false;

@@ -140,6 +140,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   int? _texture;
   int _parkedId = 0;
   Future<void> _nativeStops = Future.value();
+  bool _stopUnconfirmed = false;
   int _manifest = -1, _media = -1;
   double _ratio = 16 / 9, _rate = 0, _buffer = 0;
   bool _frame = false, _waiting = true, _paused = false;
@@ -176,6 +177,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     try {
       await _bridge.invokeMethod<void>(name, {'id': id});
     } catch (_) {
+      if (name == 'stop' || name == 'park') _stopUnconfirmed = true;
       if (_current(id) && name != 'stop' && name != 'park')
         unawaited(_recover(id, 'Player'));
     }
@@ -544,7 +546,9 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       _bridge.setMethodCallHandler(null);
     }
     final stopped = _stop();
-    unawaited(_smart.leave(_smartSelection, stopped));
+    unawaited(_smart.leave(
+      _smartSelection, stopped, stopConfirmed: () => !_stopUnconfirmed,
+    ));
     _vpnFocus.dispose();
     _autoFocus.dispose();
     _alternateFocus.dispose();

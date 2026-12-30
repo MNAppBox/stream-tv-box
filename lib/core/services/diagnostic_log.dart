@@ -70,6 +70,7 @@ enum Event {
   boundPlayback,
   routeHealth,
   warmRoute,
+  idleVpnHold,
 }
 
 enum Tag {
@@ -257,6 +258,7 @@ enum Metric {
   routeHealthHeaderHosts,
   warmPlayback,
   warmRouteOutcome,
+  idleHoldOutcome,
 }
 
 enum AppErrorKind {
@@ -360,6 +362,7 @@ class DiagnosticLog {
   final _counts = <Event, int>{};
   final _sourceRefreshCounts = <int, int>{};
   final _warmRouteCounts = <int, int>{};
+  final _idleHoldCounts = <int, int>{};
   final _routeHealthCounts = <(Tag, int), int>{};
   final _routeHealthPeaks = <Tag, ({int transport, int header})>{};
   final _starts = <Event, List<int>>{};
@@ -510,6 +513,12 @@ class DiagnosticLog {
         _warmRouteCounts.update(result, (n) => n + 1, ifAbsent: () => 1);
       }
     }
+    if (event == Event.idleVpnHold) {
+      final outcome = values[Metric.idleHoldOutcome];
+      if (outcome is int && outcome >= 1 && outcome <= 7) {
+        _idleHoldCounts.update(outcome, (n) => n + 1, ifAbsent: () => 1);
+      }
+    }
     if (event == Event.routeHealth && (tag == Tag.vpn || tag == Tag.direct)) {
       final kind = values[Metric.routeHealthKind];
       final transport = values[Metric.routeHealthTransportHosts];
@@ -554,6 +563,7 @@ class DiagnosticLog {
             (values[Metric.routeHealthKind] == 3 ||
                 values[Metric.routeHealthKind] == 4)) ||
         event == Event.warmRoute ||
+        event == Event.idleVpnHold ||
         event == Event.playerIssue ||
         event == Event.appError ||
         event == Event.vpnFailure ||
@@ -673,6 +683,13 @@ class DiagnosticLog {
         'warmRouteOutcome=1 Versuch, 2 Bild + laufender Player, 3 Rückfall angefordert, '
         '4 VPN-Bereitschaft verloren. VPN-Intent bezeichnet weiterhin den Tunnel; '
         'kein Nachweis des Internet-Ausgangs. Keine Trainingsdaten für VPN-Qualität oder Routenlernen.',
+    'VPN-Schlafmodus Senderliste: ${List.generate(7, (i) => "${i + 1}=${_idleHoldCounts[i + 1] ?? 0}").join(", ")}',
+    'VPN-Schlafmodus Senderliste: idleHoldOutcome=1 halten (max. 45 s), '
+        '2 Übergabe an Auswahl bei gleicher bereiter Route, 3 Zeit abgelaufen, '
+        '4 Bereitschaft verloren, 5 Modus/Option geändert, 6 Hintergrund, '
+        '7 Übergabe ohne bestätigte Wiederverwendung. durationMs=Haltezeit; '
+        'kein Bildstartnachweis und keine Trainingsdaten. Trennung erfolgt '
+        'über den normalen VPN-Dienst.',
     'VPN-Routenlernen: vpnGeoBackoffMs=temporäre Präferenz nach unklarer Netzwerk-Länderprüfung; vpnGeoBackoffActive=1 bisher erster Kandidat temporär zurückgestellt, anderer Kandidat gewählt. vpnDnsPressureCount=Manifest-DNS-Samples ab 1500 ms des ursprünglichen Kandidaten. Keine Sperre, kein Nachweis einer defekten Route.',
     _healthSummary(Tag.direct),
     _healthSummary(Tag.vpn),
