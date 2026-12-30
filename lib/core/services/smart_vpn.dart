@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'diagnostic_log.dart';
 import 'idle_vpn_hold.dart';
 import 'playback_route_pilot.dart';
+import 'predictive_standby.dart';
 import 'smart_route.dart';
 import 'vpn_service.dart';
 
@@ -37,6 +38,131 @@ class SmartVpn with WidgetsBindingObserver {
   final _idleStatus = ValueNotifier(false);
   ValueListenable<bool> get idleStatus => _idleStatus;
   int _idleRevision = 0;
+  late final _predictive = PredictiveStandby(
+    now: () => _idleClock.elapsedMilliseconds,
+  );
+  IdleVpnLease? _predictiveIdle;
+  bool get predictivePending => _predictive.current != null;
+
+  bool get _predictiveOptIn =>
+      initialized.value &&
+      mode.value == SmartMode.automatic &&
+      PlaybackRoutePilot.enabled.value &&
+      PlaybackRoutePilot.warmDirect.value;
+
+  bool get canPrepareStandby =>
+      _predictive.available &&
+      PredictiveStandby.eligible(
+        automatic: initialized.value && mode.value == SmartMode.automatic,
+        binding: PlaybackRoutePilot.enabled.value,
+        sleepMode: PlaybackRoutePilot.warmDirect.value,
+        directReady: _vpn.canPrepareStandby,
+        homeIdle: _active == null && !idleHeld,
+      );
+
+  /// Called after the home list has rendered. Exactly one optional normal
+  /// connection run; the deadline governs ownership, not native shutdown.
+  Future<void> prepareStandby() async {
+    final attempt = _predictive.begin(
+      eligible: canPrepareStandby,
+      onTimeout: (attempt) => _finishPredictive(attempt, 4),
+    );
+    if (attempt == null) return;
+    _logPredictive(attempt, 1);
+    try {
+      await _vpn.setVpnEnabled(true);
+    } catch (_) {
+      _finishPredictive(attempt, 5);
+      return;
+    }
+    // A channel, mode change or cancellation may already own the service.
+    if (!_predictive.owns(attempt)) return;
+    if (!_predictive.withinBudget(attempt)) {
+      _finishPredictive(attempt, 4);
+      return;
+    }
+    if (!_predictiveOptIn || _active != null || !_idleEligible(stopped: true)) {
+      _finishPredictive(attempt, 5);
+      return;
+    }
+    final lease = _idle.begin(
+      tunnel: _vpn.tunnelId,
+      routeEpoch: _vpn.evidenceRouteEpoch,
+      onExpiry: (lease) => _finishIdle(lease, 3),
+    );
+    if (lease == null) {
+      _finishPredictive(attempt, 5);
+      return;
+    }
+    _predictiveIdle = lease;
+    _finishPredictive(attempt, 2, disconnect: false);
+    _logIdle(lease, 1);
+    _idleStatus.value = true;
+  }
+
+  void _logPredictive(
+    PredictiveAttempt attempt,
+    int outcome, {
+    int? selection,
+  }) {
+    DiagnosticLog.instance.add(
+      Event.predictiveStandby,
+      tag: Tag.vpn,
+      data: {
+        Metric.predictiveOutcome: outcome,
+        Metric.durationMs: _predictive.elapsed(attempt),
+        if (outcome == 2) Metric.evidenceRouteEpoch: _vpn.evidenceRouteEpoch,
+        if (selection != null) Metric.selection: selection,
+      },
+    );
+  }
+
+  void _finishPredictive(
+    PredictiveAttempt attempt,
+    int outcome, {
+    int? selection,
+    bool disconnect = true,
+  }) {
+    if (!_predictive.end(attempt)) return;
+    _logPredictive(attempt, outcome, selection: selection);
+    if (disconnect &&
+        _active == null &&
+        mode.value == SmartMode.automatic &&
+        _vpn.vpnRequested &&
+        !_vpn.diagnosticActive) {
+      _apply(false);
+    }
+  }
+
+  /// Transfer pending ownership synchronously on the home tap, before the
+  /// player widget is built. Its existing route policy decides what to do.
+  void handoffPredictive(int? selection) {
+    final attempt = _predictive.current;
+    if (attempt != null) {
+      _finishPredictive(attempt, 3, selection: selection, disconnect: false);
+    }
+  }
+
+  void cancelPredictiveNavigation() {
+    final attempt = _predictive.current;
+    if (attempt != null) _finishPredictive(attempt, 8);
+    // Settings can start manual diagnostics. Do not retain our home lease
+    // there, and leave the existing post-playback lease policy untouched.
+    final lease = _predictiveIdle;
+    if (lease != null) _finishIdle(lease, 5);
+  }
+
+  void _cancelPredictiveOptIn() {
+    final attempt = _predictive.current;
+    if (attempt != null) _finishPredictive(attempt, 6);
+  }
+
+  void _bindingOptInChanged() {
+    if (PlaybackRoutePilot.enabled.value) return;
+    _cancelPredictiveOptIn();
+    final lease = _predictiveIdle;
+    if (lease != null) _finishIdle(lease, 5);
+  }
 
   int _now() => DateTime.now().millisecondsSinceEpoch;
 
@@ -47,6 +173,7 @@ class SmartVpn with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _vpn.ready.addListener(_idleReadinessChanged);
     PlaybackRoutePilot.warmDirect.addListener(_idleOptInChanged);
+    PlaybackRoutePilot.enabled.addListener(_bindingOptInChanged);
 
     try {
       _prefs = await SharedPreferences.getInstance();
@@ -65,6 +192,7 @@ class SmartVpn with WidgetsBindingObserver {
   SmartPreference preference(String url) => _memory.read(url, _now());
 
   SmartSelection select(String url, {int? diagnosticSelection}) {
+    handoffPredictive(diagnosticSelection);
     final lease = _idle.current;
     final reuseIdle =
         lease != null &&
@@ -128,6 +256,10 @@ class SmartVpn with WidgetsBindingObserver {
     if (selection != null && !current(selection)) return;
     if (selection == null && _active != null) return;
     _idleRevision++;
+    final attempt = _predictive.current;
+    if (attempt != null) {
+      _finishPredictive(attempt, 6, disconnect: false);
+    }
     final lease = _idle.current;
     if (lease != null) _finishIdle(lease, 5, disconnect: false);
     if (mode.value != next) {
@@ -224,6 +356,7 @@ class SmartVpn with WidgetsBindingObserver {
     bool disconnect = true,
   }) {
     if (!_idle.end(lease)) return;
+    if (identical(_predictiveIdle, lease)) _predictiveIdle = null;
     _logIdle(lease, outcome, selection: selection);
     _idleStatus.value = false;
     if (disconnect &&
@@ -244,6 +377,7 @@ class SmartVpn with WidgetsBindingObserver {
 
   void _idleOptInChanged() {
     _idleRevision++;
+    if (!PlaybackRoutePilot.warmDirect.value) _cancelPredictiveOptIn();
     final lease = _idle.current;
     if (lease != null && !PlaybackRoutePilot.warmDirect.value) {
       _finishIdle(lease, 5);
@@ -253,6 +387,8 @@ class SmartVpn with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) return;
+    final attempt = _predictive.current;
+    if (attempt != null) _finishPredictive(attempt, 7);
     _idleRevision++;
     final lease = _idle.current;
     if (lease != null) _finishIdle(lease, 6);

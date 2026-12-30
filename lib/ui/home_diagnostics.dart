@@ -20,6 +20,7 @@ extension _HomeDiagnostics on _HomeScreenState {
     _cancelWarm();
     _cancelRefresh();
     EpgService.instance.cancel();
+    _smart.cancelPredictiveNavigation();
     DiagnosticLog.instance.add(Event.settings);
     await Navigator.of(context)
         .push(MaterialPageRoute<void>(builder: (_) => const SettingsScreen()));

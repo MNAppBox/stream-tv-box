@@ -36,7 +36,9 @@ class SettingsScreen extends StatelessWidget {
             subtitle: const Text(
               'Automatisch · bekannte Direkt-Sender über gebundenes '
               'physisches Netz, VPN bleibt verbunden. In der Senderliste '
-              'bis zu 45 s bereit; andere App-Anfragen können über VPN laufen. '
+              'bis zu 45 s bereit. Mit VPN-Pfadbindung einmalige Vorbereitung '
+              'nach Anzeige der Senderliste (max. 12 s Wartebudget). '
+              'Andere App-Anfragen können über VPN laufen. '
               'Bei Problemen zurück zum bisherigen Modus. Nur bis App-Neustart.',
             ),
             value: enabled,

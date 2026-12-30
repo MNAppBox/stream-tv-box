@@ -164,6 +164,28 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   bool _previewPending = true, _refreshWanted = false, _refreshing = false;
   Timer? _refreshTimer, _guideTimer;
   int _nextCatalogRefresh = 0;
+  bool _standbyFramePending = false;
+
+  bool _canPrepareStandby() =>
+      _canWarm() &&
+      !_loading &&
+      !_refreshing &&
+      !_previewing &&
+      !_previewPending &&
+      _pending == null &&
+      _channels.isNotEmpty &&
+      _smart.canPrepareStandby;
+
+  void _scheduleStandby() {
+    if (_standbyFramePending || !_canPrepareStandby()) return;
+    _standbyFramePending = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _standbyFramePending = false;
+      if (_canPrepareStandby()) unawaited(_smart.prepareStandby());
+    });
+    // scheduleRefresh can itself run after a frame (e.g. route readiness).
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
 
   void _resumeLogos() {
     if (mounted && _holdLogos) setState(() => _holdLogos = false);
@@ -203,6 +225,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   void _scheduleRefresh() {
+    _scheduleStandby();
     _refreshTimer?.cancel();
     _scheduleGuide();
     if (_smart.idleHeld ||
@@ -286,6 +309,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _cancelRefresh();
     EpgService.instance.cancel();
     final selection = DiagnosticLog.instance.select(index);
+    _smart.handoffPredictive(selection);
     Navigator.of(context)
         .push(
           MaterialPageRoute<void>(
@@ -408,6 +432,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _smart.mode.removeListener(_directChanged);
     _smart.initialized.removeListener(_directChanged);
     _playlist.close();
+    _smart.cancelPredictiveNavigation();
     super.dispose();
   }
 

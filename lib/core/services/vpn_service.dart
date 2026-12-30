@@ -82,6 +82,12 @@ class VpnService {
       vpnRequested && ready.value && _isConnected &&
       !_busy && !_diagnosticActive && _foreground;
 
+  // Admission only. setVpnEnabled remains the sole route transition.
+  bool get canPrepareStandby =>
+      directMode && _isDisconnected && !_busy &&
+      !_diagnosticActive && _foreground &&
+      _retryWindow.remaining(_clock.elapsedMilliseconds) == 0;
+
   bool get canTestDiagnosticRoute =>
       vpnRequested && !_busy && !_diagnosticActive;
   bool _busy = false, _enabled = true, _initialized = false;

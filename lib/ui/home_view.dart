@@ -141,7 +141,9 @@ extension _HomeView on _HomeScreenState {
               ValueListenableBuilder<String>(
                 valueListenable: _vpn.message,
                 builder: (_, msg, child) => Text(
-                  'Offline-Liste · $msg',
+                  _smart.predictivePending
+                      ? 'VPN-Standby · $msg'
+                      : 'Offline-Liste · $msg',
                   textAlign: TextAlign.center,
                   maxLines: 3,
                   overflow: TextOverflow.ellipsis,

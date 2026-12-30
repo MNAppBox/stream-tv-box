@@ -74,6 +74,7 @@ enum Event {
   neighborWarm,
   qualityMilestone,
   qualityAction,
+  predictiveStandby,
 }
 
 enum Tag {
@@ -266,6 +267,7 @@ enum Metric {
   qualityAction,
   qualityCapKbps,
   qualityRateKbps,
+  predictiveOutcome,
 }
 
 enum AppErrorKind {
@@ -370,6 +372,7 @@ class DiagnosticLog {
   final _sourceRefreshCounts = <int, int>{};
   final _warmRouteCounts = <int, int>{};
   final _idleHoldCounts = <int, int>{};
+  final _predictiveCounts = <int, int>{};
   final _routeHealthCounts = <(Tag, int), int>{};
   final _routeHealthPeaks = <Tag, ({int transport, int header})>{};
   final _starts = <Event, List<int>>{};
@@ -576,6 +579,12 @@ class DiagnosticLog {
         _idleHoldCounts.update(outcome, (n) => n + 1, ifAbsent: () => 1);
       }
     }
+    if (event == Event.predictiveStandby) {
+      final outcome = values[Metric.predictiveOutcome];
+      if (outcome is int && outcome >= 1 && outcome <= 8) {
+        _predictiveCounts.update(outcome, (n) => n + 1, ifAbsent: () => 1);
+      }
+    }
     if (event == Event.routeHealth && (tag == Tag.vpn || tag == Tag.direct)) {
       final kind = values[Metric.routeHealthKind];
       final transport = values[Metric.routeHealthTransportHosts];
@@ -621,6 +630,7 @@ class DiagnosticLog {
                 values[Metric.routeHealthKind] == 4)) ||
         event == Event.warmRoute ||
         event == Event.idleVpnHold ||
+        event == Event.predictiveStandby ||
         event == Event.playerIssue ||
         event == Event.appError ||
         event == Event.vpnFailure ||
@@ -788,10 +798,17 @@ class DiagnosticLog {
     'VPN-Schlafmodus Senderliste: ${List.generate(7, (i) => "${i + 1}=${_idleHoldCounts[i + 1] ?? 0}").join(", ")}',
     'VPN-Schlafmodus Senderliste: idleHoldOutcome=1 halten (max. 45 s), '
         '2 Übergabe an Auswahl bei gleicher bereiter Route, 3 Zeit abgelaufen, '
-        '4 Bereitschaft verloren, 5 Modus/Option geändert, 6 Hintergrund, '
+        '4 Bereitschaft verloren, 5 Modus/Option/Navigation geändert, 6 Hintergrund, '
         '7 Übergabe ohne bestätigte Wiederverwendung. durationMs=Haltezeit; '
         'kein Bildstartnachweis und keine Trainingsdaten. Trennung erfolgt '
         'über den normalen VPN-Dienst.',
+    'VPN-Standby v1: ${List.generate(8, (i) => "${i + 1}=${_predictiveCounts[i + 1] ?? 0}").join(", ")}',
+    'VPN-Standby v1: predictiveOutcome=1 Vorbereitung, 2 bereit + Haltezeit '
+        'gestartet, 3 laufende Vorbereitung an Auswahl übergeben, '
+        '4 Wartebudget erreicht, 5 nicht bereit, 6 Modus/Option geändert, '
+        '7 Hintergrund, 8 Navigation. Einmal pro App-Sitzung, maximal 12 s '
+        'Wartebudget; native Trennung kann länger dauern. Bereite Route '
+        'unterliegt bestehender 45-s-Haltezeit. Kein Bildstartnachweis.',
     'VPN-Routenlernen: vpnGeoBackoffMs=temporäre Präferenz nach unklarer Netzwerk-Länderprüfung; vpnGeoBackoffActive=1 bisher erster Kandidat temporär zurückgestellt, anderer Kandidat gewählt. vpnDnsPressureCount=Manifest-DNS-Samples ab 1500 ms des ursprünglichen Kandidaten. Keine Sperre, kein Nachweis einer defekten Route.',
     _healthSummary(Tag.direct),
     _healthSummary(Tag.vpn),
