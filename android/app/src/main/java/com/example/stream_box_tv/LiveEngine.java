@@ -67,6 +67,46 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
     private Surface surface;
     private OkHttpClient client;
     private BoundPlaybackNetwork playbackBinding;
+    private RouteHttpSession httpSession;
+    private long httpIdleSince;
+    private final RouteClientSlots<ClientSlot> httpSlots =
+            new RouteClientSlots<>(this::retireSlot);
+
+    private static final class ClientSlot {
+        final BoundPlaybackNetwork binding;
+        final OkHttpClient base;
+
+        ClientSlot(BoundPlaybackNetwork binding) {
+            this.binding = binding;
+            OkHttpClient.Builder builder = new OkHttpClient.Builder()
+                    .connectionPool(new ConnectionPool(6, 60, TimeUnit.SECONDS))
+                    .connectTimeout(7, TimeUnit.SECONDS)
+                    .readTimeout(12, TimeUnit.SECONDS);
+            if (binding != null) binding.configure(builder);
+            base = builder.build();
+        }
+
+        boolean current() { return binding == null || binding.current(); }
+    }
+
+    // Only local Android network snapshots; no HEAD, DNS or geo requests.
+    private final Runnable routeSweep = new Runnable() {
+        @Override public void run() {
+            if (disposed) return;
+            if (player == null && client == null && RouteClientSlots.idleExpired(
+                    httpIdleSince, SystemClock.elapsedRealtime())) {
+                clearPool();
+                return;
+            }
+            httpSlots.prune(ClientSlot::current);
+            if (httpSlots.hasBoundPools()) handler.postDelayed(this, 5000);
+        }
+    };
+
+    private void scheduleRouteSweep() {
+        handler.removeCallbacks(routeSweep);
+        if (httpSlots.hasBoundPools()) handler.postDelayed(routeSweep, 5000);
+    }
     private long session, tunnel, opened, manifestMs, mediaMs, setupMs, frameMs;
     private long manifestRequestMs, manifestLoadMs, mediaCompleteMs, firstPlayingMs;
     private final OriginWarmup warmup = new OriginWarmup(this::cleanupFailure);
@@ -105,16 +145,67 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         }
     }
 
-    private void ensureClient() {
-        // Keep connections for consecutive segments, never across VPN switches.
-        if (client == null) {
-            OkHttpClient.Builder builder = new OkHttpClient.Builder()
-                    .connectionPool(new ConnectionPool(6, 60, TimeUnit.SECONDS))
-                    .connectTimeout(7, TimeUnit.SECONDS)
-                    .readTimeout(12, TimeUnit.SECONDS);
-            if (playbackBinding != null) playbackBinding.configure(builder);
-            client = builder.build();
+    private void beginHttpSession(ClientSlot slot) {
+        // A separate dispatcher per session prevents a late cancellation from
+        // touching the next player's calls. Only this lane's base pool is shared.
+        httpSession = RouteHttpSession.open(slot.base);
+        client = httpSession.client;
+        playbackBinding = slot.binding;
+    }
+
+    private void sealHttpSession() {
+        if (httpSession != null) httpSession.seal();
+    }
+
+    private void endHttpSession() {
+        sealHttpSession();
+        final OkHttpClient old = client;
+        client = null;
+        httpSession = null;
+        warmup.cancel();
+        if (old == null) return;
+        httpIdleSince = SystemClock.elapsedRealtime();
+        cancelCalls(old);
+        // Keep the lane's pool, but never reuse the previous session dispatcher.
+        clean(13, () -> old.dispatcher().executorService().shutdown());
+    }
+
+    private void retireSlot(ClientSlot slot) {
+        if (slot.binding != null) {
+            slot.binding.revoke();
+            if (slot.binding == playbackBinding && client != null) {
+                // A passive sweep may discover loss while a player still exists.
+                // Terminate only that session; tick/recovery reports the loss.
+                sealHttpSession();
+                warmup.cancel();
+                cancelCalls(client);
+            }
         }
+        // Base client is never used to execute a request; only derived sessions
+        // use its pool. Their scopes and dispatchers are retired separately.
+        clean(4, () -> slot.base.connectionPool().evictAll());
+    }
+
+    private ClientSlot prepareSlot(long generation, boolean bound,
+                                   Boolean expectedVpn, boolean warmDirect) {
+        if (bound && expectedVpn == null) return null;
+        httpSlots.prepare(generation, bound);
+        tunnel = generation;
+        httpSlots.prune(ClientSlot::current);
+        RouteClientSlots.Lane lane = !bound ? RouteClientSlots.Lane.DEFAULT
+                : warmDirect ? RouteClientSlots.Lane.WARM_DIRECT
+                : expectedVpn ? RouteClientSlots.Lane.VPN : RouteClientSlots.Lane.DIRECT;
+        ClientSlot slot = httpSlots.get(lane);
+        if (slot != null && slot.current()) return slot;
+        BoundPlaybackNetwork binding = bound
+                ? (warmDirect ? BoundPlaybackNetwork.captureWarmDirect(activity)
+                              : BoundPlaybackNetwork.capture(activity, expectedVpn))
+                : null;
+        if (bound && binding == null) return null;
+        openStage = 4;
+        slot = new ClientSlot(binding);
+        httpSlots.put(lane, slot);
+        return slot;
     }
 
     private void cleanupFailure(int stage, RuntimeException error, long ms) {
@@ -171,17 +262,10 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
     }
 
     private void clearPool() {
-        final OkHttpClient old = client;
-        client = null;
-        if (playbackBinding != null) playbackBinding.revoke();
+        endHttpSession();
         playbackBinding = null;
-        warmup.cancel();
-        if (old == null) return;
-        cancelCalls(old);
-        clean(4, () -> old.connectionPool().evictAll());
-        // Derived clients share this dispatcher. This pool is retired, never
-        // reused; allow already running callbacks to finish without new work.
-        clean(13, () -> old.dispatcher().executorService().shutdown());
+        httpSlots.clear();
+        handler.removeCallbacks(routeSweep);
     }
     private boolean frame, addedScreenFlag;
     private int height, segments;
@@ -228,13 +312,12 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
                     Number network = call.argument("tunnel");
                     String origin = call.argument("origin");
                     if (network != null && network.longValue() > 0 && origin != null) {
-                        // Home warm-up uses the established default client only.
-                        // A bound pool must not be used by a later unbound warm-up.
-                        if (tunnel != network.longValue() || playbackBinding != null) {
-                            clearPool();
-                            tunnel = network.longValue();
-                        }
-                        ensureClient();
+                        // Unbound home warming is exclusive; never borrow a
+                        // bound client's sockets or DNS.
+                        endHttpSession();
+                        ClientSlot slot = prepareSlot(network.longValue(), false, null, false);
+                        beginHttpSession(slot);
+                        scheduleRouteSweep();
                         warmup.start(client, origin);
                     }
                 }
@@ -286,21 +369,27 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
                         || initial.longValue() < playerSeed
                         || Boolean.TRUE.equals(call.argument("freshEstimate"))) release();
                 openStage = 2;
-                if (replaceClient) {
-                    clearPool();
-                    tunnel = network.longValue();
-                }
-                boolean retained = bound && playbackBinding != null && client != null;
-                if (bound && playbackBinding == null && expectedVpn != null) {
-                    playbackBinding = warmDirect
-                            ? BoundPlaybackNetwork.captureWarmDirect(activity)
-                            : BoundPlaybackNetwork.capture(activity, expectedVpn);
-                }
-                if (bound && (playbackBinding == null || !playbackBinding.current())) {
+                // Player replacement (decoder lifecycle) is still governed by
+                // the original rules. A lane change is not a pool retirement.
+                endHttpSession();
+                RouteClientSlots.Lane lane = !bound ? RouteClientSlots.Lane.DEFAULT
+                        : warmDirect ? RouteClientSlots.Lane.WARM_DIRECT
+                        : Boolean.TRUE.equals(expectedVpn) ? RouteClientSlots.Lane.VPN
+                        : RouteClientSlots.Lane.DIRECT;
+                // Compare identity with the result of generation/lease validation.
+                // Outcome=2 means the base client was retained, not that any
+                // particular HTTP call reused a socket.
+                ClientSlot previous = httpSlots.get(lane);
+                ClientSlot selected = prepareSlot(network.longValue(), bound, expectedVpn, warmDirect);
+                if (selected == null || !selected.current()) {
                     clearPool();
                     result.error("BOUND_ROUTE", "Netzwerkpfad nicht verfügbar", null);
                     return;
                 }
+                boolean retained = bound && selected == previous;
+                openStage = 4;
+                beginHttpSession(selected);
+                scheduleRouteSweep();
                 resetNeighborWarm();
                 List<?> origins = call.argument("neighborOrigins");
                 // Only the new Flutter policy may opt the bound warm-direct
@@ -379,7 +468,6 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
             surface = new Surface(texture.surfaceTexture());
         }
         openStage = 4;
-        ensureClient();
         OkHttpDataSource.Factory http = new OkHttpDataSource.Factory(client)
                 .setUserAgent("StreamBoxTV/1.5 (Android)");
         // Only track the first actual manifest call; no extra requests.
@@ -584,6 +672,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
             if (player == null || !error.isEmpty()) return;
             if (playbackBinding != null && !playbackBinding.current()) {
                 error = "Gebundener Netzwerkpfad";
+                sealHttpSession();
                 warmup.cancel();
                 cancelCalls(client);
                 clean(14, player::pause);
@@ -711,6 +800,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         playbackListener = null;
         analyticsListener = null;
         userWantsPlay = false;
+        sealHttpSession();
         player.pause();
         player.setAudioAttributes(AudioAttributes.DEFAULT, false);
         player.stop();
@@ -722,8 +812,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
             return;
         }
         quality.discard();
-        warmup.cancel();
-        cancelCalls(client);
+        endHttpSession();
         handler.postDelayed(expirePark, 3000);
     }
 
@@ -747,6 +836,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         handler.removeCallbacks(expirePark);
         handler.removeCallbacks(tick);
         resetNeighborWarm();
+        sealHttpSession();
         clean(6, () -> screen(false));
         boolean released = true;
         if (old != null) {
@@ -757,7 +847,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         }
         if (oldSurface != null) clean(11, oldSurface::release);
         if (oldTexture != null) clean(12, oldTexture::release);
-        cancelCalls(client);
+        endHttpSession();
         if (!released) {
             releaseFailed = true;
             clearPool();

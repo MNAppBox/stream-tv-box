@@ -42,6 +42,9 @@ jobs:
               'test/native/AdaptiveQualityPolicyTest.java',
               java + 'BoundPlaybackNetwork.java',
               java + 'PlaybackRouteLease.java',
+              java + 'RouteClientSlots.java',
+              java + 'RouteHttpSession.java',
+              'test/native/RouteClientSlotsTest.java',
               'lib/core/services/playback_route_pilot.dart',
               'test/playback_route_pilot_test.dart',
               'test/source_refresh_test.dart',
@@ -60,6 +63,8 @@ jobs:
               'BoundPlaybackNetwork.capture(',
               'reportBoundPlayback(',
               'quality.observe(',
+              'new RouteClientSlots<>(',
+              'RouteHttpSession.open(',
               'adaptiveQuality',
           )):
               print('::error::LiveEngine.java is missing the bound playback implementation')
@@ -82,9 +87,11 @@ jobs:
           src=android/app/src/main/java/com/example/stream_box_tv
           javac --release 17 -d "$out" \
             "$src/PlaybackRouteLease.java" test/native/PlaybackRouteLeaseTest.java \
+            "$src/RouteClientSlots.java" test/native/RouteClientSlotsTest.java \
             "$src/NeighborWarmGate.java" test/native/NeighborWarmGateTest.java \
             "$src/AdaptiveQualityPolicy.java" test/native/AdaptiveQualityPolicyTest.java
           java -cp "$out" com.example.stream_box_tv.PlaybackRouteLeaseTest
+          java -cp "$out" com.example.stream_box_tv.RouteClientSlotsTest
           java -cp "$out" com.example.stream_box_tv.NeighborWarmGateTest
           java -cp "$out" com.example.stream_box_tv.AdaptiveQualityPolicyTest
 
