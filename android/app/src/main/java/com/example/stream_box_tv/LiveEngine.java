@@ -72,6 +72,8 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
     private final OriginWarmup warmup = new OriginWarmup(this::cleanupFailure);
     private ManifestTiming manifestTiming;
     private final NeighborWarmGate neighborGate = new NeighborWarmGate();
+    private final LiveQualityGuard quality = new LiveQualityGuard();
+    private boolean reached720, reached1080;
     private final List<String> neighborOrigins = new ArrayList<>();
 
     private void resetNeighborWarm() {
@@ -313,7 +315,8 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
                     }
                 }
                 open(id.longValue(), url, initial.longValue(),
-                        Boolean.TRUE.equals(call.argument("inspectTracks")), resilient);
+                        Boolean.TRUE.equals(call.argument("inspectTracks")), resilient,
+                        Boolean.TRUE.equals(call.argument("adaptiveQuality")));
                 reportBoundPlayback(id.longValue(), bound ? (retained ? 2 : 1) : 5);
                 result.success(texture.id());
                 return;
@@ -322,7 +325,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
                 switch (call.method) {
                     case "stop": release(); break;
                     case "park": park(); break;
-                    case "pause": userWantsPlay = false; warmup.cancel(); neighborGate.observe(0, false, 0);
+                    case "pause": userWantsPlay = false; quality.suspend(); warmup.cancel(); neighborGate.observe(0, false, 0);
                         player.pause(); screen(false); break;
                     case "play": userWantsPlay = true; player.play(); screen(true); break;
                     default: result.notImplemented(); return;
@@ -355,12 +358,13 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
     }
 
     private void open(long id, String url, long initial, boolean inspectTracks,
-                      boolean resilient) {
+                      boolean resilient, boolean adaptiveQuality) {
         session = id;
         opened = SystemClock.elapsedRealtime();
         manifestMs = mediaMs = setupMs = frameMs = -1;
         manifestRequestMs = manifestLoadMs = mediaCompleteMs = firstPlayingMs = -1;
         frame = false;
+        reached720 = reached1080 = false;
         segments = height = 0;
         videoBytes = videoLoadMs = mediaBytes = mediaLoads = manifestBytes = manifestLoads = 0;
         ratio = 16.0 / 9;
@@ -403,6 +407,12 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         }
         openStage = 6;
         final ExoPlayer p = player;
+        // Quality guard is optional and cannot break a previously valid open.
+        try { quality.begin(p, adaptiveQuality && !inspectTracks); }
+        catch (RuntimeException failure) {
+            quality.discard();
+            cleanupFailure(30, failure, 0);
+        }
         p.setVideoSurface(surface);
         p.setAudioAttributes(AudioAttributes.DEFAULT, true);
         userWantsPlay = true;
@@ -412,6 +422,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
             @Override public void onPlayWhenReadyChanged(boolean ready, int reason) {
                 if (p != player || parked || session != id) return;
                 lastIntentReason = reason;
+                if (!ready) quality.suspend();
                 // A single startup-only retry. Never override an explicit pause,
                 // background activity or a focus loss after playback has begun.
                 if (!ready && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS
@@ -425,6 +436,10 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
                         }
                     }, 250);
                 }
+            }
+            @Override public void onPlaybackSuppressionReasonChanged(int reason) {
+                if (p == player && !parked && session == id
+                        && reason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) quality.suspend();
             }
             @Override public void onRenderedFirstFrame() {
                 if (p != player || parked || session != id || frame) return;
@@ -479,6 +494,13 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
             @Override public void onLoadCompleted(EventTime time, LoadEventInfo info,
                                                    MediaLoadData data) {
                 if (p != player || parked || session != id) return;
+                if (firstPlayingMs >= 0 && userWantsPlay && error.isEmpty()) {
+                    try { quality.sample(SystemClock.elapsedRealtime(), p, info, data); }
+                    catch (RuntimeException failure) {
+                        quality.disable(p);
+                        reportQualityFailure(33, failure);
+                    }
+                }
                 if (data.dataType == C.DATA_TYPE_MANIFEST) {
                     manifestBytes += Math.max(0L, info.bytesLoaded);
                     manifestLoads++;
@@ -568,10 +590,48 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
                 emit();
                 return;
             }
+            observeQuality();
             emit();
             handler.postDelayed(this, 1000);
         }
     };
+
+    private void observeQuality() {
+        if (player == null || parked || !userWantsPlay || !error.isEmpty()) return;
+        try {
+            AdaptiveQualityPolicy.Decision decision = quality.observe(
+                    SystemClock.elapsedRealtime(), player, firstPlayingMs >= 0);
+            if (decision == null) return;
+            Map<String, Object> status = new HashMap<>();
+            status.put("id", session);
+            status.put("qualityAction", decision.reason);
+            status.put("qualityCapKbps", decision.capBps == AdaptiveQualityPolicy.UNLIMITED
+                    ? 0 : decision.capBps / 1000.0);
+            if (decision.rateBps > 0) status.put("qualityRateKbps", decision.rateBps / 1000.0);
+            status.put("bufferMs", player.getTotalBufferedDuration());
+            status.put("height", height);
+            channel.invokeMethod("qualityAction", status);
+        } catch (RuntimeException failure) {
+            reportQualityFailure(31, failure);
+        }
+    }
+
+    private void reportQualityFailure(int stage, RuntimeException failure) {
+        cleanupFailure(stage, failure, 0);
+        Map<String, Object> status = new HashMap<>();
+        status.put("id", session);
+        status.put("qualityAction", 5);
+        channel.invokeMethod("qualityAction", status);
+    }
+
+    private void qualityMilestone(int target, long now) {
+        Map<String, Object> status = new HashMap<>();
+        status.put("id", session);
+        status.put("qualityTarget", target);
+        status.put("totalMs", now - opened);
+        status.put("height", height);
+        channel.invokeMethod("qualityMilestone", status);
+    }
 
     private void emit() {
         if (player == null || parked) return;
@@ -614,6 +674,18 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         status.put("error", error);
         if (manifestTiming != null) manifestTiming.append(status);
         channel.invokeMethod("status", status);
+        if (firstPlayingMs >= 0 && userWantsPlay && player.isPlaying()
+                && error.isEmpty() && height > 0) {
+            long now = SystemClock.elapsedRealtime();
+            if (!reached720 && height >= 720) {
+                reached720 = true;
+                qualityMilestone(720, now);
+            }
+            if (!reached1080 && height >= 1080) {
+                reached1080 = true;
+                qualityMilestone(1080, now);
+            }
+        }
     }
 
     private void screen(boolean active) {
@@ -643,6 +715,13 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         player.setAudioAttributes(AudioAttributes.DEFAULT, false);
         player.stop();
         player.clearMediaItems();
+        try { quality.restore(player); }
+        catch (RuntimeException failure) {
+            cleanupFailure(32, failure, 0);
+            release();
+            return;
+        }
+        quality.discard();
         warmup.cancel();
         cancelCalls(client);
         handler.postDelayed(expirePark, 3000);
@@ -655,6 +734,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         final Surface oldSurface = surface;
         final TextureRegistry.SurfaceTextureEntry oldTexture = texture;
         player = null;
+        quality.discard();
         playbackListener = null;
         analyticsListener = null;
         surface = null;

@@ -429,6 +429,8 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
         ),
         'warmNeighborOrigins': warm,
         'inspectTracks': !warm && _probe.active,
+        'adaptiveQuality': !_vpn.diagnosticActive &&
+            !_comparisonBudget.active && !_probe.active,
         'tunnel': _vpn.tunnelId,
         'initial': initial,
         'resilient': _resilient,

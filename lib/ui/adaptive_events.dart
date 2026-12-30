@@ -39,6 +39,43 @@ extension _AdaptiveEvents on _AdaptiveScreenState {
       }
       return;
     }
+    if (call.method == 'qualityAction' || call.method == 'qualityMilestone') {
+      final data = call.arguments;
+      if (data is! Map ||
+          data['id'] is! int ||
+          !_current(data['id'] as int) ||
+          _moving ||
+          _background ||
+          _paused ||
+          !_vpn.ready.value ||
+          _vpn.diagnosticActive ||
+          _diagTunnel != _vpn.tunnelId ||
+          _diagEvidenceEpoch != _vpn.evidenceRouteEpoch ||
+          _diagEvidenceIntent != (_vpn.vpnRequested ? 1 : 0)) return;
+      num? n(String key) => data[key] is num ? data[key] as num : null;
+      if (call.method == 'qualityMilestone') {
+        final target = n('qualityTarget');
+        if ((target == 720 || target == 1080) && n('totalMs') != null) {
+          _diag(Event.qualityMilestone, tag: Tag.native, data: {
+            Metric.qualityTarget: target,
+            Metric.totalMs: n('totalMs'),
+            Metric.height: n('height'),
+          });
+        }
+      } else {
+        final action = n('qualityAction');
+        if (action is int && action >= 1 && action <= 5) {
+          _diag(Event.qualityAction, tag: Tag.native, data: {
+            Metric.qualityAction: action,
+            Metric.qualityCapKbps: n('qualityCapKbps'),
+            Metric.qualityRateKbps: n('qualityRateKbps'),
+            Metric.bufferMs: n('bufferMs'),
+            Metric.height: n('height'),
+          });
+        }
+      }
+      return;
+    }
     if (call.method != 'status') return;
     final data = call.arguments as Map;
     final id = data['id'] as int;

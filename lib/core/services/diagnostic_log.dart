@@ -72,6 +72,8 @@ enum Event {
   warmRoute,
   idleVpnHold,
   neighborWarm,
+  qualityMilestone,
+  qualityAction,
 }
 
 enum Tag {
@@ -260,6 +262,10 @@ enum Metric {
   warmPlayback,
   warmRouteOutcome,
   idleHoldOutcome,
+  qualityTarget,
+  qualityAction,
+  qualityCapKbps,
+  qualityRateKbps,
 }
 
 enum AppErrorKind {
@@ -370,6 +376,8 @@ class DiagnosticLog {
   final _laneStarts = <(String, Event), List<int>>{};
   final _laneHeights = <String, List<int>>{};
   final _laneWarm = <String, int>{};
+  final _qualityTimes = <(String, int), List<int>>{};
+  final _qualityActions = <(String, int), int>{};
   final _httpTimes = <Metric, List<int>>{};
   final _pending = <int, ({int at, bool zap})>{};
   final _selectionTimes = <bool, List<int>>{};
@@ -496,6 +504,26 @@ class DiagnosticLog {
         }
         if (event == Event.neighborWarm) {
           _laneWarm.update(lane, (n) => n + 1, ifAbsent: () => 1);
+        }
+      }
+    }
+    if (tag == Tag.native &&
+        (event == Event.qualityMilestone || event == Event.qualityAction)) {
+      final lane = _nativeLane(values);
+      final target = values[Metric.qualityTarget];
+      final height = values[Metric.height];
+      final action = values[Metric.qualityAction];
+      if (lane != null) {
+        if (event == Event.qualityMilestone &&
+            target is int && (target == 720 || target == 1080) &&
+            height != null && height >= target && height <= 8640) {
+          _remember(_qualityTimes.putIfAbsent((lane, target), () => []),
+              values[Metric.totalMs]);
+        }
+        if (event == Event.qualityAction &&
+            action is int && action >= 1 && action <= 5) {
+          _qualityActions.update((lane, action), (n) => n + 1,
+              ifAbsent: () => 1);
         }
       }
     }
@@ -697,6 +725,21 @@ class DiagnosticLog {
         'Native Zeiten ab native open; gemeldete Bildhöhe bei firstPlaying, '
         'je maximal 128 gültige Samples. Nachbar-Warmup zählt eingereihte '
         'HTTPS-HEAD-Aufrufe, nicht erfolgreiche Verbindungen oder Socket-Reuse.',
+    for (final lane in ['direct', 'vpn', 'warmDirect']) ...[
+      _summary('720p erreicht $lane', _qualityTimes[(lane, 720)]),
+      _summary('1080p erreicht $lane', _qualityTimes[(lane, 1080)]),
+      'Qualitätsregelung $lane: ${List.generate(5, (i) => '${i + 1}=${_qualityActions[(lane, i + 1)] ?? 0}').join(', ')}',
+    ],
+    'Phase 4B: native open bis erstmals gemeldete Bildhöhe bei laufendem Player; '
+        'nur erreichte Schwellen, nicht erreichte/abgebrochene Versuche fehlen. '
+        'Keine Aussage zur Verfügbarkeit einer HD-Variante. '
+        'qualityAction=1 Bitratenlimit bei Puffer-/Download-Druck, '
+        '2 bei erneutem Puffern, 3 Limit stufenweise angehoben, '
+        '4 ursprüngliche Auswahlparameter wiederhergestellt, 5 Eingriff fehlgeschlagen. '
+        'qualityCapKbps=0 ursprüngliche Parameter, sonst angefordertes Limit; '
+        'keine Garantie der sofort gewählten Auflösung. qualityRateKbps=Minimum '
+        'frischer abgeschlossener Video-Downloads (mindestens zwei, für Anhebung drei). '
+        'Keine separaten Messanfragen, kein neues VPN-Lernen.',
     _summary('Erste HLS-Liste', _starts[Event.manifest]),
     _summary('Alternativer Wiedergabestart', _starts[Event.legacyStarted]),
     _summary('Manifest DNS', _httpTimes[Metric.httpDnsMs]),
