@@ -15,12 +15,29 @@ extension _AdaptiveEvents on _AdaptiveScreenState {
       }
       return;
     }
+    if (call.method == 'boundPlayback') {
+      final data = call.arguments;
+      if (data is Map && data['id'] is int && _current(data['id'] as int)) {
+        final outcome = data['outcome'];
+        if (outcome is int && (outcome == 1 || outcome == 2)) {
+          _diag(Event.boundPlayback, tag: Tag.native, data: {
+            Metric.boundPlaybackOutcome: outcome,
+            Metric.vpnEnabled: _vpn.vpnRequested ? 1 : 0,
+          });
+        }
+      }
+      return;
+    }
     if (call.method != 'status') return;
     final data = call.arguments as Map;
     final id = data['id'] as int;
     if (!_current(id) || _moving || _background) return;
     _diagTransport(data);
     final problem = data['error'] as String;
+    if (problem == 'Gebundener Netzwerkpfad') {
+      _haltBoundPlayback(id, 3);
+      return;
+    }
     if (problem.isNotEmpty) {
       await _recover(id, problem);
       return;

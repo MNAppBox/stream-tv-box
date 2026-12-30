@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../core/services/diagnostic_runtime.dart';
 import '../core/services/vpn_service.dart';
 import '../core/services/smart_vpn.dart';
+import '../core/services/playback_route_pilot.dart';
 import 'vpn_switch.dart';
 import 'diagnostic_export_screen.dart';
 import 'vpn_diagnostics_screen.dart';
@@ -16,6 +17,18 @@ class SettingsScreen extends StatelessWidget {
     body: ListView(
       children: [
         const _RoutingSettings(),
+        ValueListenableBuilder<bool>(
+          valueListenable: PlaybackRoutePilot.enabled,
+          builder: (context, enabled, _) => SwitchListTile(
+            title: const Text('VPN-Pfadbindung (experimentell)'),
+            subtitle: const Text(
+              'Nativer HLS-Player · aktueller Netzwerkpfad. '
+              'Kein VPN-Bypass. Nur bis App-Neustart.',
+            ),
+            value: enabled,
+            onChanged: (value) => PlaybackRoutePilot.enabled.value = value,
+          ),
+        ),
         ListTile(
           leading: const Icon(Icons.vpn_lock),
           title: const Text('WireGuard VPN'),

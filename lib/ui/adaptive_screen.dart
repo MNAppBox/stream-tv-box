@@ -9,6 +9,7 @@ import '../core/services/comparison_budget.dart';
 import '../core/services/live_health.dart';
 import '../core/services/neighbor_origins.dart';
 import '../core/services/playback_recovery.dart';
+import '../core/services/playback_route_pilot.dart';
 import '../core/services/request_guard.dart';
 import '../core/services/manifest_attempt.dart';
 import '../core/services/source_failover.dart';
@@ -359,6 +360,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
         unawaited(_recover(id, ''));
       }
     });
+    final boundPlayback = PlaybackRoutePilot.enabled.value;
     try {
       _attempt
         ..reset()
@@ -397,12 +399,15 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
         'initial': initial,
         'resilient': _resilient,
         'freshEstimate': initial < normal || _runtime.retried,
+        'boundPlayback': boundPlayback,
+        'expectedVpn': _vpn.vpnRequested,
       };
       int? texture;
       try {
         texture = await _bridge.invokeMethod<int>('open', arguments);
       } on PlatformException catch (error) {
         if (!_current(id)) return;
+        if (error.code == 'BOUND_ROUTE') rethrow;
         final detail = error.details;
         if (error.code == 'PLAYER' && detail == 1200) {
           _diag(Event.playerIssue, tag: Tag.native,
@@ -444,13 +449,49 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       if (texture == null) {
         _diag(Event.playerIssue, tag: Tag.native,
             data: {Metric.nativeOpenFault: 7});
-        await _compatibility();
+        if (boundPlayback) {
+          _haltBoundPlayback(id, 4);
+        } else {
+          await _compatibility();
+        }
       } else {
         setState(() => _texture = texture);
       }
+    } on PlatformException catch (error) {
+      if (!_current(id)) return;
+      if (boundPlayback) {
+        _haltBoundPlayback(id, error.code == 'BOUND_ROUTE' ? 3 : 4);
+      } else {
+        await _compatibility(reason: 3);
+      }
     } catch (_) {
-      if (_current(id)) await _compatibility(reason: 3);
+      if (!_current(id)) return;
+      if (boundPlayback) {
+        _haltBoundPlayback(id, 4);
+      } else {
+        await _compatibility(reason: 3);
+      }
     }
+  }
+
+  void _haltBoundPlayback(int id, int outcome) {
+    if (!_current(id)) return;
+    _diag(Event.boundPlayback, tag: Tag.native, data: {
+      Metric.boundPlaybackOutcome: outcome,
+      Metric.vpnEnabled: _vpn.vpnRequested ? 1 : 0,
+    });
+    _resetComparisonBudget(outcome: 5);
+    _reconnect.reset();
+    _start.stop();
+    _sourceStart.stop();
+    unawaited(_stop());
+    setState(() {
+      _frame = _waiting = false;
+      _overlay = true;
+      _error = outcome == 3
+          ? 'VPN-Pfadbindung: Netzwerkpfad nicht verfügbar'
+          : 'VPN-Pfadbindung: Playerstart fehlgeschlagen';
+    });
   }
 
   void _redraw(VoidCallback callback) => setState(callback);

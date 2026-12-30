@@ -67,6 +67,7 @@ enum Event {
   vpnFallbackOrder,
   supplementalCatalog,
   supplementalMerge,
+  boundPlayback,
 }
 
 enum Tag {
@@ -245,6 +246,7 @@ enum Metric {
   vpnGeoBackoffMs,
   vpnGeoBackoffActive,
   vpnDnsPressureCount,
+  boundPlaybackOutcome,
 }
 
 enum AppErrorKind {
@@ -510,7 +512,8 @@ class DiagnosticLog {
       for (final e in values.entries)
         '${e.key.name}=${e.value is int ? e.value : e.value.toStringAsFixed(2)}',
     ].join(' | ');
-    if (event == Event.playerIssue ||
+    if (event == Event.boundPlayback ||
+        event == Event.playerIssue ||
         event == Event.appError ||
         event == Event.vpnFailure ||
         event == Event.playerFailure ||
@@ -609,6 +612,10 @@ class DiagnosticLog {
         'startupTransportCode=1 TCP fehlgeschlagen, 2 TLS noch offen, 3 TLS fehlgeschlagen. '
         'Keine Aussage über die Gültigkeit des Links.',
     'VPN-Fallback: vpnFallbackReason=1 anderer VPNBook-Host und anderes Protokoll nach nicht schlüssiger Netzwerk-Länderprüfung; keine endgültige Fehlerursache.',
+    'VPN-Pfadbindung: boundPlaybackOutcome=1 neuer gebundener Client, '
+        '2 vorhandener Client behalten (keine Aussage über Socket-Wiederverwendung), '
+        '3 Netzwerkpfad nicht verfügbar/ungültig, 4 nativer Playerstart fehlgeschlagen. '
+        'Kein Nachweis eines bestimmten Internet-Ausgangs.',
     'VPN-Routenlernen: vpnGeoBackoffMs=temporäre Präferenz nach unklarer Netzwerk-Länderprüfung; vpnGeoBackoffActive=1 bisher erster Kandidat temporär zurückgestellt, anderer Kandidat gewählt. vpnDnsPressureCount=Manifest-DNS-Samples ab 1500 ms des ursprünglichen Kandidaten. Keine Sperre, kein Nachweis einer defekten Route.',
     'Zusatzlisten: supplementalSource=1 DE, 2 Auto, 3 Kodinerds (AUTO BILD TV ausgesetzt); '
         'supplementalOutcome=1 gültige Liste, 2 Zeitlimit, 3 HTTP-Fehler, '

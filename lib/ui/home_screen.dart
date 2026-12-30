@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/services/live_health.dart';
+import '../core/services/playback_route_pilot.dart';
 import '../core/services/direct_access.dart';
 
 import '../core/models/channel.dart';
@@ -59,7 +60,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
     _cancelWarm(keepNavigation: true);
     _highlighted = channel;
-    if (!_vpn.ready.value ||
+    if (PlaybackRoutePilot.enabled.value ||
+        !_vpn.ready.value ||
         !_canWarm() ||
         _navigationClock.elapsedMilliseconds - _lastNavigation > 450)
       return;
@@ -74,7 +76,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _warm.schedule(target.url, (origin) async {
       try {
         await _vpn.verify();
-        if (_highlighted != channel ||
+        if (PlaybackRoutePilot.enabled.value ||
+            _highlighted != channel ||
             !_canWarm() ||
             !_vpn.ready.value ||
             tunnel != _vpn.tunnelId)
