@@ -19,7 +19,7 @@ extension _AdaptiveEvents on _AdaptiveScreenState {
       final data = call.arguments;
       if (data is Map && data['id'] is int && _current(data['id'] as int)) {
         final outcome = data['outcome'];
-        if (outcome is int && (outcome == 1 || outcome == 2)) {
+        if (outcome is int && (outcome == 1 || outcome == 2 || outcome == 5)) {
           _diag(Event.boundPlayback, tag: Tag.native, data: {
             Metric.boundPlaybackOutcome: outcome,
             Metric.vpnEnabled: _vpn.vpnRequested ? 1 : 0,

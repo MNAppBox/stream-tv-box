@@ -7,53 +7,30 @@ final class PlaybackRouteLease<T> {
     private boolean revoked;
 
     PlaybackRouteLease(T network, boolean vpn) {
-        if (network == null) {
-            throw new IllegalArgumentException("Network missing");
-        }
+        if (network == null) throw new IllegalArgumentException("Network missing");
         this.network = network;
         this.vpn = vpn;
     }
 
-    synchronized boolean check(
-            T active,
-            boolean internet,
-            boolean validated,
-            boolean vpnTransport,
-            boolean notVpnCapability) {
-
-        if (!revoked && (
-                !network.equals(active)
-                || !internet
-                || !validated
-                || vpnTransport != vpn
-                || notVpnCapability == vpn)) {
+    synchronized boolean check(T active, boolean internet, boolean validated,
+                               boolean vpnTransport, boolean notVpnCapability) {
+        if (!revoked && (!network.equals(active) || !internet || !validated
+                || vpnTransport != vpn || notVpnCapability == vpn)) {
             revoked = true;
         }
-
         return !revoked;
     }
 
-    static boolean replaceClient(
-            long oldTunnel,
-            long requestedTunnel,
-            boolean requestedBound,
-            boolean hasLease,
-            boolean validLease) {
-
-        return oldTunnel != requestedTunnel
-                || requestedBound != hasLease
+    static boolean replaceClient(long oldTunnel, long requestedTunnel,
+                                 boolean requestedBound, boolean hasLease,
+                                 boolean validLease) {
+        return oldTunnel != requestedTunnel || requestedBound != hasLease
                 || (requestedBound && !validLease);
     }
 
-    synchronized boolean isRevoked() {
-        return revoked;
-    }
+    synchronized boolean isRevoked() { return revoked; }
 
-    synchronized void revoke() {
-        revoked = true;
-    }
+    synchronized void revoke() { revoked = true; }
 
-    boolean wantsVpn() {
-        return vpn;
-    }
+    boolean wantsVpn() { return vpn; }
 }

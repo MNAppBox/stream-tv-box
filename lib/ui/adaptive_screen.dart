@@ -329,12 +329,17 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       _rate = _buffer = 0;
       _ratio = 16 / 9;
     });
+    final boundPlayback = PlaybackRoutePilot.enabled.value;
+    final openMethod = boundPlayback ? 'openBound' : 'open';
     _smartStarted = false;
     _diagReset();
     _diag(
       Event.playerOpen,
       tag: Tag.native,
-      data: {Metric.vpnEnabled: _vpn.vpnRequested ? 1 : 0},
+      data: {
+        Metric.vpnEnabled: _vpn.vpnRequested ? 1 : 0,
+        Metric.boundPlaybackRequested: boundPlayback ? 1 : 0,
+      },
     );
     try {
       await stopped;
@@ -360,7 +365,6 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
         unawaited(_recover(id, ''));
       }
     });
-    final boundPlayback = PlaybackRoutePilot.enabled.value;
     try {
       _attempt
         ..reset()
@@ -404,12 +408,18 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       };
       int? texture;
       try {
-        texture = await _bridge.invokeMethod<int>('open', arguments);
+        texture = await _bridge.invokeMethod<int>(openMethod, arguments);
       } on PlatformException catch (error) {
         if (!_current(id)) return;
         if (error.code == 'BOUND_ROUTE') rethrow;
         final detail = error.details;
         if (error.code == 'PLAYER' && detail == 1200) {
+          if (boundPlayback) {
+            _diag(Event.boundPlayback, tag: Tag.native, data: {
+              Metric.boundPlaybackOutcome: 4,
+              Metric.vpnEnabled: _vpn.vpnRequested ? 1 : 0,
+            });
+          }
           _diag(Event.playerIssue, tag: Tag.native,
               data: {Metric.nativeOpenFault: 8});
           if (_current(id)) {
@@ -438,7 +448,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
         if (!_current(id) || _background || !_vpn.ready.value ||
             _vpn.tunnelId != tunnel ||
             _smart.desired(_smartSelection) != _vpn.vpnRequested) return;
-        texture = await _bridge.invokeMethod<int>('open',
+        texture = await _bridge.invokeMethod<int>(openMethod,
             {...arguments, 'freshEstimate': true});
       }
       if (!_current(id)) {

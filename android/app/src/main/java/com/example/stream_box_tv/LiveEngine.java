@@ -66,6 +66,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
     private TextureRegistry.SurfaceTextureEntry texture;
     private Surface surface;
     private OkHttpClient client;
+    private BoundPlaybackNetwork playbackBinding;
     private long session, tunnel, opened, manifestMs, mediaMs, setupMs, frameMs;
     private long manifestRequestMs, manifestLoadMs, mediaCompleteMs, firstPlayingMs;
     private final OriginWarmup warmup = new OriginWarmup(this::cleanupFailure);
@@ -98,11 +99,14 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
 
     private void ensureClient() {
         // Keep connections for consecutive segments, never across VPN switches.
-        if (client == null) client = new OkHttpClient.Builder()
-                .connectionPool(new ConnectionPool(6, 60, TimeUnit.SECONDS))
-                .connectTimeout(7, TimeUnit.SECONDS)
-                .readTimeout(12, TimeUnit.SECONDS)
-                .build();
+        if (client == null) {
+            OkHttpClient.Builder builder = new OkHttpClient.Builder()
+                    .connectionPool(new ConnectionPool(6, 60, TimeUnit.SECONDS))
+                    .connectTimeout(7, TimeUnit.SECONDS)
+                    .readTimeout(12, TimeUnit.SECONDS);
+            if (playbackBinding != null) playbackBinding.configure(builder);
+            client = builder.build();
+        }
     }
 
     private void cleanupFailure(int stage, RuntimeException error, long ms) {
@@ -161,6 +165,8 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
     private void clearPool() {
         final OkHttpClient old = client;
         client = null;
+        if (playbackBinding != null) playbackBinding.revoke();
+        playbackBinding = null;
         warmup.cancel();
         if (old == null) return;
         cancelCalls(old);
@@ -214,7 +220,9 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
                     Number network = call.argument("tunnel");
                     String origin = call.argument("origin");
                     if (network != null && network.longValue() > 0 && origin != null) {
-                        if (tunnel != network.longValue()) {
+                        // Home warm-up uses the established default client only.
+                        // A bound pool must not be used by a later unbound warm-up.
+                        if (tunnel != network.longValue() || playbackBinding != null) {
                             clearPool();
                             tunnel = network.longValue();
                         }
@@ -236,7 +244,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
         }
         openStage = 0;
         try {
-            if ("open".equals(call.method)) {
+            if ("open".equals(call.method) || "openBound".equals(call.method)) {
                 openStage = 1;
                 if (releaseFailed) {
                     result.error("PLAYER", "Player nicht verfügbar", 1200);
@@ -250,14 +258,32 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
                     return;
                 }
                 boolean resilient = Boolean.TRUE.equals(call.argument("resilient"));
-                if (!parked || tunnel != network.longValue()
+                // The distinct method prevents an older engine from silently
+                // opening an unbound stream for an opted-in Flutter caller.
+                boolean bound = "openBound".equals(call.method)
+                        || Boolean.TRUE.equals(call.argument("boundPlayback"));
+                Boolean expectedVpn = call.argument("expectedVpn");
+                boolean validBinding = bound && expectedVpn != null
+                        && playbackBinding != null && playbackBinding.matches(expectedVpn);
+                boolean replaceClient = PlaybackRouteLease.replaceClient(
+                        tunnel, network.longValue(), bound, playbackBinding != null, validBinding);
+                if (!parked || replaceClient
                         || resilient != playerResilient
                         || initial.longValue() < playerSeed
                         || Boolean.TRUE.equals(call.argument("freshEstimate"))) release();
                 openStage = 2;
-                if (tunnel != network.longValue()) {
+                if (replaceClient) {
                     clearPool();
                     tunnel = network.longValue();
+                }
+                boolean retained = bound && playbackBinding != null && client != null;
+                if (bound && playbackBinding == null && expectedVpn != null) {
+                    playbackBinding = BoundPlaybackNetwork.capture(activity, expectedVpn);
+                }
+                if (bound && (playbackBinding == null || !playbackBinding.current())) {
+                    clearPool();
+                    result.error("BOUND_ROUTE", "Netzwerkpfad nicht verfügbar", null);
+                    return;
                 }
                 resetNeighborWarm();
                 List<?> origins = call.argument("neighborOrigins");
@@ -271,6 +297,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
                 }
                 open(id.longValue(), url, initial.longValue(),
                         Boolean.TRUE.equals(call.argument("inspectTracks")), resilient);
+                reportBoundPlayback(id.longValue(), bound ? (retained ? 2 : 1) : 5);
                 result.success(texture.id());
                 return;
             }
@@ -301,6 +328,13 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
             result.error("PLAYER", "Player nicht verfügbar",
                     1000 + stage * 100 + type * 10 + kind);
         }
+    }
+
+    private void reportBoundPlayback(long id, int outcome) {
+        Map<String, Object> status = new HashMap<>();
+        status.put("id", id);
+        status.put("outcome", outcome);
+        channel.invokeMethod("boundPlayback", status);
     }
 
     private void open(long id, String url, long initial, boolean inspectTracks,
@@ -400,7 +434,9 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
             }
             @Override public void onPlayerError(PlaybackException e) {
                 if (p != player || parked || session != id) return;
-                error = manifestMs < 0 && manifestTiming != null
+                error = playbackBinding != null && !playbackBinding.current()
+                        ? "Gebundener Netzwerkpfad"
+                        : manifestMs < 0 && manifestTiming != null
                         && manifestTiming.responseStatus() == 204
                         ? "HTTP 204" : classify(e);
                 emit();
@@ -467,6 +503,9 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
     // Stop repeating a refused playlist. Preserve Media3 fallback for individual chunks.
     private static final class PlaylistPolicy extends DefaultLoadErrorHandlingPolicy {
         @Override public long getRetryDelayMsFor(LoadErrorInfo info) {
+            for (Throwable cause = info.exception; cause != null; cause = cause.getCause()) {
+                if (cause instanceof BoundPlaybackNetwork.RouteUnavailable) return C.TIME_UNSET;
+            }
             if (info.mediaLoadData.dataType == C.DATA_TYPE_MANIFEST) {
                 for (Throwable cause = info.exception; cause != null; cause = cause.getCause()) {
                     // Do not retry an explicit certificate validation rejection.
@@ -488,6 +527,7 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
 
     private static String classify(PlaybackException e) {
         for (Throwable x = e; x != null; x = x.getCause()) {
+            if (x instanceof BoundPlaybackNetwork.RouteUnavailable) return "Gebundener Netzwerkpfad";
             if (x instanceof HttpDataSource.InvalidResponseCodeException) {
                 return "HTTP " + ((HttpDataSource.InvalidResponseCodeException) x).responseCode;
             }
@@ -503,6 +543,14 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             if (player == null || !error.isEmpty()) return;
+            if (playbackBinding != null && !playbackBinding.current()) {
+                error = "Gebundener Netzwerkpfad";
+                warmup.cancel();
+                cancelCalls(client);
+                clean(14, player::pause);
+                emit();
+                return;
+            }
             emit();
             handler.postDelayed(this, 1000);
         }
@@ -510,6 +558,9 @@ public final class LiveEngine implements MethodChannel.MethodCallHandler {
 
     private void emit() {
         if (player == null || parked) return;
+        if (playbackBinding != null && playbackBinding.isRevoked()) {
+            error = "Gebundener Netzwerkpfad";
+        }
         observeNeighborWarm();
         if (firstPlayingMs < 0 && frame && player.isPlaying()) {
             firstPlayingMs = SystemClock.elapsedRealtime() - opened;

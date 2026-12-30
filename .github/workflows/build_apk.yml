@@ -19,11 +19,67 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Check exact source paths
+        run: |
+          python3 - <<'PY_CHECK'
+          import os
+          import subprocess
+          import sys
+          import unicodedata
+          from pathlib import Path, PurePosixPath
+
+          paths = {os.fsdecode(p)
+                   for p in subprocess.check_output(['git', 'ls-files', '-z']).split(b'\0')
+                   if p}
+          bad = sorted(p for p in paths if any(
+              part != part.strip() or any(unicodedata.category(c) == 'Cf' for c in part)
+              for part in PurePosixPath(p).parts))
+          java = 'android/app/src/main/java/com/example/stream_box_tv/'
+          required = {
+              java + 'LiveEngine.java',
+              java + 'BoundPlaybackNetwork.java',
+              java + 'PlaybackRouteLease.java',
+              'lib/core/services/playback_route_pilot.dart',
+              'test/playback_route_pilot_test.dart',
+              'test/source_refresh_test.dart',
+          }
+          missing = sorted(p for p in required if p not in paths or not Path(p).is_file())
+          for p in bad:
+              print('::error::Invalid source path (escaped): ' + ascii(p))
+          for p in missing:
+              print('::error::Missing exact source path: ' + p)
+          if bad or missing:
+              sys.exit(1)
+          # An old but correctly named engine must not pass this pilot check.
+          native = Path(java + 'LiveEngine.java').read_text(encoding='utf-8')
+          if not all(token in native for token in (
+              '"openBound".equals(call.method)',
+              'BoundPlaybackNetwork.capture(',
+              'reportBoundPlayback(',
+          )):
+              print('::error::LiveEngine.java is missing the bound playback implementation')
+              sys.exit(1)
+          print('Exact source paths and native pilot markers OK')
+          PY_CHECK
+
       - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
+
+      - name: Test native playback policies
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$(mktemp -d "$RUNNER_TEMP/native-policy.XXXXXX")"
+          trap 'rm -rf "$out"' EXIT
+          src=android/app/src/main/java/com/example/stream_box_tv
+          javac --release 17 -d "$out" \
+            "$src/PlaybackRouteLease.java" test/native/PlaybackRouteLeaseTest.java \
+            "$src/NeighborWarmGate.java" test/native/NeighborWarmGateTest.java
+          java -cp "$out" com.example.stream_box_tv.PlaybackRouteLeaseTest
+          java -cp "$out" com.example.stream_box_tv.NeighborWarmGateTest
 
       - name: Cache downloaded Gradle dependencies
         uses: actions/cache@v4

@@ -12,6 +12,28 @@ void main() {
     expect(PlaybackRoutePilot.enabled.value, isFalse);
   });
 
+  test('native default path and Flutter request are reported separately', () {
+    final log = DiagnosticLog(clock: () => 10, capacity: 4);
+    log.add(Event.playerOpen, tag: Tag.native,
+        data: {Metric.boundPlaybackRequested: 0});
+    log.add(Event.boundPlayback, tag: Tag.native,
+        data: {Metric.boundPlaybackOutcome: 5});
+    log.add(Event.playerOpen, tag: Tag.native,
+        data: {Metric.boundPlaybackRequested: 1});
+    final report = log.report();
+    expect(report, contains('boundPlaybackRequested=0'));
+    expect(report, contains('boundPlaybackRequested=1'));
+    expect(report, contains('boundPlaybackOutcome=5'));
+  });
+
+  test('unbound success does not crowd the critical journal', () {
+    final log = DiagnosticLog(clock: () => 10, capacity: 1);
+    log.add(Event.boundPlayback, tag: Tag.native,
+        data: {Metric.boundPlaybackOutcome: 5});
+    log.add(Event.settings);
+    expect(log.report(), isNot(contains(' | boundPlayback | ')));
+  });
+
   test('bound route outcome is retained in the critical journal', () {
     final log = DiagnosticLog(clock: () => 10, capacity: 1);
     log.add(
