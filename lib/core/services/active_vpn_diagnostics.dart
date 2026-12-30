@@ -34,6 +34,8 @@ class ActiveVpnDiagnostics {
   Map<String, Object?>? _targetedDual;
   Map<String, Object?>? _concurrentDual;
   Map<String, Object?>? _sleepWake;
+  Map<String, Object?>? _warmWake;
+  final _warmWakeHistory = <Map<String, Object?>>[];
   final _sleepWakeHistory = <Map<String, Object?>>[];
   bool _discovering = false, _discoveryCancelled = false;
   final _discoveryHistory = <Map<String, Object>>[];
@@ -62,6 +64,8 @@ class ActiveVpnDiagnostics {
     if (_targetedDual != null) 'targetedDualTest': _targetedDual,
     if (_concurrentDual != null) 'concurrentDualTest': _concurrentDual,
     if (_sleepWake != null) 'sleepWakeTest': _sleepWake,
+    if (_warmWake != null) 'warmWakeTest': _warmWake,
+    if (_warmWakeHistory.isNotEmpty) 'warmWakeHistory': _warmWakeHistory,
     if (_sleepWakeHistory.isNotEmpty) 'sleepWakeHistory': _sleepWakeHistory,
     if (_lastDual != null) 'dualRouteTest': {
       ..._lastDual!.toJson(),
@@ -140,7 +144,8 @@ class ActiveVpnDiagnostics {
   /// An explicit user request, sharing the existing test ownership and
   /// cancellation. Never changes the requested VPN mode or trains SmartVpn.
   Future<String> runDualRoute({int family = 4, bool mapOnly = false,
-      bool targetOnly = false, bool targeted = false, bool concurrent = false, bool sleepWake = false}) async {
+      bool targetOnly = false, bool targeted = false, bool concurrent = false, bool sleepWake = false, bool warmWake = false}) async {
+    if (warmWake && (mapOnly || targetOnly || targeted || concurrent || sleepWake || family != 4)) return 'invalid';
     if (sleepWake && (mapOnly || targetOnly || targeted || concurrent || family != 4)) return 'invalid';
     if (concurrent && (mapOnly || targetOnly || targeted || family != 4)) return 'invalid';
     if ((mapOnly && targetOnly) || (targeted && (mapOnly || targetOnly || family != 4))) return 'invalid';
@@ -152,7 +157,9 @@ class ActiveVpnDiagnostics {
     final route = _route(true);
     _active = id;
     _cancelled = false;
-    if (sleepWake) {
+    if (warmWake) {
+      _warmWake = null;
+    } else if (sleepWake) {
       _sleepWake = null;
     } else if (concurrent) {
       _concurrentDual = null;
@@ -177,7 +184,7 @@ class ActiveVpnDiagnostics {
 
     String finish(Object? raw) {
       final result = DualRouteEvidence.decode(raw, expectedFamily: family,
-          mapOnly: mapOnly, targetOnly: targetOnly, targeted: targeted, concurrent: concurrent, sleepWake: sleepWake);
+          mapOnly: mapOnly, targetOnly: targetOnly, targeted: targeted, concurrent: concurrent, sleepWake: sleepWake, warmWake: warmWake);
       final at = now;
       final record = <String, Object?>{
         ...result.toJson(),
@@ -185,7 +192,7 @@ class ActiveVpnDiagnostics {
         'route': route,
         'atMs': at,
       };
-      if (sleepWake) {
+      if (sleepWake || warmWake) {
         // These are app-reported labels, not independent proof of protocol.
         record.addAll({
           'routeObservedBefore': route,
@@ -193,9 +200,15 @@ class ActiveVpnDiagnostics {
           'routeEpochUnchanged': _vpn.evidenceRouteEpoch == epoch,
           'routeStateStable': stillCurrent() && !routeChangedDuringTest,
         });
-        _sleepWake = Map.unmodifiable(record);
-        _sleepWakeHistory.add(_sleepWake!);
-        if (_sleepWakeHistory.length > 4) _sleepWakeHistory.removeAt(0);
+        if (warmWake) {
+          _warmWake = Map.unmodifiable(record);
+          _warmWakeHistory.add(_warmWake!);
+          if (_warmWakeHistory.length > 4) _warmWakeHistory.removeAt(0);
+        } else {
+          _sleepWake = Map.unmodifiable(record);
+          _sleepWakeHistory.add(_sleepWake!);
+          if (_sleepWakeHistory.length > 4) _sleepWakeHistory.removeAt(0);
+        }
       } else if (concurrent) {
         _concurrentDual = record;
       } else if (targeted) {
@@ -232,9 +245,9 @@ class ActiveVpnDiagnostics {
       final raw = await _channel.invokeMapMethod<String, Object?>('run', {
         'id': id,
         'vpn': true,
-        'mode': sleepWake ? 'sleepWake' : concurrent ? 'concurrentDual' : targeted ? 'targetedDual' : targetOnly ? 'targetRoute' : mapOnly ? 'routeMap' : 'dual',
+        'mode': warmWake ? 'warmWake' : sleepWake ? 'sleepWake' : concurrent ? 'concurrentDual' : targeted ? 'targetedDual' : targetOnly ? 'targetRoute' : mapOnly ? 'routeMap' : 'dual',
         'family': family,
-      }).timeout(Duration(seconds: sleepWake ? 51 : 22));
+      }).timeout(Duration(seconds: warmWake ? 96 : sleepWake ? 51 : 22));
       if (!stillCurrent()) return finish({'status': 'routeChanged'});
       if (_cancelled) return finish({'status': 'cancelled'});
       return finish(raw);

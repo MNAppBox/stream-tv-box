@@ -115,13 +115,14 @@ class _ActiveVpnDiagnosticsScreenState extends State<ActiveVpnDiagnosticsScreen>
   }
 
   Future<void> _runDual(int family, {bool mapOnly = false,
-      bool targetOnly = false, bool targeted = false, bool concurrent = false, bool sleepWake = false}) async {
+      bool targetOnly = false, bool targeted = false, bool concurrent = false, bool sleepWake = false, bool warmWake = false}) async {
     if (_running || _engine.busy || !_vpn.ready.value ||
         !_vpn.vpnRequested) return;
     setState(() {
       _running = true;
       _cancelling = false;
-      _status = sleepWake ? 'IPv4 · Schlaf-/Wecktest läuft …'
+      _status = warmWake ? 'IPv4 · Warm-/Kaltvergleich läuft …'
+          : sleepWake ? 'IPv4 · Schlaf-/Wecktest läuft …'
           : concurrent ? 'IPv4 · Gleichzeitiger Dual-Test läuft …'
           : targeted ? 'IPv4 · Zielgebundener Dual-Test läuft …'
           : targetOnly ? 'IPv$family · Zielroute wird geprüft …'
@@ -130,7 +131,7 @@ class _ActiveVpnDiagnosticsScreenState extends State<ActiveVpnDiagnosticsScreen>
     });
     String result;
     try {
-      result = await _engine.runDualRoute(family: family, mapOnly: mapOnly, targetOnly: targetOnly, targeted: targeted, concurrent: concurrent, sleepWake: sleepWake);
+      result = await _engine.runDualRoute(family: family, mapOnly: mapOnly, targetOnly: targetOnly, targeted: targeted, concurrent: concurrent, sleepWake: sleepWake, warmWake: warmWake);
     } catch (_) {
       result = 'error';
       await _engine.cancel();
@@ -139,6 +140,7 @@ class _ActiveVpnDiagnosticsScreenState extends State<ActiveVpnDiagnosticsScreen>
     setState(() {
       _running = _cancelling = false;
       final message = switch (result) {
+        'warmWakeCaptured' => 'Warm-/Kaltvergleich beendet. JSON kopieren.',
         'sleepWakeCaptured' => 'Schlaf-/Wecktest beendet. JSON kopieren.',
         'concurrentDualCaptured' => 'Gleichzeitiger Test beendet. JSON kopieren.',
         'targetedDualCaptured' => 'Zielgebundener Test beendet. JSON kopieren.',
@@ -512,6 +514,17 @@ class _ActiveVpnDiagnosticsScreenState extends State<ActiveVpnDiagnosticsScreen>
                       onPressed: !_running && ready && _vpn.vpnRequested
                           ? () => _runDual(4, sleepWake: true) : null,
                       child: const Text('IPv4 – VPN-Schlaf-/Wecktest'),
+                    ),
+                    const Text(
+                      'Warm-/Kaltvergleich: zwei Testläufe am selben IPv4-Ziel, '
+                      'je zehn direkte Besuche. Maximal 24 HTTPS-Anfragen, '
+                      '90 Sekunden Zeitbudget. Country.is kann Ihre direkte '
+                      'öffentliche IP-Adresse sehen. Keine VPN-Regeländerung.',
+                    ),
+                    FilledButton.tonal(
+                      onPressed: !_running && ready && _vpn.vpnRequested
+                          ? () => _runDual(4, warmWake: true) : null,
+                      child: const Text('IPv4 – VPN-Warm-/Kaltvergleich'),
                     ),
                     for (final family in [4, 6])
                       FilledButton.tonal(

@@ -22,7 +22,11 @@ import javax.net.ssl.SSLException
  * One listener per measured HTTPS call. Timestamps only; never records
  * addresses, hostnames, raw errors, TLS details, response headers or bodies.
  */
-internal class WakeProbeTrace(private val startedAt: Long) : EventListener() {
+internal class WakeProbeTrace(private val startedAt: Long,
+                              private val trackConnection: Boolean = false) : EventListener() {
+    // Ephemeral object identity only; never exported or persisted.
+    private var acquired: Connection? = null
+    private var acquiredCount = 0
     private val events = ArrayList<Map<String, Any>>(24)
     private var truncated = false
     private var result = "unknown"
@@ -52,7 +56,15 @@ internal class WakeProbeTrace(private val startedAt: Long) : EventListener() {
     override fun connectFailed(call: Call, inetSocketAddress: InetSocketAddress,
                                proxy: Proxy, protocol: Protocol?, ioe: IOException) =
         mark("connectFailed")
-    override fun connectionAcquired(call: Call, connection: Connection) = mark("connectionAcquired")
+    @Synchronized override fun connectionAcquired(call: Call, connection: Connection) {
+        if (trackConnection) {
+            acquiredCount++
+            acquired = connection
+        }
+        mark("connectionAcquired")
+    }
+    @Synchronized fun singleConnection(): Connection? =
+        if (acquiredCount == 1) acquired else null
     override fun requestHeadersStart(call: Call) = mark("requestStart")
     override fun requestHeadersEnd(call: Call, request: okhttp3.Request) = mark("requestEnd")
     override fun responseHeadersStart(call: Call) = mark("headersStart")

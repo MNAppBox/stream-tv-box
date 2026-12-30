@@ -13,7 +13,7 @@ class WakeAnalysisEvidence {
     'protocolError', 'interruptedIo', 'ioError', 'error', 'unknown',
   };
 
-  static Map<String, Object>? _trace(Object? raw, int total) {
+  static Map<String, Object>? decodeTrace(Object? raw, int total) {
     if (raw is! Map) return null;
     final start = raw['startMs'];
     final elapsed = raw['elapsedMs'];
@@ -73,7 +73,7 @@ class WakeAnalysisEvidence {
     required String status, required int count, required int dnsMs,
   }) {
     if (raw is! Map) return null;
-    final before = _trace(raw['before'], total);
+    final before = decodeTrace(raw['before'], total);
     if (before == null || (before['startMs'] as int) < dnsMs) return null;
     final beforeOk = before['outcome'] == 'ok';
     if (beforeOk != (status != 'vpnBeforeFailed')) return null;
@@ -93,7 +93,7 @@ class WakeAnalysisEvidence {
       if (raw.containsKey('wake') || raw.containsKey('vpnIdleMs')) return null;
       return Map.unmodifiable(out);
     }
-    final wake = _trace(raw['wake'], total);
+    final wake = decodeTrace(raw['wake'], total);
     if (wake == null || (wake['outcome'] == 'ok') != (status != 'wakeFailed')) return null;
     final idle = raw['vpnIdleMs'];
     if (idle is! int || idle < 7500 ||

@@ -67,10 +67,11 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
                         val targeted = mode == "targetedDual"
                         val concurrent = mode == "concurrentDual"
                         val sleepWake = mode == "sleepWake"
+                        val warmWake = mode == "warmWake"
                         if (id == null || id <= 0 || vpn == null ||
-                            (mode != "quick" && mode != "stability" && !(((mode == "dual" || mapOnly || targetOnly) && vpn && (family == 4 || family == 6)) || ((targeted || concurrent || sleepWake) && vpn && family == 4)))) {
+                            (mode != "quick" && mode != "stability" && !(((mode == "dual" || mapOnly || targetOnly) && vpn && (family == 4 || family == 6)) || ((targeted || concurrent || sleepWake || warmWake) && vpn && family == 4)))) {
                             reply(result, mapOf("status" to "invalid"))
-                        } else start(id, vpn, if (mapOnly || targetOnly || targeted || concurrent || sleepWake) "dual" else requireNotNull(mode), family, mapOnly, targetOnly, targeted, concurrent, sleepWake, result)
+                        } else start(id, vpn, if (mapOnly || targetOnly || targeted || concurrent || sleepWake || warmWake) "dual" else requireNotNull(mode), family, mapOnly, targetOnly, targeted, concurrent, sleepWake, warmWake, result)
                     }
                     "cancel" -> {
                         if (active?.id == call.argument<Number>("id")?.toLong()) cancel()
@@ -106,13 +107,13 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
         }
     }
 
-    private fun start(id: Long, vpn: Boolean, mode: String, family: Int?, mapOnly: Boolean, targetOnly: Boolean, targeted: Boolean, concurrent: Boolean, sleepWake: Boolean, result: MethodChannel.Result) {
+    private fun start(id: Long, vpn: Boolean, mode: String, family: Int?, mapOnly: Boolean, targetOnly: Boolean, targeted: Boolean, concurrent: Boolean, sleepWake: Boolean, warmWake: Boolean, result: MethodChannel.Result) {
         if (closed || active != null || !occupied.compareAndSet(false, true)) {
             reply(result, mapOf("status" to "busy"))
             return
         }
         val run = try {
-            Run(id, vpn, mode, family, mapOnly, targetOnly, targeted, concurrent, sleepWake)
+            Run(id, vpn, mode, family, mapOnly, targetOnly, targeted, concurrent, sleepWake, warmWake)
         } catch (error: Throwable) {
             occupied.set(false)
             checkRecoverable(error)
@@ -185,7 +186,7 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
         worker.shutdown()
     }
 
-    private inner class Run(val id: Long, val vpn: Boolean, val mode: String, family: Int?, private val mapOnly: Boolean, private val targetOnly: Boolean, private val targeted: Boolean, private val concurrent: Boolean, private val sleepWake: Boolean) {
+    private inner class Run(val id: Long, val vpn: Boolean, val mode: String, family: Int?, private val mapOnly: Boolean, private val targetOnly: Boolean, private val targeted: Boolean, private val concurrent: Boolean, private val sleepWake: Boolean, private val warmWake: Boolean) {
         private val familyControl = if (mode == "dual") IpFamilyControl(manager, requireNotNull(family)) else null
         val stop = AtomicReference<String?>(null)
         val current = AtomicReference<Call?>(null)
@@ -197,12 +198,13 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
         private var probeIndex = 0
         private val begin = now()
         private val deadline = begin + when (mode) {
-            "dual" -> if (sleepWake) 45000L else 18000L
+            "dual" -> if (warmWake) 90000L else if (sleepWake) 45000L else 18000L
             "quick" -> 35000L
             else -> 70000L
         }
         @Volatile private var physical: Network? = null
         private var directClient: OkHttpClient? = null
+        private var warmClient: OkHttpClient? = null
 
         private val callback by lazy { object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(n: Network) {
@@ -242,7 +244,7 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
         private fun createTargetedClient(bound: Network,
                 target: TargetRouteVerification.PreparedTarget,
                 exchange: ((Interceptor.Chain) -> Response)? = null,
-                window: LongArray? = null): OkHttpClient {
+                window: LongArray? = null, keepAlive: Boolean = false): OkHttpClient {
             var lastCall: Call? = null
             return OkHttpClient.Builder()
                 .socketFactory(bound.socketFactory)
@@ -255,7 +257,8 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
                 })
                 .proxy(Proxy.NO_PROXY)
                 .protocols(listOf(Protocol.HTTP_1_1))
-                .connectionPool(ConnectionPool(0, 15, TimeUnit.SECONDS))
+                .connectionPool(ConnectionPool(if (keepAlive) 1 else 0,
+                    if (keepAlive) 30L else 15L, TimeUnit.SECONDS))
                 .connectTimeout(3000, TimeUnit.MILLISECONDS)
                 .readTimeout(3000, TimeUnit.MILLISECONDS)
                 .writeTimeout(3000, TimeUnit.MILLISECONDS)
@@ -319,7 +322,7 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
             registered = true
             guard()
             if (mode != "dual") trace.mark("createClient")
-            if (!mapOnly && !targetOnly && !targeted && !concurrent && !sleepWake) client = createClient(bound)
+            if (!mapOnly && !targetOnly && !targeted && !concurrent && !sleepWake && !warmWake) client = createClient(bound)
             guard()
             return if (mode == "dual") measureDual() else measure()
         }
@@ -340,9 +343,10 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
                 registered = false
                 clean { manager.unregisterNetworkCallback(callback) }
             }
-            val owned = listOfNotNull(client, directClient)
+            val owned = listOfNotNull(client, directClient, warmClient)
             client = null
             directClient = null
+            warmClient = null
             for (http in owned) {
                 clean { http.connectionPool.evictAll() }
                 clean { http.dispatcher.executorService.shutdown() }
@@ -354,7 +358,7 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
         // Each request uses a dedicated network-bound DNS resolver and sockets.
         private fun routeSample(http: OkHttpClient,
                 slot: AtomicReference<Call?> = current,
-                observer: WakeProbeTrace? = null): DualRouteEvidence.Sample? {
+                observer: WakeProbeTrace? = null, keepAlive: Boolean = false): DualRouteEvidence.Sample? {
             guard()
             // Builder copies share the original network-bound socket factory,
             // interceptors, dispatcher, pool and timeout configuration.
@@ -363,7 +367,7 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
             val call = measuredHttp.newCall(Request.Builder()
                 .url("https://api.country.is/")
                 .header("Cache-Control", "no-cache, no-store")
-                .header("Connection", "close").build())
+                .apply { if (!keepAlive) header("Connection", "close") }.build())
             slot.set(call)
             return try {
                 guard()
@@ -422,6 +426,7 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
             physical = direct
             guard()
             val vpnNetwork = requireNotNull(network)
+            if (warmWake) return measureWarmWake(vpnNetwork, direct, timing)
             if (sleepWake) return measureSleepWake(vpnNetwork, direct, timing)
             if (concurrent) return measureConcurrent(vpnNetwork, direct, timing)
             if (targeted) {
@@ -633,6 +638,40 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
                 "vpnEgressStable" to stable, "directEqualsConcurrentVpn" to equal,
                 "sameTargetObserved" to true, "sameNetworkObserved" to true))
             return finish(ConcurrentDualPolicy.outcome(stable, equal, overlap))
+        }
+
+        // A separate paired experiment: same prepared IPv4 target, two independent
+        // VPN pools, no background keepalive traffic and no production routing.
+        private fun measureWarmWake(vpnNetwork: Network, direct: Network,
+                                    timing: Map<String, Any>): Map<String, Any> {
+            var prepared: TargetRouteVerification.PreparedTarget? = null
+            val preflight = TargetRouteVerification(manager, 4)
+                .measure(vpnNetwork, direct, ::guard) { prepared = it }
+                ?: return mapOf("status" to "routeChanged")
+            guard()
+            val evidence = linkedMapOf<String, Any>("targetRoute" to preflight,
+                "selectedTarget" to (prepared != null))
+            val target = prepared
+            if (target == null) {
+                evidence["status"] = "targetUnavailable"
+            } else {
+                guardTarget(target)
+                client = createTargetedClient(vpnNetwork, target)
+                directClient = createTargetedClient(direct, target)
+                warmClient = createTargetedClient(vpnNetwork, target, keepAlive = true)
+                evidence.putAll(WarmWakeComparison.run(
+                    cold = requireNotNull(client), warm = requireNotNull(warmClient),
+                    direct = requireNotNull(directClient), begin = begin,
+                    warmFirst = id % 2L == 0L,
+                    guard = { guardTarget(target) },
+                    probe = { http, keep, observer ->
+                        routeSample(http, observer = observer, keepAlive = keep)
+                    }))
+            }
+            guard()
+            return mapOf<String, Any>("status" to "warmWakeCaptured",
+                "detailVersion" to 2, "requestedFamily" to 4,
+                "elapsedMs" to (now() - begin), "warmWake" to evidence) + timing
         }
 
         // A bounded, explicit simulation of home -> 10 direct visits -> home.
