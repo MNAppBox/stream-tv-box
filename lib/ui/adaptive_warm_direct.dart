@@ -4,7 +4,7 @@ extension _AdaptiveWarmDirect on _AdaptiveScreenState {
   bool get _canWarmDirect => _warmSession.allows(
     enabled:
         PlaybackRoutePilot.warmDirect.value &&
-        _smart.preference(_primary.url) == SmartPreference.direct,
+        _smart.preference(_primary.url) == _smartSelection.preference,
     mode: _smart.mode.value,
     preference: _smartSelection.preference,
     wantsVpn: _smart.desired(_smartSelection),
@@ -12,6 +12,7 @@ extension _AdaptiveWarmDirect on _AdaptiveScreenState {
     diagnosticActive: _vpn.diagnosticActive,
     nativeHls: LiveHealth.handles(_primary.url),
     comparing: _comparisonBudget.active,
+    allowUnknown: PlaybackRoutePilot.retainTunnel,
   );
 
   bool _routeMatches(bool warm) => warm

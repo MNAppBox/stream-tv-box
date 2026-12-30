@@ -1,7 +1,8 @@
 import 'smart_route.dart';
 
 /// Explicit, session-only playback experiment. SmartRouteMemory supplies the
-/// exact-URL preference; an unknown or VPN-preferred channel is never admitted.
+/// exact-URL preference. Unknown URLs require the separate persistence opt-in;
+/// VPN-preferred URLs are never admitted.
 /// A failed trial disables the experiment for the remainder of this player.
 class WarmDirectSession {
   bool _blocked = false;
@@ -16,11 +17,13 @@ class WarmDirectSession {
     required bool diagnosticActive,
     required bool nativeHls,
     required bool comparing,
+    bool allowUnknown = false,
   }) =>
       enabled &&
       !_blocked &&
       mode == SmartMode.automatic &&
-      preference == SmartPreference.direct &&
+      (preference == SmartPreference.direct ||
+          (allowUnknown && preference == SmartPreference.unknown)) &&
       !wantsVpn &&
       tunnelReady &&
       !diagnosticActive &&

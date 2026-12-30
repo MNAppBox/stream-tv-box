@@ -89,6 +89,7 @@ class SmartVpn with WidgetsBindingObserver {
       tunnel: _vpn.tunnelId,
       routeEpoch: _vpn.evidenceRouteEpoch,
       onExpiry: (lease) => _finishIdle(lease, 3),
+      persistent: PlaybackRoutePilot.retainTunnel,
     );
     if (lease == null) {
       _finishPredictive(attempt, 5);
@@ -174,6 +175,7 @@ class SmartVpn with WidgetsBindingObserver {
     _vpn.ready.addListener(_idleReadinessChanged);
     PlaybackRoutePilot.warmDirect.addListener(_idleOptInChanged);
     PlaybackRoutePilot.enabled.addListener(_bindingOptInChanged);
+    PlaybackRoutePilot.persistent.addListener(_persistentChanged);
 
     try {
       _prefs = await SharedPreferences.getInstance();
@@ -207,6 +209,7 @@ class SmartVpn with WidgetsBindingObserver {
       preference(url),
       diagnosticSelection: diagnosticSelection,
       reuseReadyVpn:
+          !PlaybackRoutePilot.retainTunnel &&
           _active != null &&
           (!PlaybackRoutePilot.warmDirect.value ||
               !identical(_leaving, _active)) &&
@@ -220,8 +223,9 @@ class SmartVpn with WidgetsBindingObserver {
     _legacyStopped = null;
     if (lease != null) {
       // Hand off ownership, not a new route decision or a playback result.
-      // Unknown URLs still start direct; the existing HLS warm gate admits
-      // only known direct URLs. Known VPN URLs use the normal verified path.
+      // Unknown URLs still start direct from the list; the optional
+      // persistence policy may use the bound physical HLS path. VPN URLs
+      // continue to use normal verified routing.
       _finishIdle(
         lease,
         reuseIdle ? 2 : 7,
@@ -298,7 +302,7 @@ class SmartVpn with WidgetsBindingObserver {
   }
 
   void started(SmartSelection s, String source, int tunnel) {
-    if (!current(s) || !_vpn.ready.value || tunnel != _vpn.tunnelId) return;
+    if (_vpn.trialActive || !current(s) || !_vpn.ready.value || tunnel != _vpn.tunnelId) return;
     final p = s.success(mode.value, source, _vpn.vpnRequested);
     if (p == null) return;
     DiagnosticLog.instance.add(
@@ -343,6 +347,7 @@ class SmartVpn with WidgetsBindingObserver {
       data: {
         Metric.idleHoldOutcome: outcome,
         Metric.durationMs: _idle.elapsed(lease),
+        Metric.idleHoldLimitMs: lease.limit.inMilliseconds,
         Metric.evidenceRouteEpoch: lease.routeEpoch,
         if (selection != null) Metric.selection: selection,
       },
@@ -373,6 +378,15 @@ class SmartVpn with WidgetsBindingObserver {
     // Do not reenter VpnService's synchronous readiness notification.
     // The old lease identity protects a newly selected channel.
     scheduleMicrotask(() => _finishIdle(lease, 4));
+  }
+
+  void _persistentChanged() {
+    _idleRevision++;
+    final lease = _idle.current;
+    if (lease != null && !PlaybackRoutePilot.retainTunnel &&
+        lease.limit == IdleVpnHold.persistentLimit) {
+      _finishIdle(lease, 5);
+    }
   }
 
   void _idleOptInChanged() {
@@ -431,6 +445,7 @@ class SmartVpn with WidgetsBindingObserver {
         tunnel: tunnel,
         routeEpoch: routeEpoch,
         onExpiry: (lease) => _finishIdle(lease, 3),
+        persistent: PlaybackRoutePilot.retainTunnel,
       );
       if (lease != null) {
         _logIdle(lease, 1);

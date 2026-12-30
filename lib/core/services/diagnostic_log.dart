@@ -75,6 +75,7 @@ enum Event {
   qualityMilestone,
   qualityAction,
   predictiveStandby,
+  vpnProviderTrial,
 }
 
 enum Tag {
@@ -268,6 +269,8 @@ enum Metric {
   qualityCapKbps,
   qualityRateKbps,
   predictiveOutcome,
+  vpnTrialCountry,
+  idleHoldLimitMs,
 }
 
 enum AppErrorKind {
@@ -631,6 +634,7 @@ class DiagnosticLog {
         event == Event.warmRoute ||
         event == Event.idleVpnHold ||
         event == Event.predictiveStandby ||
+        event == Event.vpnProviderTrial ||
         event == Event.playerIssue ||
         event == Event.appError ||
         event == Event.vpnFailure ||
@@ -766,7 +770,7 @@ class DiagnosticLog {
         'Headerzeit ist kein reiner Serverwert. Fehlende Phasen sind unbekannt.',
     'VPN-Routenprüfung: vpnRoutePhase=1 vor Länderprüfung, 2 nach Trennen; '
         'vpnTransport=1 VPN, 0 direkt; privateDnsActive und privateDnsStrict basieren auf Android-LinkProperties. '
-        'geoResult=1 DE, 2 nicht DE, 3 keine gültige Antwort, 4 Route gewechselt, 5 lokale Geo-Prüfung belegt. vpnAttemptDeferred=Versuchslimit erreicht; vpnRetryDeferred=automatische Wiederholung verzögert; geoHttpStage wie httpStage; geoHttpStatus=HTTP-Code; geoProbeResult=9 HTTP-Fehler. Fehlende Werte sind unbekannt.',
+        'geoResult=1 DE, 2 nicht DE, 3 keine gültige Antwort, 4 Route gewechselt, 5 lokale Geo-Prüfung belegt, 6 erwartetes Nicht-DE-Testland bestätigt. vpnAttemptDeferred=Versuchslimit erreicht; vpnRetryDeferred=automatische Wiederholung verzögert; geoHttpStage wie httpStage; geoHttpStatus=HTTP-Code; geoProbeResult=9 HTTP-Fehler. Fehlende Werte sind unbekannt.',
     'Quellenaktualisierung (Anzahl je Ergebnis): ${_sourceRefreshCounts.isEmpty ? "–" : _sourceRefreshCounts.entries.map((e) => "${e.key}=${e.value}").join(", ")}',
     'Quellenaktualisierung: sourceRefreshOutcome=1 neuer Link, 2 unverändert, '
         '3 keine eindeutige Identität im Katalog, 4 mehrere URLs, 5 Link abgelehnt, '
@@ -796,7 +800,7 @@ class DiagnosticLog {
         '4 VPN-Bereitschaft verloren. VPN-Intent bezeichnet weiterhin den Tunnel; '
         'kein Nachweis des Internet-Ausgangs. Keine Trainingsdaten für VPN-Qualität oder Routenlernen.',
     'VPN-Schlafmodus Senderliste: ${List.generate(7, (i) => "${i + 1}=${_idleHoldCounts[i + 1] ?? 0}").join(", ")}',
-    'VPN-Schlafmodus Senderliste: idleHoldOutcome=1 halten (max. 45 s), '
+    'VPN-Schlafmodus Senderliste: idleHoldOutcome=1 halten (45 s, bei Dauer-Pilot 300 s; idleHoldLimitMs), '
         '2 Übergabe an Auswahl bei gleicher bereiter Route, 3 Zeit abgelaufen, '
         '4 Bereitschaft verloren, 5 Modus/Option/Navigation geändert, 6 Hintergrund, '
         '7 Übergabe ohne bestätigte Wiederverwendung. durationMs=Haltezeit; '
@@ -808,7 +812,11 @@ class DiagnosticLog {
         '4 Wartebudget erreicht, 5 nicht bereit, 6 Modus/Option geändert, '
         '7 Hintergrund, 8 Navigation. Einmal pro App-Sitzung, maximal 12 s '
         'Wartebudget; native Trennung kann länger dauern. Bereite Route '
-        'unterliegt bestehender 45-s-Haltezeit. Kein Bildstartnachweis.',
+        'unterliegt der gewählten Haltezeit (45/300 s). Kein Bildstartnachweis.',
+    'WireGuard-Test: vpnTrialCountry=0 aus, 1 DE, 2 NL, 3 PL, 4 CH, 5 BE. '
+        'Nur importiertes Profil, kein OpenVPN-Fallback; tatsächliches Land '
+        'muss der Auswahl entsprechen. Kein dauerhaftes Routenlernen. '
+        'Für einen Vergleich getrennte App-Sitzungen verwenden.',
     'VPN-Routenlernen: vpnGeoBackoffMs=temporäre Präferenz nach unklarer Netzwerk-Länderprüfung; vpnGeoBackoffActive=1 bisher erster Kandidat temporär zurückgestellt, anderer Kandidat gewählt. vpnDnsPressureCount=Manifest-DNS-Samples ab 1500 ms des ursprünglichen Kandidaten. Keine Sperre, kein Nachweis einer defekten Route.',
     _healthSummary(Tag.direct),
     _healthSummary(Tag.vpn),

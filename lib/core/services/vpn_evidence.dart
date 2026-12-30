@@ -144,6 +144,7 @@ class VpnEvidence {
     Metric.evidenceRouteIntent,
     Metric.evidenceEngine,
     Metric.evidenceDiagnostic,
+    Metric.vpnTrialCountry,
     Metric.warmPlayback,
   };
 

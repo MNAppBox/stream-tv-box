@@ -18,6 +18,9 @@ import 'vpn_network.dart';
 import 'vpn_route_quality.dart';
 import 'vpn_lifecycle.dart';
 import 'wireguard_policy.dart';
+import 'vpn_provider_trial.dart';
+
+export 'vpn_provider_trial.dart' show VpnTrialCountry;
 
 part 'vpn_connection.dart';
 part 'vpn_mode.dart';
@@ -34,9 +37,28 @@ class VpnService {
   String? _wgNetwork;
   Timer? _wgTimer;
   int _wgEpoch = 0;
+  int _wgLastTraffic = -10000;
   bool get _isConnected => _wgOwned ? _wgUp : _vpn.currentStage.isConnected;
   bool get _isDisconnected => !_wgOwned && _vpn.currentStage.isDisconnected;
   bool get wireGuardActive => _wgOwned && ready.value;
+  VpnProviderTrial _providerTrial = const VpnProviderTrial(null);
+  VpnTrialCountry? get trialCountry => _providerTrial.country;
+  bool get trialActive => _providerTrial.active;
+  // Only change provider policy with a settled direct route and no active
+  // VPN operation. Settings is reached from the home screen.
+  bool get canConfigureTrial =>
+      directMode && _isDisconnected && !_busy && !_diagnosticActive &&
+      _foreground;
+  bool configureTrial(VpnTrialCountry? country) {
+    if (!canConfigureTrial) return false;
+    _providerTrial = VpnProviderTrial(country);
+    _wgRetry.clear();
+    _retryWindow.clear();
+    DiagnosticLog.instance.add(Event.vpnProviderTrial, data: {
+      Metric.vpnTrialCountry: country?.metric ?? 0,
+    });
+    return true;
+  }
 
   Future<bool> hasWireGuardProfile() async =>
       await _wg.invokeMethod<bool>('hasProfile') ?? false;
@@ -60,7 +82,7 @@ class VpnService {
   final _clock = Stopwatch()..start();
   void playbackStarted() => _failures.clear();
   bool confirmSourceFailure(String url) =>
-      vpnRequested &&
+      !trialActive && vpnRequested &&
       ready.value &&
       !_busy &&
       _failures.confirm(url, _clock.elapsedMilliseconds);
@@ -89,7 +111,7 @@ class VpnService {
       _retryWindow.remaining(_clock.elapsedMilliseconds) == 0;
 
   bool get canTestDiagnosticRoute =>
-      vpnRequested && !_busy && !_diagnosticActive;
+      vpnRequested && !_busy && !_diagnosticActive && !trialActive;
   bool _busy = false, _enabled = true, _initialized = false;
   Timer? _timer;
   final _geoCooldown = GeoCandidateCooldown();
@@ -108,7 +130,7 @@ class VpnService {
   static const _qualityKey = 'de.route.quality.42';
 
   void recordManifestDns(int tunnel, int milliseconds) {
-    if (vpnRequested &&
+    if (_providerTrial.mayLearn && vpnRequested &&
         ready.value &&
         !_busy &&
         tunnel == _tunnelId &&
@@ -151,7 +173,8 @@ class VpnService {
     Metric.evidenceRun: _evidenceRun,
     Metric.evidenceRevision: _intent.revision,
     Metric.evidenceGeneration: _connectionGeneration,
-    if (_diagnosticActive) Metric.evidenceDiagnostic: 1,
+    if (_diagnosticActive || trialActive) Metric.evidenceDiagnostic: 1,
+    if (trialActive) Metric.vpnTrialCountry: trialCountry!.metric,
   };
   double? get mbps => recentHls;
   String get route => vpnRequested ? (_last ?? connectedVia) : 'Ohne VPN';
@@ -164,10 +187,10 @@ class VpnService {
   String _seconds(int ms) => (ms / 1000).toStringAsFixed(1);
   bool canChange = false;
   double? get recentHls =>
-      vpnRequested ? _memory.live(_last ?? '', _now) : null;
+      vpnRequested && !trialActive ? _memory.live(_last ?? '', _now) : null;
 
   void recordPlayback(double speed) {
-    if (vpnRequested &&
+    if (_providerTrial.mayLearn && vpnRequested &&
         ready.value &&
         !_busy &&
         _last != null &&
@@ -182,7 +205,7 @@ class VpnService {
       _switch(stalled: stalled);
 
   Future<void> _switch({required bool stalled}) async {
-    if (!vpnRequested || _busy || !ready.value || !canChange) return;
+    if (trialActive || !vpnRequested || _busy || !ready.value || !canChange) return;
     if (stalled && _last != null) {
       _memory.fail(_last!, _now);
       unawaited(_save());
@@ -217,6 +240,9 @@ class VpnService {
     if (!vpnRequested) {
       await _verifyDirect();
       return;
+    }
+    if (trialActive && !_wgOwned) {
+      throw const VpnFailure('WireGuard-Test: Tunnel nicht verfügbar');
     }
     if (_wgOwned && ready.value) {
       final epoch = _wgEpoch;
@@ -266,6 +292,7 @@ class VpnService {
     DiagnosticLog.instance.add(
       Event.vpnMode,
       tag: enabled ? Tag.vpn : Tag.direct,
+      data: {if (trialActive) Metric.vpnTrialCountry: trialCountry!.metric},
     );
     _requestScope.cancel();
     _requestScope = VpnRequestScope();
@@ -286,7 +313,7 @@ class VpnService {
       _directResults.status(url, _clock.elapsedMilliseconds);
 
   Future<void> noteDirect(String url, {required bool started}) async {
-    if (!directMode) return;
+    if (trialActive || !directMode) return;
     final revision = _intent.revision;
     final route = _tunnelId;
     final at = _clock.elapsedMilliseconds;
@@ -381,7 +408,8 @@ class VpnService {
   void _lost() {
     _connectionGeneration++;
     if (!vpnRequested || !ready.value) return;
-    DiagnosticLog.instance.add(Event.networkLost, tag: Tag.vpn);
+    DiagnosticLog.instance.add(Event.networkLost, tag: Tag.vpn,
+      data: _evidenceVpnContext());
     ready.value = false;
     message.value = 'VPN unterbrochen …';
     if (_busy) {
@@ -479,4 +507,3 @@ class VpnService {
 
   String _provider = '';
 }
-

@@ -35,6 +35,22 @@ extension _VpnWireGuard on VpnService {
       )) {
         _wgUp = false;
         _lost();
+        return;
+      }
+      // Reuse the already-read backend statistics: no additional probe,
+      // and no assumption that idle traffic means a dead tunnel.
+      final now = _clock.elapsedMilliseconds;
+      final rx = status['rx'], tx = status['tx'];
+      if (now - _wgLastTraffic >= 10000 &&
+          rx is int && rx >= 0 && tx is int && tx >= 0) {
+        _wgLastTraffic = now;
+        DiagnosticLog.instance.add(Event.vpnTraffic, tag: Tag.wireGuard, data: {
+          Metric.vpnRxBytes: rx,
+          Metric.vpnTxBytes: tx,
+          ..._evidenceVpnContext(),
+          Metric.evidenceRouteEpoch: _evidenceRouteEpoch,
+          Metric.evidenceRouteIntent: 1,
+        });
       }
     } catch (_) {
       if (epoch == _wgEpoch && _wgOwned && ready.value) {
@@ -66,6 +82,7 @@ extension _VpnWireGuard on VpnService {
     _wgUp = false;
     _wgEpoch++;
     _wgNetwork = null;
+    _wgLastTraffic = -10000;
     final epoch = _wgEpoch;
     final clock = Stopwatch()..start();
     final wallStart = DateTime.now().millisecondsSinceEpoch;
@@ -87,6 +104,7 @@ extension _VpnWireGuard on VpnService {
         Event.vpnFailure,
         tag: Tag.wireGuard,
         failure: const Failure(Fault.permission),
+        data: _evidenceVpnContext(),
       );
       message.value = 'VPN-Freigabe abgelehnt. Zum Wiederholen OK drücken.';
       // The cycle has been handled. Never request another VPN permission
@@ -154,7 +172,7 @@ extension _VpnWireGuard on VpnService {
     _elapsed.stop();
     _last = 'WireGuard';
     connectedVia = 'WireGuard';
-    canChange = true;
+    canChange = !trialActive;
     vpnTime = '${_seconds(_elapsed.elapsedMilliseconds)} s';
     timings =
         'WireGuard $vpnTime · ×$_attempts\n'
@@ -174,7 +192,9 @@ extension _VpnWireGuard on VpnService {
         Metric.evidenceRouteIntent: 1,
       },
     );
-    message.value = 'DE · WireGuard';
+    message.value = trialActive
+        ? 'TEST ${_providerTrial.expectedCountry} · WireGuard'
+        : 'DE · WireGuard';
     _guardVerified(VpnConnectionStamp(revision, generation));
     _wgTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       unawaited(_refreshWireGuard());

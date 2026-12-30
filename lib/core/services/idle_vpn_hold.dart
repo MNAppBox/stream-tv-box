@@ -3,9 +3,10 @@ import 'dart:async';
 /// A short, process-local lease. It owns no VPN operations and stores neither
 /// addresses nor credentials. Only the current owner can consume/end it.
 class IdleVpnLease {
-  const IdleVpnLease._(this.tunnel, this.routeEpoch, this.startedMs);
+  const IdleVpnLease._(this.tunnel, this.routeEpoch, this.startedMs, this.limit);
 
   final int tunnel, routeEpoch, startedMs;
+  final Duration limit;
 }
 
 class IdleVpnHold {
@@ -16,6 +17,7 @@ class IdleVpnHold {
        _schedule = schedule;
 
   static const limit = Duration(seconds: 45);
+  static const persistentLimit = Duration(minutes: 5);
   final int Function() _now;
   final Timer Function(Duration, void Function()) _schedule;
   Timer? _timer;
@@ -35,11 +37,13 @@ class IdleVpnHold {
     required int tunnel,
     required int routeEpoch,
     required void Function(IdleVpnLease) onExpiry,
+    bool persistent = false,
   }) {
     if (_current != null || tunnel <= 0 || routeEpoch <= 0) return null;
-    final lease = IdleVpnLease._(tunnel, routeEpoch, _now());
+    final lease = IdleVpnLease._(tunnel, routeEpoch, _now(),
+      persistent ? persistentLimit : limit);
     _current = lease;
-    _timer = _schedule(limit, () {
+    _timer = _schedule(lease.limit, () {
       // A late callback from an old lease must never touch a new player.
       if (identical(_current, lease)) onExpiry(lease);
     });
@@ -59,7 +63,7 @@ class IdleVpnHold {
       readyVpn &&
       tunnel == lease.tunnel &&
       routeEpoch == lease.routeEpoch &&
-      elapsed(lease) < limit.inMilliseconds;
+      elapsed(lease) < lease.limit.inMilliseconds;
 
   bool end(IdleVpnLease lease) {
     if (!identical(_current, lease)) return false;

@@ -50,6 +50,10 @@ extension _PlayerDiagnostics on _PlayerScreenState {
       failure: failure,
       data: {
         Metric.selection: _diagSelection,
+        if (_vpn.trialActive) ...{
+          Metric.vpnTrialCountry: _vpn.trialCountry!.metric,
+          Metric.evidenceDiagnostic: 1,
+        },
         if (_diagAttempt > 0) Metric.attempt: _diagAttempt,
         if (_diagOpen && _diagAttempt > 0) ...{
           Metric.evidenceEngine: 2,

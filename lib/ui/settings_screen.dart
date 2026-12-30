@@ -45,10 +45,25 @@ class SettingsScreen extends StatelessWidget {
             onChanged: (value) => PlaybackRoutePilot.warmDirect.value = value,
           ),
         ),
+        ValueListenableBuilder<bool>(
+          valueListenable: PlaybackRoutePilot.persistent,
+          builder: (context, enabled, _) => SwitchListTile(
+            title: const Text('VPN länger bereithalten (experimentell)'),
+            subtitle: const Text(
+              'Mit Schlafmodus: Senderliste bis zu 5 Minuten. '
+              'Auch unbekannte native HLS-Sender zuerst über den physischen '
+              'Pfad testen, wenn VPN bereits bereit ist. Kein Lernen aus diesen '
+              'Versuchen. Legacy und Fehler verwenden den bisherigen Modus. '
+              'Nur bis App-Neustart.',
+            ),
+            value: enabled,
+            onChanged: (value) => PlaybackRoutePilot.persistent.value = value,
+          ),
+        ),
         ListTile(
           leading: const Icon(Icons.vpn_lock),
           title: const Text('WireGuard VPN'),
-          subtitle: const Text('VPN-Profil importieren oder entfernen'),
+          subtitle: const Text('Profil importieren · isolierter Anbietertest'),
           trailing: const Icon(Icons.chevron_right),
           onTap: () => Navigator.of(context).push(
             MaterialPageRoute<void>(builder: (_) => const WireGuardSettings()),
@@ -292,7 +307,7 @@ class _WireGuardSettingsState extends State<WireGuardSettings> {
         final imported = await _vpn.importWireGuardProfile();
         if (imported && mounted) {
           setState(
-            () => _message = 'Profil gespeichert. App vollständig neu starten.',
+            () => _message = 'Profil gespeichert. Im Direktmodus Testland wählen oder beim nächsten VPN-Start verwenden.',
           );
         }
       }
@@ -314,21 +329,57 @@ class _WireGuardSettingsState extends State<WireGuardSettings> {
         Text(_has ? 'WireGuard-Profil vorhanden' : 'Kein WireGuard-Profil'),
         const SizedBox(height: 8),
         const Text(
-          'Eine eigene deutsche WireGuard-Konfiguration (.conf) '
-          'importieren. WireGuard wird beim nächsten VPN-Start bevorzugt. '
-          'OpenVPN bleibt als Ersatz verfügbar.',
+          'Eine eigene WireGuard-Konfiguration (.conf) importieren. '
+          'Normalmodus verlangt DE und erlaubt OpenVPN-Ersatz. '
+          'Im Anbietertest ist ausschließlich WireGuard zulässig.',
         ),
         const SizedBox(height: 12),
         FilledButton.icon(
           autofocus: true,
-          onPressed: _busy ? null : () => _edit(remove: false),
+          onPressed: _busy || (_vpn.trialActive && !_vpn.canConfigureTrial)
+              ? null : () => _edit(remove: false),
           icon: const Icon(Icons.file_open),
           label: const Text('Profil importieren'),
         ),
         OutlinedButton.icon(
-          onPressed: _busy || !_has ? null : () => _edit(remove: true),
+          onPressed: _busy || !_has || (_vpn.trialActive && !_vpn.canConfigureTrial)
+              ? null : () => _edit(remove: true),
           icon: const Icon(Icons.delete_outline),
           label: const Text('Profil entfernen'),
+        ),
+        const Divider(),
+        const Text('Anbietertest (nur diese App-Sitzung)'),
+        const Text(
+          'Zuerst in den Einstellungen „Ohne VPN“ wählen und auf '
+          'Direktbereitschaft warten. Profil importieren, dann dessen '
+          'tatsächliches Serverland wählen. Anschließend „Immer VPN“ oder '
+          '„Automatisch“ auswählen. Andere Länder garantieren keinen '
+          'Zugriff auf deutsche Sender. Bei Fehler kein OpenVPN-Ersatz.',
+        ),
+        ValueListenableBuilder<bool>(
+          valueListenable: _vpn.ready,
+          builder: (context, ready, _) => Column(
+            children: [
+              for (final country in <VpnTrialCountry?>[null, ...VpnTrialCountry.values])
+                ListTile(
+                  leading: Icon(country == _vpn.trialCountry
+                      ? Icons.check_circle : Icons.circle_outlined),
+                  title: Text(country == null ? 'Normalmodus (DE)'
+                      : 'WireGuard-Test · ${country.code}'),
+                  enabled: !_busy && _vpn.canConfigureTrial &&
+                      (country == null || _has),
+                  onTap: () {
+                    if (_busy || (country != null && !_has)) return;
+                    final changed = _vpn.configureTrial(country);
+                    if (changed) setState(() {
+                      _message = country == null
+                          ? 'Normalmodus gewählt.'
+                          : 'Test ${country.code} gewählt. VPN-Modus aktivieren.';
+                    });
+                  },
+                ),
+            ],
+          ),
         ),
         const Text(
           'VPNBook-Profile gelten 7 Tage. Konfigurationsdateien enthalten '

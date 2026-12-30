@@ -24,7 +24,8 @@ extension _VpnConnection on VpnService {
     final wait = Stopwatch()..start();
     final route = await VpnRouteBarrier.wait(
       read: () async => last = await _readVpnRoute(),
-      accept: (state) => state.isVpn,
+      accept: (state) => state.isVpn &&
+          (!_wgOwned || state.network == _wgNetwork),
       stillCurrent: current,
     );
     _logRoute(last, wait.elapsedMilliseconds, phase: 1, evidence: evidence);
@@ -57,7 +58,7 @@ extension _VpnConnection on VpnService {
     final watch = Stopwatch()..start();
     try {
       final code = await VpnNetwork.locate(
-        preferBackup: _routeQuality.preferBackupGeo(_now),
+        preferBackup: !trialActive && _routeQuality.preferBackupGeo(_now),
         boundRequest: (uri) async {
           if (closed || !current()) throw const VpnFailure('Tunnel getrennt');
           final reply = await VpnService._routeBridge.invokeMapMethod<String, Object?>(
@@ -115,10 +116,12 @@ extension _VpnConnection on VpnService {
         outcome = 4; // stale route; do not use the reply
         throw const VpnFailure('Tunnel getrennt');
       }
-      outcome = code == 'DE' ? 1 : 2;
-      if (code != 'DE') throw VpnFailure('Standort $code statt DE');
+      outcome = _providerTrial.geoOutcome(code, wireGuard: _wgOwned);
+      if (!_providerTrial.accepts(code, wireGuard: _wgOwned)) {
+        throw VpnFailure('Standort $code statt ${_providerTrial.expectedCountry}');
+      }
       _provider = provider;
-      if (_routeQuality.recordGeoProvider(provider, _now)) {
+      if (_providerTrial.mayLearn && _routeQuality.recordGeoProvider(provider, _now)) {
         unawaited(_saveQuality());
       }
     } catch (_) {
@@ -421,15 +424,23 @@ extension _VpnConnection on VpnService {
       connectedVia = '';
       // Imported WireGuard is the primary transport. No public-profile
       // discovery or credential fetch is required for it.
-      if (!rotateFromWireGuard &&
-          _wgRetry.allows(_clock.elapsedMilliseconds) &&
-          await hasWireGuardProfile()) {
+      final mayTryProfile = trialActive ||
+          (!rotateFromWireGuard && _wgRetry.allows(_clock.elapsedMilliseconds));
+      final hasProfile = mayTryProfile && await hasWireGuardProfile();
+      _guardVpn(revision);
+      if (_providerTrial.mayAttemptWireGuard(
+        hasProfile: hasProfile,
+        rotating: rotateFromWireGuard,
+        retryAllowed: mayTryProfile,
+      )) {
         _guardVpn(revision);
         // Ensure that an OpenVPN service left by an earlier activity is down.
-        await _initialize();
-        _guardVpn(revision);
-        await _stop();
-        _guardVpn(revision);
+        if (!_initialized) {
+          await _initialize();
+          _guardVpn(revision);
+          await _stop();
+          _guardVpn(revision);
+        }
         step = 'WG01 · WireGuard';
         final profileRevision = _wgProfileRevision;
         var localGeoBusy = false;
@@ -444,7 +455,8 @@ extension _VpnConnection on VpnService {
             Event.vpnFailure,
             tag: Tag.wireGuard,
             failure: Failure.classify(_reason(e)),
-            data: {Metric.totalMs: _elapsed.elapsedMilliseconds},
+            data: {Metric.totalMs: _elapsed.elapsedMilliseconds,
+              ..._evidenceVpnContext()},
           );
           localGeoBusy = GeoRecheck.localBusy(e);
           _previous = 'WireGuard · Verbindung fehlgeschlagen';
@@ -453,6 +465,11 @@ extension _VpnConnection on VpnService {
         step = 'V02 · Trennen';
         await _stop();
         _guardVpn(revision);
+        if (!_providerTrial.mayUsePublicProviders) {
+          message.value = 'WireGuard-Test · Verbindung fehlgeschlagen. '
+              'Kein OpenVPN-Ersatz. $again';
+          return;
+        }
         if (localGeoBusy) {
           message.value = 'L01 · ${GeoRecheck.localBusyDetail}\n$again';
           return;
@@ -460,6 +477,16 @@ extension _VpnConnection on VpnService {
         if (profileRevision == _wgProfileRevision) {
           _wgRetry.failed(_clock.elapsedMilliseconds);
         }
+      }
+      if (!_providerTrial.mayUsePublicProviders) {
+        log.add(Event.vpnFailure, tag: Tag.wireGuard,
+          failure: const Failure(Fault.unavailable),
+          data: {Metric.totalMs: _elapsed.elapsedMilliseconds,
+            ..._evidenceVpnContext()});
+        message.value = 'WireGuard-Test · Profil fehlt. Kein OpenVPN-Ersatz.';
+        // No repeated automatic attempts when the profile is missing.
+        _enabled = false;
+        return;
       }
       message.value = 'Deutsche VPN-Server werden gesucht …';
       final failures = <String, String>{};
@@ -689,7 +716,8 @@ extension _VpnConnection on VpnService {
       log.add(
         Event.vpnFailure,
         failure: Failure.classify(_reason(e)),
-        data: {Metric.totalMs: _elapsed.elapsedMilliseconds},
+        data: {Metric.totalMs: _elapsed.elapsedMilliseconds,
+          ..._evidenceVpnContext()},
       );
       ready.value = false;
       message.value = '$step: ${_reason(e)}\n$again';

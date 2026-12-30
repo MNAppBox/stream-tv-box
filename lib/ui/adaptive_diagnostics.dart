@@ -169,6 +169,10 @@ extension _AdaptiveDiagnostics on _AdaptiveScreenState {
       failure: failure,
       data: {
         Metric.selection: _diagSelection,
+        if (_vpn.trialActive) ...{
+          Metric.vpnTrialCountry: _vpn.trialCountry!.metric,
+          Metric.evidenceDiagnostic: 1,
+        },
         if (_id != 0) ...{
           Metric.attempt: _id,
           Metric.evidenceEngine: 1,

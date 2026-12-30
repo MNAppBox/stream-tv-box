@@ -10,4 +10,9 @@ class PlaybackRoutePilot {
   // Separate explicit consent. Native warm direct always requires binding,
   // even when the ordinary default-network pilot is disabled.
   static final warmDirect = ValueNotifier<bool>(false);
+
+  // Only effective alongside the existing warm physical-network pilot.
+  // Never forces an unbound/legacy player onto the VPN.
+  static final persistent = ValueNotifier<bool>(false);
+  static bool get retainTunnel => warmDirect.value && persistent.value;
 }
