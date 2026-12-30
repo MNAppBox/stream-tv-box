@@ -184,39 +184,82 @@ class PlayerStatusLine extends StatelessWidget {
   final VoidCallback? onRetry;
 
   @override
-  Widget build(BuildContext context) => Row(
-    crossAxisAlignment: CrossAxisAlignment.center,
-    children: [
-      if (busy)
-        const SizedBox(
-          width: 18,
-          height: 18,
-          child: CircularProgressIndicator(strokeWidth: 2),
-        )
-      else
-        Icon(
-          error ? Icons.error_outline : Icons.info_outline,
-          size: 19,
-          color: error ? TvDesignTokens.error : TvDesignTokens.secondaryText,
-        ),
-      const SizedBox(width: 10),
-      Expanded(
-        child: Text(
-          message,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            color: error ? TvDesignTokens.error : TvDesignTokens.secondaryText,
-            fontSize: TvDesignTokens.bodySize,
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final retry = onRetry;
+      final inlineRetry = retry != null && constraints.maxWidth >= 480;
+      final retryButton = retry == null
+          ? null
+          : TextButton(
+              onPressed: retry,
+              child: const Text(
+                'Erneut versuchen',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+              ),
+            );
+
+      final messageRow = Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          if (busy)
+            const SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          else
+            Icon(
+              error ? Icons.error_outline : Icons.info_outline,
+              size: 19,
+              color: error
+                  ? TvDesignTokens.error
+                  : TvDesignTokens.secondaryText,
+            ),
+          const SizedBox(width: 10),
+          Expanded(
+            flex: 3,
+            child: Text(
+              message,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: error
+                    ? TvDesignTokens.error
+                    : TvDesignTokens.secondaryText,
+                fontSize: TvDesignTokens.bodySize,
+              ),
+            ),
           ),
-        ),
-      ),
-      if (onRetry != null)
-        TextButton(
-          onPressed: onRetry,
-          child: const Text('Erneut versuchen'),
-        ),
-    ],
+          if (inlineRetry && retryButton != null) ...[
+            const SizedBox(width: 8),
+            Flexible(
+              flex: 2,
+              child: Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: retryButton,
+              ),
+            ),
+          ],
+        ],
+      );
+
+      // The retry label must receive a bounded width, including with large
+      // accessibility text or Flutter's wide test font.
+      if (retryButton == null || inlineRetry) return messageRow;
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          messageRow,
+          Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: retryButton,
+          ),
+        ],
+      );
+    },
   );
 }
 
