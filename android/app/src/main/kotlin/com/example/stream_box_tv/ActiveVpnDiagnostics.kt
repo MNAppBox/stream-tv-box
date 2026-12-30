@@ -60,10 +60,11 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
                         val id = call.argument<Number>("id")?.toLong()
                         val vpn = call.argument<Boolean>("vpn")
                         val mode = call.argument<String>("mode")
+                        val family = call.argument<Number>("family")?.toInt()
                         if (id == null || id <= 0 || vpn == null ||
-                            (mode != "quick" && mode != "stability" && !(mode == "dual" && vpn))) {
+                            (mode != "quick" && mode != "stability" && !(mode == "dual" && vpn && (family == 4 || family == 6)))) {
                             reply(result, mapOf("status" to "invalid"))
-                        } else start(id, vpn, requireNotNull(mode), result)
+                        } else start(id, vpn, requireNotNull(mode), family, result)
                     }
                     "cancel" -> {
                         if (active?.id == call.argument<Number>("id")?.toLong()) cancel()
@@ -99,13 +100,13 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
         }
     }
 
-    private fun start(id: Long, vpn: Boolean, mode: String, result: MethodChannel.Result) {
+    private fun start(id: Long, vpn: Boolean, mode: String, family: Int?, result: MethodChannel.Result) {
         if (closed || active != null || !occupied.compareAndSet(false, true)) {
             reply(result, mapOf("status" to "busy"))
             return
         }
         val run = try {
-            Run(id, vpn, mode)
+            Run(id, vpn, mode, family)
         } catch (error: Throwable) {
             occupied.set(false)
             checkRecoverable(error)
@@ -178,7 +179,8 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
         worker.shutdown()
     }
 
-    private inner class Run(val id: Long, val vpn: Boolean, val mode: String) {
+    private inner class Run(val id: Long, val vpn: Boolean, val mode: String, family: Int?) {
+        private val familyControl = if (mode == "dual") IpFamilyControl(manager, requireNotNull(family)) else null
         val stop = AtomicReference<String?>(null)
         val current = AtomicReference<Call?>(null)
         @Volatile var network: Network? = null // assigned only by worker; published before callback registration
@@ -214,11 +216,13 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
             .dns(object : Dns {
                 override fun lookup(hostname: String): List<java.net.InetAddress> {
                     guard()
-                    return bound.getAllByName(hostname).toList().also { guard() }
+                    return (familyControl?.resolve(bound, hostname, bound == network)
+                        ?: bound.getAllByName(hostname).toList()).also { guard() }
                 }
             })
             .proxy(Proxy.NO_PROXY)
-            .connectionPool(ConnectionPool(1, 15, TimeUnit.SECONDS))
+            .connectionPool(ConnectionPool(if (mode == "dual") 0 else 1, 15, TimeUnit.SECONDS))
+            .apply { if (mode == "dual") protocols(listOf(Protocol.HTTP_1_1)) }
             .connectTimeout(3000, TimeUnit.MILLISECONDS)
             .readTimeout(3000, TimeUnit.MILLISECONDS)
             .writeTimeout(3000, TimeUnit.MILLISECONDS)
@@ -314,15 +318,18 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
         }
 
         private fun measureDual(): Map<String, Any> {
+            val check = requireNotNull(familyControl)
             val timing = linkedMapOf<String, Any>()
             fun result(status: String, details: Map<String, Any> = emptyMap()) =
                 mapOf<String, Any>("status" to status, "detailVersion" to 2,
-                    "elapsedMs" to (now() - begin)) + timing + details
-            fun sample(http: OkHttpClient, name: String): DualRouteEvidence.Sample? {
+                    "elapsedMs" to (now() - begin)) + timing + details + check.report()
+            fun sample(http: OkHttpClient, name: String, stage: String): DualRouteEvidence.Sample? {
+                check.beforeProbe()
                 val started = now()
                 val value = routeSample(http)
                 guard()
                 timing[name] = now() - started
+                if (value == null) check.failProbe(stage)
                 return value
             }
             guard()
@@ -334,16 +341,27 @@ internal class ActiveVpnDiagnostics(context: Context, messenger: BinaryMessenger
                 ?: return result("physicalUnavailable")
             physical = direct
             guard()
+            val vpnNetwork = requireNotNull(network)
+            if (!check.inspect(vpnNetwork, direct)) {
+                check.fail("preflight", "vpnRouteNotCovered")
+                return result("vpnFamilyRouteUnavailable")
+            }
             directClient = createClient(direct)
             val tunnel = requireNotNull(client)
-            val first = sample(tunnel, "vpnBeforeMs")
+            val first = sample(tunnel, "vpnBeforeMs", "vpnBefore")
                 ?: return result("vpnProbeFailed")
+            if (!check.observe("vpnBefore", first)) return result("familyEgressMismatch")
             if (first.country != "DE") return result("vpnNotVerified")
-            val local = sample(requireNotNull(directClient), "directMs")
+            if (!check.vpnCovered(vpnNetwork)) return result("routeChanged")
+            val local = sample(requireNotNull(directClient), "directMs", "direct")
                 ?: return result("directProbeFailed")
-            val last = sample(tunnel, "vpnAfterMs")
+            if (!check.observe("direct", local)) return result("familyEgressMismatch")
+            if (!check.vpnCovered(vpnNetwork)) return result("routeChanged")
+            val last = sample(tunnel, "vpnAfterMs", "vpnAfter")
                 ?: return result("vpnProbeFailed")
+            if (!check.observe("vpnAfter", last)) return result("familyEgressMismatch")
             guard()
+            if (!check.vpnCovered(vpnNetwork)) return result("routeChanged")
             return result(DualRouteEvidence.compare(first, local, last),
                 DualRouteEvidence.details(first, local, last))
         }

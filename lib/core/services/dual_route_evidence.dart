@@ -12,6 +12,8 @@ class DualRouteEvidence {
     'inconclusive',
     'physicalUnavailable',
     'vpnProbeFailed',
+    'vpnFamilyRouteUnavailable',
+    'familyEgressMismatch',
     'vpnNotVerified',
     'directProbeFailed',
     'routeUnavailable',
@@ -32,7 +34,7 @@ class DualRouteEvidence {
     'vpnCountryVerified', 'sameNetworkObserved',
   ];
 
-  static DualRouteEvidence decode(Object? raw) {
+  static DualRouteEvidence decode(Object? raw, {int? expectedFamily}) {
     const invalid = DualRouteEvidence._('invalid', null, {});
     if (raw is! Map ||
         raw['status'] is! String ||
@@ -49,11 +51,63 @@ class DualRouteEvidence {
     // Older, incomplete native results may be shown as non-positive;
     // a completed comparison requires the precision schema.
     if (version != 2) {
-      if (_complete.contains(status)) return invalid;
+      if (_complete.contains(status) || status == 'vpnFamilyRouteUnavailable' ||
+          status == 'familyEgressMismatch') return invalid;
       return DualRouteEvidence._(status, elapsed, const {});
     }
     if (elapsed == null) return invalid;
     detail['detailVersion'] = 2;
+
+    final requested = raw['requestedFamily'];
+    if (expectedFamily != null && requested != expectedFamily) return invalid;
+    if (requested != null || raw.containsKey('requestedFamily')) {
+      if (requested is! int || (requested != 4 && requested != 6)) return invalid;
+      detail['requestedFamily'] = requested;
+      const coverage = {'default', 'splitDefault', 'partial', 'none', 'unknown'};
+      const full = {'default', 'splitDefault'};
+      final vpnCoverage = raw['vpnRouteCoverage'];
+      final directCoverage = raw['directRouteCoverage'];
+      if (status != 'physicalUnavailable' ||
+          raw.containsKey('vpnRouteCoverage') || raw.containsKey('directRouteCoverage')) {
+        if (vpnCoverage is! String || !coverage.contains(vpnCoverage) ||
+            directCoverage is! String || !coverage.contains(directCoverage)) return invalid;
+        detail['vpnRouteCoverage'] = vpnCoverage;
+        detail['directRouteCoverage'] = directCoverage;
+      }
+      final stage = raw['familyFailureStage'];
+      final failure = raw['familyFailure'];
+      final unexpected = raw['unexpectedEgressFamily'];
+      if (stage != null || failure != null || unexpected != null) {
+        const stages = {'preflight', 'vpnBefore', 'direct', 'vpnAfter'};
+        const failures = {'vpnRouteNotCovered', 'dnsFailed',
+          'noMatchingDnsAddress', 'requestFailed', 'unexpectedEgressFamily'};
+        if (stage is! String || !stages.contains(stage) ||
+            failure is! String || !failures.contains(failure)) return invalid;
+        if (status == 'vpnFamilyRouteUnavailable') {
+          if (stage != 'preflight' || failure != 'vpnRouteNotCovered' ||
+              full.contains(vpnCoverage)) return invalid;
+        } else if (status == 'familyEgressMismatch') {
+          if (stage == 'preflight' || failure != 'unexpectedEgressFamily' ||
+              unexpected is! int || (unexpected != 4 && unexpected != 6) ||
+              unexpected == requested) return invalid;
+          detail['unexpectedEgressFamily'] = unexpected;
+        } else if (status == 'vpnProbeFailed' || status == 'directProbeFailed') {
+          if (failure == 'unexpectedEgressFamily' || stage == 'preflight' ||
+              (stage == 'direct') != (status == 'directProbeFailed')) return invalid;
+        } else {
+          return invalid;
+        }
+        if (status != 'familyEgressMismatch' && unexpected != null) return invalid;
+        detail['familyFailureStage'] = stage;
+        detail['familyFailure'] = failure;
+      } else if ({'vpnFamilyRouteUnavailable', 'familyEgressMismatch',
+          'vpnProbeFailed', 'directProbeFailed'}.contains(status)) {
+        return invalid;
+      }
+      if (_complete.contains(status) && !full.contains(vpnCoverage)) return invalid;
+    } else if (status == 'vpnFamilyRouteUnavailable' || status == 'familyEgressMismatch') {
+      return invalid;
+    }
 
     var total = 0;
     for (final key in _timingKeys) {
@@ -96,6 +150,11 @@ class DualRouteEvidence {
           (equalAfter && after != direct) ||
           (!changed && equalBefore != equalAfter) ||
           (changed && equalBefore && equalAfter)) {
+        return invalid;
+      }
+      if (requested != null &&
+          (before != requested || direct != requested || after != requested ||
+           !{'default', 'splitDefault'}.contains(detail['vpnRouteCoverage']))) {
         return invalid;
       }
       final familyMismatch = before != direct || after != direct;

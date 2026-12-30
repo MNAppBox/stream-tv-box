@@ -27,6 +27,8 @@ class ActiveVpnDiagnostics {
   DualRouteEvidence? _lastDual;
   String? _lastDualRoute;
   int? _lastDualAtMs;
+  int? _lastDualFamily;
+  final _familyResults = <int, Map<String, Object?>>{};
   bool _discovering = false, _discoveryCancelled = false;
   final _discoveryHistory = <Map<String, Object>>[];
 
@@ -48,8 +50,10 @@ class ActiveVpnDiagnostics {
     'results': _last.values.map((r) => r.toJson()).toList(),
     'routeTests': _suites.values.toList(),
     'networkDiscovery': _discoveryHistory,
+    'familyRouteTests': _familyResults.values.toList(),
     if (_lastDual != null) 'dualRouteTest': {
       ..._lastDual!.toJson(),
+      'requestedFamily': _lastDualFamily,
       'route': _lastDualRoute,
       'atMs': _lastDualAtMs,
     },
@@ -123,7 +127,8 @@ class ActiveVpnDiagnostics {
 
   /// An explicit user request, sharing the existing test ownership and
   /// cancellation. Never changes the requested VPN mode or trains SmartVpn.
-  Future<String> runDualRoute() async {
+  Future<String> runDualRoute({int family = 4}) async {
+    if (family != 4 && family != 6) return 'invalid';
     if (busy) return 'busy';
     if (!_vpn.ready.value || !_vpn.vpnRequested) return 'routeUnavailable';
     final id = ++_serial;
@@ -132,6 +137,7 @@ class ActiveVpnDiagnostics {
     _active = id;
     _cancelled = false;
     _lastDual = null;
+    _familyResults.remove(family);
     Timer? watchdog;
 
     bool stillCurrent() =>
@@ -141,10 +147,17 @@ class ActiveVpnDiagnostics {
         _route(true) == route;
 
     String finish(Object? raw) {
-      final result = DualRouteEvidence.decode(raw);
+      final result = DualRouteEvidence.decode(raw, expectedFamily: family);
       _lastDual = result;
       _lastDualRoute = route;
       _lastDualAtMs = now;
+      _lastDualFamily = family;
+      _familyResults[family] = {
+        ...result.toJson(),
+        'requestedFamily': family,
+        'route': route,
+        'atMs': _lastDualAtMs,
+      };
       if (raw is Map && raw.containsKey('discovery')) {
         _rememberDiscovery(raw['discovery'], 'dual', true, true, route);
       }
@@ -164,6 +177,7 @@ class ActiveVpnDiagnostics {
         'id': id,
         'vpn': true,
         'mode': 'dual',
+        'family': family,
       }).timeout(const Duration(seconds: 22));
       if (!stillCurrent()) return finish({'status': 'routeChanged'});
       if (_cancelled) return finish({'status': 'cancelled'});

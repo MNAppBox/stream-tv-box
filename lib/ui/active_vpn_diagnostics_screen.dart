@@ -114,17 +114,17 @@ class _ActiveVpnDiagnosticsScreenState extends State<ActiveVpnDiagnosticsScreen>
     });
   }
 
-  Future<void> _runDual() async {
+  Future<void> _runDual(int family) async {
     if (_running || _engine.busy || !_vpn.ready.value ||
         !_vpn.vpnRequested) return;
     setState(() {
       _running = true;
       _cancelling = false;
-      _status = 'Dual-Route-Test läuft …';
+      _status = 'IPv$family · Dual-Route-Test läuft …';
     });
     String result;
     try {
-      result = await _engine.runDualRoute();
+      result = await _engine.runDualRoute(family: family);
     } catch (_) {
       result = 'error';
       await _engine.cancel();
@@ -132,7 +132,7 @@ class _ActiveVpnDiagnosticsScreenState extends State<ActiveVpnDiagnosticsScreen>
     if (!mounted) return;
     setState(() {
       _running = _cancelling = false;
-      _status = switch (result) {
+      final message = switch (result) {
         'distinctEgress' => 'Zwei unterschiedliche Ausgänge beobachtet. '
             'VPN blieb aktiv. Noch keine Freigabe für Wiedergabe.',
         'sameEgress' => 'Gleicher öffentlicher Ausgang. Trennung nicht belegt.',
@@ -141,9 +141,12 @@ class _ActiveVpnDiagnosticsScreenState extends State<ActiveVpnDiagnosticsScreen>
         'directProbeFailed' => 'Direktprüfung fehlgeschlagen. '
             'VPN-Regeln oder Netzwerk können den Zugriff verhindern.',
         'vpnProbeFailed' => 'VPN-Prüfung fehlgeschlagen.',
+        'vpnFamilyRouteUnavailable' => 'Keine vollständige VPN-Route für diese IP-Familie. Keine HTTP-Prüfung.',
+        'familyEgressMismatch' => 'Unerwartete IP-Familie am öffentlichen Ausgang.',
         'vpnNotVerified' => 'Deutscher VPN-Ausgang nicht bestätigt.',
         _ => _message(result),
       };
+      _status = 'IPv$family · $message';
     });
   }
 
@@ -442,14 +445,22 @@ class _ActiveVpnDiagnosticsScreenState extends State<ActiveVpnDiagnosticsScreen>
                 'Nur bei verbundenem VPN. Prüft über Country.is zuerst VPN, '
                 'dann Direktnetz und erneut VPN. Ihre direkte öffentliche '
                 'IP-Adresse kann für den Anbieter sichtbar sein. '
-                'Keine IP-Adressen im Bericht; keine Änderung der VPN-Regeln.',
+                'Keine IP-Adressen im Bericht; keine Änderung der VPN-Regeln. '
+                'Ohne vollständige VPN-Route für die gewählte IP-Familie '
+                'wird keine HTTP-Prüfung gestartet.',
               ),
               ValueListenableBuilder<bool>(
                 valueListenable: _vpn.ready,
-                builder: (_, ready, __) => FilledButton.tonal(
-                  onPressed: !_running && ready && _vpn.vpnRequested
-                      ? _runDual : null,
-                  child: const Text('Beide Ausgänge prüfen'),
+                builder: (_, ready, __) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final family in [4, 6])
+                      FilledButton.tonal(
+                        onPressed: !_running && ready && _vpn.vpnRequested
+                            ? () => _runDual(family) : null,
+                        child: Text('IPv$family – beide Ausgänge prüfen'),
+                      ),
+                  ],
                 ),
               ),
               const Divider(),
