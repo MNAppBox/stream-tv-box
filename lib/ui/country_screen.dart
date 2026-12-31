@@ -102,10 +102,14 @@ class _CountryScreenState extends State<CountryScreen> {
         child: Scaffold(
           resizeToAvoidBottomInset: false,
           appBar: AppBar(
-            title: const Row(children: [
-              Icon(Icons.live_tv_rounded, color: TvDesignTokens.focus),
-              SizedBox(width: 9),
-              Flexible(child: Text('Stream Box TV',
+            title: Row(children: [
+              Image.asset('assets/branding/stream_box_mark.png',
+                width: 30, height: 24, fit: BoxFit.contain,
+                cacheWidth: 96, excludeFromSemantics: true,
+                errorBuilder: (_, __, ___) => const Icon(
+                  Icons.live_tv_rounded, color: TvDesignTokens.focus)),
+              const SizedBox(width: 9),
+              const Flexible(child: Text('Stream Box TV',
                 maxLines: 1, overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontWeight: FontWeight.w800))),
             ]),
