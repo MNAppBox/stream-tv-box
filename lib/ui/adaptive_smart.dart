@@ -5,6 +5,7 @@ extension _AdaptiveSmart on _AdaptiveScreenState {
       _changeSmartMode(_vpn.vpnRequested ? SmartMode.direct : SmartMode.always);
 
   Future<void> _changeSmartMode(SmartMode mode) async {
+    if (_smart.catalogDirectOnly) return;
     if (_moving || _networkStopping || _legacy || mode == _smart.mode.value)
       return;
     final selection = _smartSelection;

@@ -5,6 +5,8 @@ import 'package:flutter/widgets.dart'
     show WidgetsBinding, WidgetsBindingObserver, AppLifecycleState;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/channel_region.dart';
+import 'catalog_route_policy.dart';
 import 'diagnostic_log.dart';
 import 'idle_vpn_hold.dart';
 import 'playback_route_pilot.dart';
@@ -21,6 +23,9 @@ class SmartVpn with WidgetsBindingObserver {
   static final instance = SmartVpn._();
   static const _modeKey = 'smart_vpn_mode_v1';
   static const _memoryKey = 'smart_vpn_routes_v1';
+  final _catalog = CatalogRoutePolicy();
+  bool get catalogDirectOnly => _catalog.directOnly;
+  ChannelRegion get catalogRegion => _catalog.region;
   final mode = ValueNotifier(SmartMode.automatic);
   final changes = ValueNotifier(0);
   final initialized = ValueNotifier(false);
@@ -170,6 +175,26 @@ class SmartVpn with WidgetsBindingObserver {
 
   Future<void> start() => _initializing ??= _initialize();
 
+  /// Called before a catalog route is pushed, never during playback.
+  bool enterCatalog(ChannelRegion region) {
+    if (_active != null || _vpn.diagnosticActive) return false;
+    if (_catalog.region == region) {
+      if (initialized.value && !_vpn.ready.value && !predictivePending) {
+        _apply(mode.value == SmartMode.always);
+      }
+      return true;
+    }
+    final attempt = _predictive.current;
+    if (attempt != null) _finishPredictive(attempt, 8, disconnect: false);
+    final lease = _idle.current;
+    if (lease != null) _finishIdle(lease, 5, disconnect: false);
+    _idleRevision++;
+    _catalog.region = region;
+    mode.value = _catalog.mode;
+    if (initialized.value) _apply(mode.value == SmartMode.always);
+    return true;
+  }
+
   Future<void> _initialize() async {
     // Process-lifetime singleton, exactly one observer and one listener each.
     WidgetsBinding.instance.addObserver(this);
@@ -180,10 +205,11 @@ class SmartVpn with WidgetsBindingObserver {
 
     try {
       _prefs = await SharedPreferences.getInstance();
-      mode.value = SmartMode.values.firstWhere(
+      _catalog.restore(SmartMode.values.firstWhere(
         (m) => m.name == _prefs?.getString(_modeKey),
         orElse: () => SmartMode.automatic,
-      );
+      ));
+      mode.value = _catalog.mode;
       _memory.restore(_prefs?.getString(_memoryKey), _now());
     } catch (_) {
       // Storage failure must not block playback.
@@ -192,7 +218,9 @@ class SmartVpn with WidgetsBindingObserver {
     _apply(mode.value == SmartMode.always);
   }
 
-  SmartPreference preference(String url) => _memory.read(url, _now());
+  SmartPreference preference(String url) => catalogDirectOnly
+      ? SmartPreference.unknown
+      : _memory.read(url, _now());
 
   SmartSelection select(String url, {int? diagnosticSelection}) {
     handoffPredictive(diagnosticSelection);
@@ -258,6 +286,7 @@ class SmartVpn with WidgetsBindingObserver {
   }
 
   void setMode(SmartMode next, {SmartSelection? selection}) {
+    if (!_catalog.permits(next)) return;
     if (selection != null && !current(selection)) return;
     if (selection == null && _active != null) return;
     _idleRevision++;
@@ -269,8 +298,9 @@ class SmartVpn with WidgetsBindingObserver {
     if (lease != null) _finishIdle(lease, 5, disconnect: false);
     if (mode.value != next) {
       selection?.resetComparison();
-      mode.value = next;
-      _save();
+      _catalog.choose(next);
+      mode.value = _catalog.mode;
+      if (!catalogDirectOnly) _save();
     }
     _apply(selection == null ? next == SmartMode.always : desired(selection));
   }
@@ -303,7 +333,8 @@ class SmartVpn with WidgetsBindingObserver {
   }
 
   void started(SmartSelection s, String source, int tunnel) {
-    if (_vpn.trialActive || !current(s) || !_vpn.ready.value || tunnel != _vpn.tunnelId) return;
+    if (catalogDirectOnly || _vpn.trialActive || !current(s) ||
+        !_vpn.ready.value || tunnel != _vpn.tunnelId) return;
     final p = s.success(mode.value, source, _vpn.vpnRequested);
     if (p == null) return;
     DiagnosticLog.instance.add(
@@ -320,7 +351,7 @@ class SmartVpn with WidgetsBindingObserver {
   void _save() {
     _writes = _writes.then((_) async {
       try {
-        await _prefs?.setString(_modeKey, mode.value.name);
+        await _prefs?.setString(_modeKey, _catalog.germanMode.name);
         await _prefs?.setString(_memoryKey, _memory.encode());
       } catch (_) {
         // Keep working with the in-memory policy.

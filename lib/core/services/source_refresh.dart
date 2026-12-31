@@ -41,6 +41,7 @@ class SourceRefresh {
         (outcome: outcome, channel: null);
     if (name.isEmpty) return result(SourceRefreshOutcome.missingIdentity);
     final matches = catalog.where((c) =>
+        c.region == selected.region &&
         (c.tvgId?.trim() ?? '') == id &&
         c.name.trim().toLowerCase() == name &&
         c.group == selected.group).toList();
@@ -166,10 +167,10 @@ class SourceTcpMemory {
 
 /// Short-lived, tunnel-scoped memory of catalog replacements that rendered.
 class RefreshedSourceMemory {
-  final _entries = <(String, String, String, String), ({Channel channel, int at})>{};
+  final _entries = <(String, String, String, String, String), ({Channel channel, int at})>{};
   int? _tunnel;
-  (String, String, String, String) _key(Channel c) =>
-      (c.url, c.tvgId ?? '', c.name.trim().toLowerCase(), c.group);
+  (String, String, String, String, String) _key(Channel c) =>
+      (c.region.code, c.url, c.tvgId ?? '', c.name.trim().toLowerCase(), c.group);
 
   void _prune(int tunnel, int now) {
     if (_tunnel != tunnel) {

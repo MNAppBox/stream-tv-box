@@ -34,7 +34,7 @@ extension _PlayerNavigation on _PlayerScreenState {
   }
 
   void _favorite() {
-    Library.toggle(_key);
+    Library.toggle(_key, region: widget.channels[_index].region);
     _info();
   }
 

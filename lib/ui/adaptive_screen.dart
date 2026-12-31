@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/models/channel.dart';
+import '../core/models/channel_region.dart';
 import '../core/services/channel_playback.dart';
 import '../core/services/comparison_budget.dart';
 import '../core/services/live_health.dart';
@@ -81,6 +82,10 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   static final _sourceHistory = SourceHistory();
   static final _refreshedSources = RefreshedSourceMemory();
   static final _sourceCatalogMemory = SourceCatalogMemory();
+  static final _regionalCatalogMemory = {
+    for (final region in ChannelRegion.values)
+      if (!region.germanVpn) region: SourceCatalogMemory(),
+  };
   static final _supplementalCatalogMemory = SourceCatalogMemory();
   static final _autoBildCatalogMemory = SourceCatalogMemory();
   static final _sourceRecovery = SourceRecoveryMemory();

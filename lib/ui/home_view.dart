@@ -69,7 +69,7 @@ extension _HomeView on _HomeScreenState {
     }
     return Scaffold(
       appBar: AppBar(
-        title: Text('Stream Box TV (${shown.length})'),
+        title: Text('Deutschland (${shown.length})'),
         actions: [
           IconButton(
             tooltip: 'Einstellungen',

@@ -5,6 +5,7 @@ extension _PlayerSmart on _PlayerScreenState {
       _changeSmartMode(_vpn.vpnRequested ? SmartMode.direct : SmartMode.always);
 
   Future<void> _changeSmartMode(SmartMode mode) async {
+    if (_smart.catalogDirectOnly) return;
     if (_recovering ||
         _returning ||
         _networkStopping ||

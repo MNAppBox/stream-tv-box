@@ -1,26 +1,75 @@
+import 'dart:async';
+
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// Favorites and last watched channel, stored by stream URL.
+import '../models/channel_region.dart';
+
+/// Favorites and last watched are scoped to one catalog even when two
+/// catalogs legitimately publish the same streaming URL.
 class Library {
-  static final favorites = <String>{};
-  static String? last;
+  static final _favorites = <ChannelRegion, Set<String>>{};
+  static final _last = <ChannelRegion, String?>{};
+  static final _loaded = <ChannelRegion>{};
   static SharedPreferences? _prefs;
 
-  static Future<void> load() async {
-    _prefs = await SharedPreferences.getInstance();
-    favorites
-      ..clear()
-      ..addAll(_prefs!.getStringList('favorites') ?? const []);
-    last = _prefs!.getString('last');
+  static Set<String> _items(ChannelRegion region) =>
+      _favorites.putIfAbsent(region, () => <String>{});
+
+  static Set<String> get favorites => _items(ChannelRegion.germany);
+  static String? get last => _last[ChannelRegion.germany];
+
+  static bool isFavorite(
+    String url, {
+    ChannelRegion region = ChannelRegion.germany,
+  }) => _items(region).contains(url);
+
+  static Future<void> load({
+    ChannelRegion region = ChannelRegion.germany,
+  }) async {
+    if (_loaded.contains(region)) return;
+    try {
+      final prefs = _prefs ??= await SharedPreferences.getInstance();
+      _items(
+        region,
+      ).addAll(prefs.getStringList(region.storageKey('favorites')) ?? const []);
+      _last[region] = prefs.getString(region.storageKey('last'));
+      _loaded.add(region);
+    } catch (_) {
+      // Storage failure must not block opening a catalog.
+    }
   }
 
-  static void toggle(String url) {
-    if (!favorites.remove(url)) favorites.add(url);
-    _prefs?.setStringList('favorites', favorites.toList());
+  static void toggle(
+    String url, {
+    ChannelRegion region = ChannelRegion.germany,
+  }) {
+    final items = _items(region);
+    if (!items.remove(url)) items.add(url);
+    final prefs = _prefs;
+    if (prefs != null)
+      unawaited(
+        _store(
+          () => prefs.setStringList(
+            region.storageKey('favorites'),
+            items.toList(),
+          ),
+        ),
+      );
   }
 
-  static void watched(String url) {
-    last = url;
-    _prefs?.setString('last', url);
+  static Future<void> _store(Future<bool> Function() write) async {
+    try {
+      await write();
+    } catch (_) {}
+  }
+
+  static void watched(
+    String url, {
+    ChannelRegion region = ChannelRegion.germany,
+  }) {
+    _last[region] = url;
+    final prefs = _prefs;
+    if (prefs != null)
+      unawaited(_store(() => prefs.setString(region.storageKey('last'), url)));
   }
 }

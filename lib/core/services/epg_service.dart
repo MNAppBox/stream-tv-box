@@ -79,8 +79,9 @@ class EpgService {
     }
   }
 
-  List<Programme> _list(Channel c) =>
-      _guide[epgKey(c.tvgId ?? '')] ?? _guide[epgKey(c.name)] ?? const [];
+  List<Programme> _list(Channel c) => c.region.germanVpn
+      ? _guide[epgKey(c.tvgId ?? '')] ?? _guide[epgKey(c.name)] ?? const []
+      : const [];
 
   Programme? now(Channel c) {
     final t = DateTime.now();

@@ -70,7 +70,7 @@ extension _PlayerView on _PlayerScreenState {
                           channel: widget.channels[_index],
                           number: _index + 1,
                           total: widget.channels.length,
-                          favorite: Library.favorites.contains(_key),
+                          favorite: Library.isFavorite(_key, region: widget.channels[_index].region),
                           status: _playerStatus(),
                           live: _opened &&
                               !_loading &&
@@ -120,12 +120,12 @@ extension _PlayerView on _PlayerScreenState {
                           focusNode: _itemFocus,
                           focusColor: Colors.blue.shade700,
                           leading: Icon(
-                            Library.favorites.contains(_key)
+                            Library.isFavorite(_key, region: widget.channels[_index].region)
                                 ? Icons.star
                                 : Icons.star_border,
                           ),
                           title: Text(
-                            Library.favorites.contains(_key)
+                            Library.isFavorite(_key, region: widget.channels[_index].region)
                                 ? 'Aus Favoriten entfernen'
                                 : 'Zu Favoriten',
                           ),

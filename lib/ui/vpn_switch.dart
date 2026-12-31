@@ -55,6 +55,7 @@ class VpnSwitch extends StatelessWidget {
   Widget build(BuildContext context) {
     final vpn = VpnService.instance;
     final smart = SmartVpn.instance;
+    if (smart.catalogDirectOnly) return const SizedBox.shrink();
     return ListenableBuilder(
       listenable: Listenable.merge([
         vpn.ready,
@@ -169,7 +170,9 @@ class VpnAutoButton extends StatelessWidget {
   final FocusNode? focusNode;
 
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder<SmartMode>(
+  Widget build(BuildContext context) => SmartVpn.instance.catalogDirectOnly
+      ? const SizedBox.shrink()
+      : ValueListenableBuilder<SmartMode>(
     valueListenable: SmartVpn.instance.mode,
     builder: (context, mode, _) => Focus(
       canRequestFocus: false,

@@ -1,21 +1,29 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:http/http.dart' as http;
 
 import '../models/channel.dart';
+import '../models/channel_region.dart';
+import 'regional_playlist.dart';
 import 'diagnostic_log.dart';
 import 'playlist_cache.dart';
 import 'supplemental_catalog.dart';
 import 'supplemental_playlist.dart';
 
 class PlaylistService {
-  PlaylistService({http.Client? client, SupplementalPlaylist? supplemental})
+  PlaylistService({
+    http.Client? client,
+    SupplementalPlaylist? supplemental,
+    this.region = ChannelRegion.germany,
+  })
     : _client = client ?? http.Client(),
       _supplemental = supplemental ?? SupplementalPlaylist();
 
+  final ChannelRegion region;
   final http.Client _client;
   final SupplementalPlaylist _supplemental;
 
@@ -24,7 +32,7 @@ class PlaylistService {
     return parseM3u8(content);
   }
 
-  static const _cacheKey = 'public.de.nexonic.list.1';
+  String get _cacheKey => region.cacheKey;
   static const publicUrl =
       'https://nexonic-technologies.github.io/nexonic-iptv/playlists/countries/de.m3u';
   int _request = 0;
@@ -56,6 +64,7 @@ class PlaylistService {
       if (cached == null) return null;
       final primary = parseM3u8(cached.body);
       if (primary.isEmpty) return null;
+      if (!region.germanVpn) return (items: primary, stale: cached.stale);
       final extra = await SupplementalPlaylist.cached();
       final items = SupplementalCatalog.merge(primary, extra);
       return (items: items, stale: cached.stale);
@@ -78,7 +87,7 @@ class PlaylistService {
   }) async {
     final id = ++_request;
     SharedPreferences? prefs;
-    if (url == publicUrl) {
+    if (url == region.playlistUrl) {
       try {
         prefs = await SharedPreferences.getInstance();
         if (!refresh) {
@@ -88,13 +97,22 @@ class PlaylistService {
       } catch (_) {}
     }
     if (id != _request) throw StateError('Abgebrochen');
-    final response = await _client.get(Uri.parse(url));
-    if (id != _request) throw StateError('Abgebrochen');
-    if (response.statusCode != 200) {
-      throw Exception('Failed to load playlist: HTTP ${response.statusCode}');
+    if (!region.germanVpn && url != region.playlistUrl) {
+      throw const FormatException('Falscher Senderkatalog');
     }
-    final body = utf8.decode(response.bodyBytes, allowMalformed: true);
-    if (url == publicUrl && !body.trimLeft().startsWith('#EXTM3U')) {
+    final String body;
+    if (region.germanVpn) {
+      final response = await _client.get(Uri.parse(url));
+      if (id != _request) throw StateError('Abgebrochen');
+      if (response.statusCode != 200) {
+        throw Exception('Failed to load playlist: HTTP ${response.statusCode}');
+      }
+      body = utf8.decode(response.bodyBytes, allowMalformed: true);
+    } else {
+      body = await _downloadRegional(url, id);
+    }
+    if (id != _request) throw StateError('Abgebrochen');
+    if (url == region.playlistUrl && !body.trimLeft().startsWith('#EXTM3U')) {
       throw const FormatException('Keine Senderliste');
     }
     final items = parseM3u8(body);
@@ -105,6 +123,23 @@ class PlaylistService {
     return items;
   }
 
+  Future<String> _downloadRegional(String url, int id) async {
+    final response = await _client.send(http.Request('GET', Uri.parse(url)));
+    if (id != _request) throw StateError('Abgebrochen');
+    if (response.statusCode != 200) {
+      throw Exception('Failed to load playlist: HTTP ${response.statusCode}');
+    }
+    final bytes = BytesBuilder(copy: false);
+    await for (final chunk in response.stream) {
+      if (id != _request) throw StateError('Abgebrochen');
+      if (bytes.length + chunk.length > RegionalPlaylist.maxSize) {
+        throw const FormatException('Senderliste zu groß');
+      }
+      bytes.add(chunk);
+    }
+    return utf8.decode(bytes.takeBytes(), allowMalformed: true);
+  }
+
   /// Startup uses the local supplement only. The optional online update
   /// is reserved for the existing idle/background home refresh.
   Future<List<Channel>> loadHomePlaylist({
@@ -112,8 +147,9 @@ class PlaylistService {
     bool supplementOnline = false,
   }) async {
     final id = _request + 1;
-    final primary = await loadRemotePlaylist(publicUrl, refresh: refresh);
+    final primary = await loadRemotePlaylist(region.playlistUrl, refresh: refresh);
     if (id != _request) throw StateError('Abgebrochen');
+    if (!region.germanVpn) return primary;
     final extra = supplementOnline
         ? await _supplemental.refresh()
         : await SupplementalPlaylist.cached();
@@ -134,9 +170,12 @@ class PlaylistService {
 
   /// In-play recovery must use fresh data, never stale fallback entries.
   Future<List<Channel>> loadSupplementalCatalog({bool autoBildOnly = false}) =>
-      _supplemental.refresh(allowCache: false, autoBildOnly: autoBildOnly);
+      region.germanVpn
+          ? _supplemental.refresh(allowCache: false, autoBildOnly: autoBildOnly)
+          : Future.value(const <Channel>[]);
 
   List<Channel> parseM3u8(String content) {
+    if (!region.germanVpn) return RegionalPlaylist.parse(content, region);
     final lines = content.split(RegExp(r'\r?\n'));
     final channels = <Channel>[];
 

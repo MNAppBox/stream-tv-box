@@ -8,7 +8,8 @@ class SourceFailover {
   void reset() => used = false;
 
   static bool matches(Channel selected, Channel candidate) {
-    if (candidate.url == selected.url ||
+    if (candidate.region != selected.region ||
+        candidate.url == selected.url ||
         candidate.name.trim().toLowerCase() !=
             selected.name.trim().toLowerCase() ||
         candidate.group != selected.group ||
@@ -53,9 +54,9 @@ class SourceFailover {
 /// reused. No network probes; no persistence of stream URLs.
 class SourceHistory {
   final _entries =
-      <(String, String, String, String), ({String url, int at, int ms})>{};
-  (String, String, String, String) _key(Channel c) =>
-      (c.url, c.tvgId ?? '', c.name.trim().toLowerCase(), c.group);
+      <(String, String, String, String, String), ({String url, int at, int ms})>{};
+  (String, String, String, String, String) _key(Channel c) =>
+      (c.region.code, c.url, c.tvgId ?? '', c.name.trim().toLowerCase(), c.group);
   int? _tunnel;
 
   void _prune(int tunnel, int now) {

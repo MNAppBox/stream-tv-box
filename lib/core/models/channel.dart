@@ -1,3 +1,5 @@
+import 'channel_region.dart';
+
 class Channel {
   const Channel({
     required this.id,
@@ -6,6 +8,7 @@ class Channel {
     this.group = 'General',
     this.logoUrl,
     this.tvgId,
+    this.region = ChannelRegion.germany,
   });
 
   final String id;
@@ -14,6 +17,7 @@ class Channel {
   final String group;
   final String? logoUrl;
   final String? tvgId;
+  final ChannelRegion region;
 
   factory Channel.fromJson(Map<String, dynamic> json) {
     return Channel(
@@ -23,6 +27,7 @@ class Channel {
       group: json['group'] as String? ?? 'General',
       logoUrl: json['logoUrl'] as String?,
       tvgId: json['tvgId'] as String?,
+      region: ChannelRegion.fromCode(json['region']),
     );
   }
 
@@ -34,6 +39,7 @@ class Channel {
       'group': group,
       'logoUrl': logoUrl,
       'tvgId': tvgId,
+      if (!region.germanVpn) 'region': region.code,
     };
   }
 }

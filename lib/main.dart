@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 
-import 'ui/home_screen.dart';
+import 'ui/country_screen.dart';
 import 'ui/tv_design_tokens.dart';
 import 'core/services/diagnostic_runtime.dart';
 
@@ -21,7 +21,7 @@ class StreamBoxTvApp extends StatelessWidget {
       title: 'Stream Box TV',
       debugShowCheckedModeBanner: false,
       theme: TvDesignTokens.theme,
-      home: const HomeScreen(),
+      home: const CountryScreen(),
     );
   }
 }

@@ -120,9 +120,12 @@ extension _AdaptiveNavigation on _AdaptiveScreenState {
       _reconnect.reset();
       _AdaptiveScreenState._sourceRecovery.clear(_channel.url);
       _AdaptiveScreenState._routeRecovery.clear();
-      _AdaptiveScreenState._sourceCatalogMemory.clear();
-      _AdaptiveScreenState._supplementalCatalogMemory.clear();
-      _AdaptiveScreenState._autoBildCatalogMemory.clear();
+      (_AdaptiveScreenState._regionalCatalogMemory[_primary.region] ??
+          _AdaptiveScreenState._sourceCatalogMemory).clear();
+      if (_primary.region.germanVpn) {
+        _AdaptiveScreenState._supplementalCatalogMemory.clear();
+        _AdaptiveScreenState._autoBildCatalogMemory.clear();
+      }
       _refreshSelection = -1;
       _start
         ..reset()
@@ -146,9 +149,12 @@ extension _AdaptiveNavigation on _AdaptiveScreenState {
       if (_error.isNotEmpty) {
         _AdaptiveScreenState._sourceRecovery.clear(_channel.url);
         _AdaptiveScreenState._routeRecovery.clear();
-        _AdaptiveScreenState._sourceCatalogMemory.clear();
-        _AdaptiveScreenState._supplementalCatalogMemory.clear();
-        _AdaptiveScreenState._autoBildCatalogMemory.clear();
+        (_AdaptiveScreenState._regionalCatalogMemory[_primary.region] ??
+          _AdaptiveScreenState._sourceCatalogMemory).clear();
+        if (_primary.region.germanVpn) {
+          _AdaptiveScreenState._supplementalCatalogMemory.clear();
+          _AdaptiveScreenState._autoBildCatalogMemory.clear();
+        }
         _refreshSelection = -1;
         _diag(Event.manualRetry, failure: Failure.classify(_error));
       }

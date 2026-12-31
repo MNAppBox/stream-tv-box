@@ -1,0 +1,120 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:stream_box_tv/core/models/channel_region.dart';
+import 'package:stream_box_tv/core/services/library.dart';
+import 'package:stream_box_tv/core/services/playlist_service.dart';
+import 'package:stream_box_tv/core/services/supplemental_playlist.dart';
+
+String fixture(String name) =>
+    '#EXTM3U\n#EXTINF:-1 group-title="News",$name\nhttps://example.test/live.m3u8\n';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('regional downloads and caches never use German supplements', () async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    const de = ChannelRegion.germany;
+    const pl = ChannelRegion.poland;
+    const ar = ChannelRegion.arabic;
+    SharedPreferences.setMockInitialValues({
+      de.cacheKey: '$now\n${fixture('Deutsch')}',
+    });
+    final urls = <String>[];
+    var supplements = 0;
+    PlaylistService service(ChannelRegion region) {
+      final svc = PlaylistService(
+        region: region,
+        client: MockClient((r) async {
+          urls.add(r.url.toString());
+          return http.Response(fixture(region.code), 200);
+        }),
+        supplemental: SupplementalPlaylist(
+          clientFactory: () => MockClient((r) async {
+            supplements++;
+            return http.Response(fixture('German supplement'), 200);
+          }),
+        ),
+      );
+      addTearDown(svc.close);
+      return svc;
+    }
+
+    final polish = service(pl), arabic = service(ar);
+    expect(await polish.localPreview(), isNull);
+    expect(await arabic.localPreview(), isNull);
+    expect(
+      (await polish.loadHomePlaylist(supplementOnline: true)).single.region,
+      pl,
+    );
+    expect(
+      (await arabic.loadHomePlaylist(supplementOnline: true)).single.region,
+      ar,
+    );
+    expect(urls, [pl.playlistUrl, ar.playlistUrl]);
+    expect(supplements, 0);
+    expect((await polish.localPreview())?.items.single.name, 'pl');
+    expect((await arabic.localPreview())?.items.single.name, 'ar');
+    expect((await service(de).localPreview())?.items.single.name, 'Deutsch');
+    await expectLater(
+      polish.loadRemotePlaylist(de.playlistUrl),
+      throwsFormatException,
+    );
+    expect(await arabic.loadSupplementalCatalog(), isEmpty);
+    expect(urls, [pl.playlistUrl, ar.playlistUrl]);
+  });
+
+  test(
+    'failed regional update retains valid cache and rejects oversized body',
+    () async {
+      const region = ChannelRegion.poland;
+      SharedPreferences.setMockInitialValues({
+        region.cacheKey:
+            '${DateTime.now().millisecondsSinceEpoch}\n${fixture('Cached')}',
+      });
+      final service = PlaylistService(
+        region: region,
+        client: MockClient(
+          (_) async => http.Response('#EXTM3U\n${'x' * 1500000}', 200),
+        ),
+      );
+      addTearDown(service.close);
+      await expectLater(
+        service.loadHomePlaylist(refresh: true),
+        throwsFormatException,
+      );
+      expect((await service.localPreview())?.items.single.name, 'Cached');
+    },
+  );
+
+  test(
+    'favorites and last played storage stay independent for the same URL',
+    () async {
+      const url = 'https://example.test/shared.m3u8';
+      const de = ChannelRegion.germany;
+      const ar = ChannelRegion.arabic;
+      const pl = ChannelRegion.poland;
+      SharedPreferences.setMockInitialValues({
+        'favorites': [url],
+        'last': url,
+      });
+      for (final region in ChannelRegion.values) {
+        await Library.load(region: region);
+      }
+      expect(Library.isFavorite(url, region: de), isTrue);
+      expect(Library.isFavorite(url, region: pl), isFalse);
+      expect(Library.isFavorite(url, region: ar), isFalse);
+      Library.toggle(url, region: pl);
+      Library.watched(url, region: pl);
+      expect(Library.isFavorite(url, region: pl), isTrue);
+      expect(Library.isFavorite(url, region: ar), isFalse);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getStringList('favorites'), [url]);
+      expect(prefs.getStringList('favorites.pl'), [url]);
+      expect(prefs.getStringList('favorites.ar'), isNull);
+      expect(prefs.getString('last.pl'), url);
+      expect(prefs.getString('last.ar'), isNull);
+    },
+  );
+}

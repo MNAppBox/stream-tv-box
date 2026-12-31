@@ -252,13 +252,15 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
           _channel.url == selected.url &&
           _selectionRevision == revision && _vpn.tunnelId == tunnel &&
           _vpn.evidenceRouteEpoch == epoch;
-      final supplemental = SupplementalCatalog.isSupplemental(selected);
+      final supplemental = selected.region.germanVpn &&
+          SupplementalCatalog.isSupplemental(selected);
       final autoBild = supplemental && SupplementalCatalog.isAutoBild(selected);
       final memory = autoBild
           ? _AdaptiveScreenState._autoBildCatalogMemory
           : supplemental
           ? _AdaptiveScreenState._supplementalCatalogMemory
-          : _AdaptiveScreenState._sourceCatalogMemory;
+          : _AdaptiveScreenState._regionalCatalogMemory[selected.region] ??
+            _AdaptiveScreenState._sourceCatalogMemory;
       int now() => _AdaptiveScreenState._age.elapsedMilliseconds;
       final cached = memory.read(tunnel, epoch, now());
       final cooling = memory.cooling(tunnel, epoch, now());
@@ -271,7 +273,7 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
       } else if (cooling) {
         result = (outcome: SourceRefreshOutcome.cooldown, channel: null);
       } else {
-        final service = PlaylistService();
+        final service = PlaylistService(region: selected.region);
         void routeChanged() {
           if (!valid()) service.close();
         }
@@ -281,7 +283,7 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
           final items = await (supplemental
               ? service.loadSupplementalCatalog(autoBildOnly: autoBild)
               : service.loadRemotePlaylist(
-                  PlaylistService.publicUrl, refresh: true,
+                  selected.region.playlistUrl, refresh: true,
                 )).timeout(const Duration(seconds: 4));
           if (valid()) {
             memory.store(tunnel, epoch, now(), items);

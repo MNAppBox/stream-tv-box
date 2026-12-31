@@ -229,7 +229,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         _networkStopping ||
         _reconnect.pending)
       return;
-    Library.watched(_key);
+    Library.watched(_key, region: widget.channels[_index].region);
     _watch
       ..reset()
       ..start();
