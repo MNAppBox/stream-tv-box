@@ -106,12 +106,42 @@ class SmartSelection {
   bool _directTcpFailure = false;
   bool _directRetry = false;
   bool _learned = false;
+  bool _retainedVpn = false, _retainedConfirmed = false;
+  int? _retainedTunnel, _retainedEpoch;
+  bool get retainedVpn => _retainedVpn;
+
+  bool retainVpnAfterWarmFailure({
+    required SmartMode mode,
+    required String source,
+    required bool ready,
+    required bool enabled,
+    required bool diagnostic,
+    required int tunnel,
+    required int routeEpoch,
+  }) {
+    if (mode != SmartMode.automatic || source != url || !ready || !enabled ||
+        diagnostic || tunnel <= 0 || routeEpoch <= 0 ||
+        _retainedVpn || wantsVpn(mode) || _trial || _directRetry) {
+      return false;
+    }
+    _retainedVpn = true;
+    _retainedTunnel = tunnel;
+    _retainedEpoch = routeEpoch;
+    return true;
+  }
+
+  bool confirmRetainedVpn(String source, int tunnel, int routeEpoch) {
+    if (!_retainedVpn || _retainedConfirmed || source != url ||
+        _retainedTunnel != tunnel || _retainedEpoch != routeEpoch) return false;
+    _retainedConfirmed = true;
+    return true;
+  }
 
   bool wantsVpn(SmartMode mode) => switch (mode) {
     SmartMode.always => true,
     SmartMode.direct => false,
     SmartMode.automatic =>
-      !_directRetry && (_trial || _reuseReadyVpn || preference == SmartPreference.vpn),
+      _retainedVpn || (!_directRetry && (_trial || _reuseReadyVpn || preference == SmartPreference.vpn)),
   };
 
   bool compare({
@@ -126,6 +156,7 @@ class SmartSelection {
         source != url ||
         rendered ||
         _trial ||
+        _retainedVpn ||
         _directRetry ||
         !_eligible(error, beforeMedia)) {
       return false;
@@ -166,7 +197,7 @@ class SmartSelection {
   }
 
   SmartPreference? success(SmartMode mode, String source, bool vpn) {
-    if (_learned || source != url || vpn != wantsVpn(mode)) return null;
+    if (_retainedVpn || _learned || source != url || vpn != wantsVpn(mode)) return null;
     if (!vpn) {
       _learned = true;
       _preference = SmartPreference.direct;
@@ -182,8 +213,9 @@ class SmartSelection {
   }
 
   void resetComparison() {
+    _retainedVpn = _retainedConfirmed = false;
+    _retainedTunnel = _retainedEpoch = null;
     _reuseReadyVpn = false;
     _trial = _directRetry = _learned = _directTcpFailure = false;
   }
 }
-

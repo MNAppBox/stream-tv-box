@@ -205,6 +205,21 @@ extension _AdaptiveEvents on _AdaptiveScreenState {
           Metric.totalMs: _attempt.elapsedMilliseconds,
         });
       } else {
+        if (_vpn.ready.value && _vpn.vpnRequested &&
+            !_vpn.diagnosticActive && !_vpn.trialActive &&
+            _smart.current(_smartSelection) &&
+            _diagTunnel == _vpn.tunnelId &&
+            _diagEvidenceEpoch == _vpn.evidenceRouteEpoch &&
+            _smartSelection.confirmRetainedVpn(
+              _channel.url, _diagTunnel, _diagEvidenceEpoch,
+            )) {
+          // Confirm app-level tunnel identity and actual running playback,
+          // not the public IP of the media request.
+          _diag(Event.warmRoute, tag: Tag.vpn, data: {
+            Metric.warmRetainedVpn: 2,
+            Metric.totalMs: _attempt.elapsedMilliseconds,
+          });
+        }
         unawaited(_vpn.noteDirect(_channel.url, started: true));
         _smart.started(_smartSelection, _channel.url, _diagTunnel);
       }

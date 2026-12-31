@@ -137,6 +137,24 @@ class VpnRouteBarrier {
   }
 }
 
+/// Speculative home ownership permits only one candidate. A foreground
+/// handoff restores the normal attempt budget without restarting the run.
+class VpnStandbyBudget {
+  bool _speculative = false;
+  bool get allowsFallback => !_speculative;
+
+  void select({required bool enabled, required bool speculative}) {
+    _speculative = enabled && speculative;
+  }
+
+  // A fully stopped, failed background candidate must not impose the
+  // foreground retry delay on the next actual channel selection. Uncertain
+  // cleanup and handed-off runs keep the existing retry protection.
+  bool shouldBackoff({required bool cleanStop}) => !_speculative || !cleanStop;
+
+  void promote() => _speculative = false;
+}
+
 /// Separate attempt admission from the lifetime of an admitted tunnel.
 class VpnAttemptBudget {
   static const handshakeMs = 12000;

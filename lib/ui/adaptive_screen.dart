@@ -260,7 +260,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       return;
     if (_comparisonBudget.active &&
         _comparisonBudget.elapsed(_clock.elapsedMilliseconds) >=
-            ComparisonBudget.limitMs) {
+            _comparisonBudget.limit) {
       await _expireComparison(_smartSelection);
       return;
     }

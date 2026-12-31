@@ -19,17 +19,34 @@ extension _AdaptiveWarmDirect on _AdaptiveScreenState {
       ? _canWarmDirect
       : _smart.desired(_smartSelection) == _vpn.vpnRequested;
 
-  /// Old routing remains the sole fallback. Stop the native player first,
-  /// then apply the original selected Direct route through SmartVpn.
-  Future<void> _fallbackWarm(int id) async {
+  /// Retry the already verified VPN once, without changing tunnel intent.
+  /// Compatibility and invalidated sessions keep the original safe path.
+  Future<void> _fallbackWarm(int id, {bool forceDirect = false}) async {
     if (!_current(id) || !_warmDirect || _moving || _networkStopping) return;
-    _warmSession.block();
-    _diag(Event.warmRoute, tag: Tag.direct, data: {Metric.warmRouteOutcome: 3});
-    if (_paused || _vpn.diagnosticActive) {
+    if (_paused || _background || _vpn.diagnosticActive) {
+      _warmSession.block();
+      _diag(Event.warmRoute, tag: Tag.direct, data: {Metric.warmRouteOutcome: 3});
       // Do not resume a user pause or change an active diagnostic route.
       _haltBoundPlayback(id, 3);
       return;
     }
+    final retained = !forceDirect && _canWarmDirect &&
+        _smart.current(_smartSelection) &&
+        _diagTunnel == _vpn.tunnelId &&
+        _diagEvidenceEpoch == _vpn.evidenceRouteEpoch &&
+        _smartSelection.retainVpnAfterWarmFailure(
+          mode: _smart.mode.value, source: _primary.url,
+          ready: _vpn.vpnRequested && _vpn.ready.value,
+          enabled: PlaybackRoutePilot.enabled.value,
+          diagnostic: _vpn.diagnosticActive || _vpn.trialActive,
+          tunnel: _diagTunnel, routeEpoch: _diagEvidenceEpoch,
+        );
+    if (!retained) _warmSession.block();
+    _diag(Event.warmRoute, tag: Tag.direct, data: {
+      Metric.warmRouteOutcome: 3,
+      if (retained) Metric.warmRetainedVpn: 1,
+    });
+    if (retained) _startComparison(retained: true);
     await _switchSmart();
   }
 }

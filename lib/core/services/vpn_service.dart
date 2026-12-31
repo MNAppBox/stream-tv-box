@@ -16,6 +16,7 @@ import 'stream_speed.dart';
 import 'tunnel_wait.dart';
 import 'vpn_network.dart';
 import 'vpn_route_quality.dart';
+import 'vpn_startup_reliability.dart';
 import 'vpn_lifecycle.dart';
 import 'wireguard_policy.dart';
 import 'vpn_provider_trial.dart';
@@ -107,7 +108,7 @@ class VpnService {
   // Admission only. setVpnEnabled remains the sole route transition.
   bool get canPrepareStandby =>
       directMode && _isDisconnected && !_busy &&
-      !_diagnosticActive && _foreground &&
+      !_diagnosticActive && !trialActive && _foreground &&
       _retryWindow.remaining(_clock.elapsedMilliseconds) == 0;
 
   bool get canTestDiagnosticRoute =>
@@ -125,6 +126,42 @@ class VpnService {
   String? _last;
   final _memory = RouteMemory();
   final _routeQuality = VpnRouteQuality();
+  final _startupReliability = VpnStartupReliability();
+  static const _startupKey = 'de.startup.reliability.1';
+  final _standbyBudget = VpnStandbyBudget();
+  int? _startupVerifiedAt, _startupVerifiedTunnel;
+  int? _wgVerifiedAt, _wgVerifiedRevision;
+  bool get _wgVerifiedRecently => _wgVerifiedRevision == _wgProfileRevision &&
+      _wgVerifiedAt != null && _now >= _wgVerifiedAt! &&
+      _now - _wgVerifiedAt! < VpnStartupReliability.ttlMs;
+
+  bool _eligibleStartupRoute(String id) =>
+      !_memory.recentFailure(id, _now) &&
+      !_routeQuality.coolingDown(id, _now) &&
+      !_routeQuality.geoCoolingDown(id, _now) &&
+      !_geoCooldown.coolingDown(id, _clock.elapsedMilliseconds) &&
+      !_routeQuality.dnsPressure(id, _now) &&
+      (_memory.live(id, _now) ?? 2) >= 2;
+
+  bool _verifiedStartupRoute(String id) =>
+      _eligibleStartupRoute(id) &&
+      (_startupReliability.isProven(id, _now) ||
+       (!_startupReliability.hasEvidence(id, _now) &&
+        (_routeQuality.readyMs(id, _now) ?? 120001) <= 6000));
+
+  bool get _hasVerifiedPublicStartup =>
+      VpnStartupReliability.labels.any(_verifiedStartupRoute);
+
+  // Ownership transfer does not change mode or start another native operation.
+  void promoteStandby() => _standbyBudget.promote();
+
+  Future<void> _startupWrites = Future.value();
+  Future<void> _saveStartupReliability() =>
+      _startupWrites = _startupWrites.then((_) async {
+        try {
+          await _prefs?.setString(_startupKey, _startupReliability.encode());
+        } catch (_) {}
+      });
   final _wgRetry = WireGuardRetryWindow();
   int _wgProfileRevision = 0;
   static const _qualityKey = 'de.route.quality.42';
@@ -155,6 +192,7 @@ class VpnService {
       _prefs = await SharedPreferences.getInstance();
       _memory.restore(_prefs?.getString(_memoryKey));
       _routeQuality.restore(_prefs?.getString(_qualityKey), _now);
+      _startupReliability.restore(_prefs?.getString(_startupKey), _now);
     } catch (_) {}
   }
 
@@ -281,14 +319,16 @@ class VpnService {
   Future<void> retry({bool manual = true}) async {
     if (_busy) return;
     if (vpnRequested && manual) {
+      promoteStandby();
       _enabled = true;
       _retryWindow.clear();
     }
     await _driveMode();
   }
 
-  Future<void> setVpnEnabled(bool enabled) async {
+  Future<void> setVpnEnabled(bool enabled, {bool standby = false}) async {
     if (!_intent.select(enabled)) return;
+    _standbyBudget.select(enabled: enabled, speculative: standby);
     DiagnosticLog.instance.add(
       Event.vpnMode,
       tag: enabled ? Tag.vpn : Tag.direct,
@@ -408,8 +448,16 @@ class VpnService {
   void _lost() {
     _connectionGeneration++;
     if (!vpnRequested || !ready.value) return;
+    if (_wgOwned) _wgVerifiedAt = null;
+    final at = _startupVerifiedAt;
+    final earlyLoss = !_diagnosticActive && !trialActive &&
+        !_wgOwned && !_busy && _last != null && at != null &&
+        _startupVerifiedTunnel == _tunnelId &&
+        _startupReliability.markEarlyLoss(_last!, at, _now);
+    _startupVerifiedAt = _startupVerifiedTunnel = null;
+    if (earlyLoss) unawaited(_saveStartupReliability());
     DiagnosticLog.instance.add(Event.networkLost, tag: Tag.vpn,
-      data: _evidenceVpnContext());
+      data: {..._evidenceVpnContext(), if (earlyLoss) Metric.vpnStartupMap: 2});
     ready.value = false;
     message.value = 'VPN unterbrochen …';
     if (_busy) {

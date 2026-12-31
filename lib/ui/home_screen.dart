@@ -181,7 +181,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _standbyFramePending = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _standbyFramePending = false;
-      if (_canPrepareStandby()) unawaited(_smart.prepareStandby());
+      if (_canPrepareStandby()) {
+        unawaited(_smart.prepareStandby().whenComplete(() {
+          if (mounted) _scheduleRefresh();
+        }));
+      } else if (mounted) {
+        _scheduleRefresh();
+      }
     });
     // scheduleRefresh can itself run after a frame (e.g. route readiness).
     WidgetsBinding.instance.ensureVisualUpdate();
@@ -227,6 +233,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void _scheduleRefresh() {
     _scheduleStandby();
     _refreshTimer?.cancel();
+    // Avoid starting catalog/EPG work in the foreground while a speculative
+    // tunnel is getting ready. Resume after ownership finishes.
+    if (_standbyFramePending || _smart.predictivePending) {
+      _guideTimer?.cancel();
+      return;
+    }
     _scheduleGuide();
     if (_smart.idleHeld ||
         _refreshing ||

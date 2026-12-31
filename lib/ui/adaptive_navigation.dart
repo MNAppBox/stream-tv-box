@@ -14,7 +14,7 @@ extension _AdaptiveNavigation on _AdaptiveScreenState {
     if (_warmDirect) {
       // The compatibility backend cannot bind to the physical lane.
       // Return to the regular direct route; never hand it the warm tunnel.
-      await _fallbackWarm(_id);
+      await _fallbackWarm(_id, forceDirect: true);
       return;
     }
     final index = _index;
@@ -115,7 +115,7 @@ extension _AdaptiveNavigation on _AdaptiveScreenState {
     if (_legacy) return;
     if (_comparisonBudget.expired) {
       if (_moving || _networkStopping) return;
-      _smartSelection.resetComparison();
+      if (!_smartSelection.retainedVpn) _smartSelection.resetComparison();
       _resetComparisonBudget();
       _reconnect.reset();
       _AdaptiveScreenState._sourceRecovery.clear(_channel.url);

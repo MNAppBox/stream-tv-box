@@ -76,6 +76,7 @@ enum Event {
   qualityAction,
   predictiveStandby,
   vpnProviderTrial,
+  vpnStartupDecision,
 }
 
 enum Tag {
@@ -271,6 +272,8 @@ enum Metric {
   predictiveOutcome,
   vpnTrialCountry,
   idleHoldLimitMs,
+  vpnStartupMap,
+  warmRetainedVpn,
 }
 
 enum AppErrorKind {
@@ -374,6 +377,8 @@ class DiagnosticLog {
   final _counts = <Event, int>{};
   final _sourceRefreshCounts = <int, int>{};
   final _warmRouteCounts = <int, int>{};
+  final _vpnStartupCounts = <int, int>{};
+  int _warmRetainedCount = 0, _warmRetainedPlaying = 0;
   final _idleHoldCounts = <int, int>{};
   final _predictiveCounts = <int, int>{};
   final _routeHealthCounts = <(Tag, int), int>{};
@@ -570,7 +575,13 @@ class DiagnosticLog {
       );
     }
     _counts.update(event, (n) => n + 1, ifAbsent: () => 1);
+    final startupMap = values[Metric.vpnStartupMap]?.toInt();
+    if (startupMap != null && startupMap >= 1 && startupMap <= 3) {
+      _vpnStartupCounts.update(startupMap, (n) => n + 1, ifAbsent: () => 1);
+    }
     if (event == Event.warmRoute) {
+      if (values[Metric.warmRetainedVpn] == 1) _warmRetainedCount++;
+      if (values[Metric.warmRetainedVpn] == 2) _warmRetainedPlaying++;
       final result = values[Metric.warmRouteOutcome];
       if (result is int && result >= 1 && result <= 4) {
         _warmRouteCounts.update(result, (n) => n + 1, ifAbsent: () => 1);
@@ -651,7 +662,9 @@ class DiagnosticLog {
         event == Event.supplementalCatalog ||
         event == Event.supplementalMerge ||
         event == Event.vpnFallbackOrder ||
-        event == Event.vpnRouteTrial) {
+        event == Event.vpnRouteTrial ||
+        event == Event.vpnStartupDecision ||
+        (event == Event.networkLost && startupMap == 2)) {
       while (_critical.isNotEmpty &&
           (_critical.length >= 160 || _criticalChars + line.length > 24000)) {
         _criticalChars -= _critical.removeFirst().length;
@@ -783,7 +796,7 @@ class DiagnosticLog {
         'routeRecoveryDecision=1 nur ein Host, 2 Quellenfehler auf beiden Wegen, '
         '3 unzureichende Evidenz, 4 zwei Hosts derselben VPN-Route. '
         'Beobachtungen sind keine endgültige Fehlerursache.',
-    'Recovery V5: comparisonOutcome=1 Start, 2 Zeitbudget erreicht (18 s ab Vergleichsbeginn), '
+    'Recovery V5: comparisonOutcome=1 Start, 2 Zeitbudget erreicht (18 s; bei warmRetainedVpn=1 am Start 10 s), '
         '3 Bildstart, 4 Übergabe an alternativen Player, 5 beendet. '
         'startupTransportCode=1 TCP fehlgeschlagen, 2 TLS noch offen, 3 TLS fehlgeschlagen. '
         'Keine Aussage über die Gültigkeit des Links.',
@@ -817,6 +830,8 @@ class DiagnosticLog {
         'Nur importiertes Profil, kein OpenVPN-Fallback; tatsächliches Land '
         'muss der Auswahl entsprechen. Kein dauerhaftes Routenlernen. '
         'Für einen Vergleich getrennte App-Sitzungen verwenden.',
+    'VPN-Startkarte V2: ${List.generate(3, (i) => "${i + 1}=${_vpnStartupCounts[i + 1] ?? 0}").join(", ")} · warmRetainedVpn=$_warmRetainedCount · warmRetainedPlaying=$_warmRetainedPlaying',
+    'VPN-Startkarte V2: vpnStartupMap=1 kürzlich verifizierter Start bevorzugt, 2 nativer Bereitschaftsverlust innerhalb von 45 s (keine Ursachenbestimmung), 3 verifizierte öffentliche Route für die einmalige Standby-Vorbereitung bevorzugt; höchstens 12 Versuche pro VPNBook-Route, 2 h Gültigkeit. warmRetainedVpn=1 Rückfall auf bereits bereite VPN-Route angefordert, 2 Bild + laufender Player bei gleicher sitzungsbezogener Tunnel- und Routenkennung; kein Nachweis des Internet-Ausgangs. Standby versucht ohne Übergabe höchstens einen Tunnel.\n'
     'VPN-Routenlernen: vpnGeoBackoffMs=temporäre Präferenz nach unklarer Netzwerk-Länderprüfung; vpnGeoBackoffActive=1 bisher erster Kandidat temporär zurückgestellt, anderer Kandidat gewählt. vpnDnsPressureCount=Manifest-DNS-Samples ab 1500 ms des ursprünglichen Kandidaten. Keine Sperre, kein Nachweis einer defekten Route.',
     _healthSummary(Tag.direct),
     _healthSummary(Tag.vpn),

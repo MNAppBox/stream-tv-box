@@ -199,6 +199,10 @@ extension _VpnWireGuard on VpnService {
     _wgTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       unawaited(_refreshWireGuard());
     });
+    if (!trialActive) {
+      _wgVerifiedAt = _now;
+      _wgVerifiedRevision = _wgProfileRevision;
+    }
     ready.value = true;
     return true;
   }

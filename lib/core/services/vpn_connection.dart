@@ -372,6 +372,7 @@ extension _VpnConnection on VpnService {
     _previous = '';
     _provider = '';
     var step = 'V01 · VPN-Start';
+    var standbyCleanStop = false;
     final rotateFromWireGuard = rotate && _wgOwned;
     const again = 'Neuer Versuch in 2 Minuten.';
     try {
@@ -424,8 +425,19 @@ extension _VpnConnection on VpnService {
       connectedVia = '';
       // Imported WireGuard is the primary transport. No public-profile
       // discovery or credential fetch is required for it.
+      final publicStandby = VpnStartupReliability.preferPublicStandby(
+        speculative: !_standbyBudget.allowsFallback,
+        diagnostic: _diagnosticActive || trialActive,
+        verifiedWireGuard: _wgVerifiedRecently,
+        verifiedPublic: _hasVerifiedPublicStartup,
+      );
+      if (publicStandby) {
+        log.add(Event.vpnStartupDecision, tag: Tag.vpnBook,
+          data: {Metric.vpnStartupMap: 3, ..._evidenceVpnContext()});
+      }
       final mayTryProfile = trialActive ||
-          (!rotateFromWireGuard && _wgRetry.allows(_clock.elapsedMilliseconds));
+          (!publicStandby && !rotateFromWireGuard &&
+           _wgRetry.allows(_clock.elapsedMilliseconds));
       final hasProfile = mayTryProfile && await hasWireGuardProfile();
       _guardVpn(revision);
       if (_providerTrial.mayAttemptWireGuard(
@@ -459,6 +471,7 @@ extension _VpnConnection on VpnService {
               ..._evidenceVpnContext()},
           );
           localGeoBusy = GeoRecheck.localBusy(e);
+          if (!trialActive && !localGeoBusy) _wgVerifiedAt = null;
           _previous = 'WireGuard · Verbindung fehlgeschlagen';
         }
         // Never start OpenVPN until the native WireGuard stop has settled.
@@ -476,6 +489,11 @@ extension _VpnConnection on VpnService {
         }
         if (profileRevision == _wgProfileRevision) {
           _wgRetry.failed(_clock.elapsedMilliseconds);
+        }
+        if (!_standbyBudget.allowsFallback) {
+          standbyCleanStop = true;
+          message.value = 'VPN-Standby · Vorbereitung beendet';
+          return;
         }
       }
       if (!_providerTrial.mayUsePublicProviders) {
@@ -535,21 +553,35 @@ extension _VpnConnection on VpnService {
                 (id) => _memory.recentFailure(id, _now),
                 weakPlayback: (id) => (_memory.live(id, _now) ?? 2) < 2,
               );
-        final ordered = rotate
+        final cooled = rotate
             ? labels
             : _geoCooldown.order(labels, _clock.elapsedMilliseconds);
-        if (ranked.isNotEmpty && ordered.isNotEmpty &&
-            ordered.first != ranked.first) {
+        final learnedOrder = rotate || _diagnosticActive ? cooled :
+            _startupReliability.order(cooled, _now, eligible: _eligibleStartupRoute);
+        // Existing verified setup history can guide the first standby after
+        // upgrading, without fabricating V2 readiness samples.
+        final known = publicStandby && !_standbyBudget.allowsFallback
+            ? learnedOrder.where(_verifiedStartupRoute).firstOrNull : null;
+        final ordered = known == null ? learnedOrder :
+            [known, ...learnedOrder.where((id) => id != known)];
+        if (cooled.isNotEmpty && ordered.isNotEmpty &&
+            cooled.first != ordered.first) {
+          log.add(Event.vpnStartupDecision,
+            tag: DiagnosticLog.endpoint(ordered.first, group.first.source),
+            data: {Metric.vpnStartupMap: 1, ..._evidenceVpnContext()});
+        }
+        if (ranked.isNotEmpty && cooled.isNotEmpty &&
+            cooled.first != ranked.first) {
           log.add(
             Event.vpnRouteTrial,
-            tag: DiagnosticLog.endpoint(ordered.first, group.first.source),
+            tag: DiagnosticLog.endpoint(cooled.first, group.first.source),
             data: {
               Metric.count: _routeQuality.dnsCount(ranked.first, _now),
               Metric.slowDnsCount: _routeQuality.slowDns(ranked.first, _now),
               Metric.vpnDnsPressureCount:
                   _routeQuality.dnsPressureCount(ranked.first, _now),
               if (_routeQuality.geoCoolingDown(ranked.first, _now) &&
-                  !_routeQuality.geoCoolingDown(ordered.first, _now))
+                  !_routeQuality.geoCoolingDown(cooled.first, _now))
                 Metric.vpnGeoBackoffActive: 1,
               ..._evidenceVpnContext(),
             },
@@ -583,6 +615,18 @@ extension _VpnConnection on VpnService {
             );
             if (stamp == null) return;
             _accept(server, stamp);
+            final acceptedAt = _now;
+            if (!_diagnosticActive && _intent.current(revision, vpn: true) &&
+                ready.value && stamp.matches(
+                  revision: _intent.revision, generation: _connectionGeneration,
+                  connected: _isConnected, vpnRequested: vpnRequested,
+                ) &&
+                _startupReliability.record(server.label, acceptedAt,
+                    verifiedMs: attemptClock.elapsedMilliseconds)) {
+              _startupVerifiedAt = acceptedAt;
+              _startupVerifiedTunnel = _tunnelId;
+              unawaited(_saveStartupReliability());
+            }
             return;
           } catch (e) {
             _guardVpn(revision);
@@ -614,6 +658,13 @@ extension _VpnConnection on VpnService {
               _geoCooldown.failed(server.label, _clock.elapsedMilliseconds);
             }
             badLogin = server.user != null && why.contains('auth_failed');
+            if (!_diagnosticActive && !badLogin && !localGeoBusy &&
+                !why.contains('abgebrochen') &&
+                !why.contains('Tunnel getrennt') &&
+                (RouteMemory.rememberFailure(why) || geoTransportFailed) &&
+                _startupReliability.record(server.label, _now, verifiedMs: null)) {
+              unawaited(_saveStartupReliability());
+            }
             final failed = '${server.label} · $why';
             _previous = _previous.isEmpty ? failed : '$_previous\n$failed';
             if (RouteMemory.rememberFailure(why)) {
@@ -629,6 +680,13 @@ extension _VpnConnection on VpnService {
           await _stop();
           _guardVpn(revision);
           budget.stopped(_clock.elapsedMilliseconds);
+          // Home preparation may attempt only one candidate unless a
+          // foreground selection has taken ownership during the run.
+          if (!_standbyBudget.allowsFallback) {
+            standbyCleanStop = true;
+            message.value = 'VPN-Standby · Vorbereitung beendet';
+            return;
+          }
           // A different endpoint shares the same saturated native executor.
           // Leave retry scheduling to the existing bounded retry window.
           if (localGeoBusy) {
@@ -668,9 +726,11 @@ extension _VpnConnection on VpnService {
                 (id) => _memory.recentFailure(id, _now),
                 weakPlayback: (id) => (_memory.live(id, _now) ?? 2) < 2,
               );
-          final rankedFallbacks = rotate ? orderedFallbacks : _geoCooldown.order(
+          final cooledFallbacks = rotate ? orderedFallbacks : _geoCooldown.order(
             orderedFallbacks, _clock.elapsedMilliseconds,
           );
+          final rankedFallbacks = rotate || _diagnosticActive ? cooledFallbacks :
+              _startupReliability.order(cooledFallbacks, _now, eligible: _eligibleStartupRoute);
           final fallbacks = !rotate &&
                   server.source == 'VPNBook' && geoTransportFailed
               ? GeoCandidateCooldown.diversifyTransport(
@@ -692,6 +752,9 @@ extension _VpnConnection on VpnService {
               data: {
                 Metric.count: fallbacks.length,
                 if (diversified) Metric.vpnFallbackReason: 1,
+                if (!diversified && cooledFallbacks.isNotEmpty &&
+                    cooledFallbacks.first != fallbacks.first)
+                  Metric.vpnStartupMap: 1,
                 ..._evidenceVpnContext(),
               });
           }
@@ -737,7 +800,7 @@ extension _VpnConnection on VpnService {
       if (_intent.current(revision, vpn: true) && _enabled) {
         if (ready.value) {
           _retryWindow.clear();
-        } else {
+        } else if (_standbyBudget.shouldBackoff(cleanStop: standbyCleanStop)) {
           _retryWindow.failed(_clock.elapsedMilliseconds);
         }
       }

@@ -70,7 +70,7 @@ class SmartVpn with WidgetsBindingObserver {
     if (attempt == null) return;
     _logPredictive(attempt, 1);
     try {
-      await _vpn.setVpnEnabled(true);
+      await _vpn.setVpnEnabled(true, standby: true);
     } catch (_) {
       _finishPredictive(attempt, 5);
       return;
@@ -125,6 +125,7 @@ class SmartVpn with WidgetsBindingObserver {
     bool disconnect = true,
   }) {
     if (!_predictive.end(attempt)) return;
+    _vpn.promoteStandby();
     _logPredictive(attempt, outcome, selection: selection);
     if (disconnect &&
         _active == null &&

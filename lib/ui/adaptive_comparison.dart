@@ -1,12 +1,13 @@
 part of 'adaptive_screen.dart';
 
 extension _AdaptiveComparison on _AdaptiveScreenState {
-  void _startComparison() {
-    if (!_comparisonBudget.start(_clock.elapsedMilliseconds)) return;
+  void _startComparison({bool retained = false}) {
+    if (!_comparisonBudget.start(_clock.elapsedMilliseconds, retained: retained)) return;
     final selection = _smartSelection;
-    _diag(Event.comparisonBudget, data: {Metric.comparisonOutcome: 1});
+    _diag(Event.comparisonBudget, data: {Metric.comparisonOutcome: 1,
+      if (retained) Metric.warmRetainedVpn: 1});
     _comparisonTimer = Timer(
-      const Duration(milliseconds: ComparisonBudget.limitMs),
+      Duration(milliseconds: _comparisonBudget.limit),
       () => unawaited(_expireComparison(selection)),
     );
   }
@@ -33,7 +34,7 @@ extension _AdaptiveComparison on _AdaptiveScreenState {
       if (_comparisonBudget.active) {
         _comparisonTimer?.cancel();
         _comparisonTimer = Timer(
-          Duration(milliseconds: ComparisonBudget.limitMs -
+          Duration(milliseconds: _comparisonBudget.limit -
               _comparisonBudget.elapsed(now)),
           () => unawaited(_expireComparison(selection)),
         );
@@ -72,6 +73,7 @@ extension _AdaptiveComparison on _AdaptiveScreenState {
         _smart.mode.value != SmartMode.automatic) return;
     // Revert only the temporary comparison intent, through the serialized
     // VPN service. No playback is resumed until explicit user action.
+    if (selection.retainedVpn) return;
     selection.resetComparison();
     if (_smart.desired(selection) != _vpn.vpnRequested) {
       _smart.apply(selection);

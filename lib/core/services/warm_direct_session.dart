@@ -3,7 +3,9 @@ import 'smart_route.dart';
 /// Explicit, session-only playback experiment. SmartRouteMemory supplies the
 /// exact-URL preference. Unknown URLs require the separate persistence opt-in;
 /// VPN-preferred URLs are never admitted.
-/// A failed trial disables the experiment for the remainder of this player.
+/// A failed trial with no eligible retained-VPN fallback disables the
+/// experiment for the remainder of this player. Retained fallback is instead
+/// scoped to the current SmartSelection.
 class WarmDirectSession {
   bool _blocked = false;
   bool get blocked => _blocked;
