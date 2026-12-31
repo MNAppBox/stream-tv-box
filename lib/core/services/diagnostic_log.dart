@@ -638,8 +638,7 @@ class DiagnosticLog {
         '${e.key.name}=${e.value is int ? e.value : e.value.toStringAsFixed(2)}',
     ].join(' | ');
     if ((event == Event.boundPlayback &&
-            values[Metric.boundPlaybackOutcome] != 5 &&
-            values[Metric.boundPlaybackOutcome] != 2) ||
+            values[Metric.boundPlaybackOutcome] != 5) ||
         (event == Event.routeHealth &&
             (values[Metric.routeHealthKind] == 3 ||
                 values[Metric.routeHealthKind] == 4)) ||
