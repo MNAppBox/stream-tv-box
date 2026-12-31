@@ -5,6 +5,7 @@ import 'ui/country_screen.dart';
 import 'ui/tv_design_tokens.dart';
 import 'core/services/diagnostic_runtime.dart';
 import 'core/services/ui_performance.dart';
+import 'core/services/ui_screen_telemetry.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -23,6 +24,7 @@ class StreamBoxTvApp extends StatelessWidget {
       title: 'Stream Box TV',
       debugShowCheckedModeBanner: false,
       theme: TvDesignTokens.theme,
+      navigatorObservers: [UiScreenTelemetry.instance],
       home: const CountryScreen(),
     );
   }

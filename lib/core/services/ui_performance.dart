@@ -1,6 +1,9 @@
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:ui' show FrameTiming;
+import 'dart:ui' show FrameTiming, FramePhase;
+
+import 'frame_attribution.dart';
+import 'ui_screen_telemetry.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart' show ImageCache, PaintingBinding;
@@ -18,6 +21,8 @@ class UiFrameStats {
   int frames = 0;
   int over60Budget = 0;
   int over30Budget = 0;
+  int buildOver60 = 0, rasterOver60 = 0;
+  int buildOver30 = 0, rasterOver30 = 0;
   int buildMaxUs = 0;
   int rasterMaxUs = 0;
   int stageMaxUs = 0;
@@ -28,6 +33,10 @@ class UiFrameStats {
     frames++;
     if (stage > 16667) over60Budget++;
     if (stage > 33333) over30Budget++;
+    if (buildUs > 16667) buildOver60++;
+    if (rasterUs > 16667) rasterOver60++;
+    if (buildUs > 33333) buildOver30++;
+    if (rasterUs > 33333) rasterOver30++;
     buildMaxUs = math.max(buildMaxUs, buildUs);
     rasterMaxUs = math.max(rasterMaxUs, rasterUs);
     stageMaxUs = math.max(stageMaxUs, stage);
@@ -84,6 +93,8 @@ class UiPerformance with WidgetsBindingObserver {
   UiPerformance._();
   static final instance = UiPerformance._();
   final frames = UiFrameStats();
+  final _areas = <FrameArea, UiFrameStats>{};
+  final _nearFocus = <FrameArea, UiFrameStats>{};
   bool _started = false, _ramKnown = false;
   int _pressure = 0, _samples = 0;
   int? _rssFirst, _rssLatest, _rssPeak;
@@ -97,6 +108,7 @@ class UiPerformance with WidgetsBindingObserver {
     // Profile/release are representative; debug timings are labelled below.
     SchedulerBinding.instance.addTimingsCallback(_onFrames);
     WidgetsBinding.instance.addObserver(this);
+    UiScreenTelemetry.instance.start();
     sample();
   }
 
@@ -107,9 +119,23 @@ class UiPerformance with WidgetsBindingObserver {
   }
 
   void _onFrames(List<FrameTiming> timings) {
+    final tracker = UiScreenTelemetry.instance.attribution;
+    // Confirm boundaries before attributing any frame in this delayed batch.
     for (final timing in timings) {
-      frames.record(timing.buildDuration.inMicroseconds,
-          timing.rasterDuration.inMicroseconds);
+      tracker.confirm(timing.timestampInMicroseconds(FramePhase.buildStart));
+    }
+    for (final timing in timings) {
+      final build = timing.buildDuration.inMicroseconds;
+      final raster = timing.rasterDuration.inMicroseconds;
+      if (build < 0 || raster < 0) continue;
+      frames.record(build, raster);
+      final start = timing.timestampInMicroseconds(FramePhase.buildStart);
+      final area = tracker.areaAt(start);
+      _areas.putIfAbsent(area, UiFrameStats.new).record(build, raster);
+      if (area != FrameArea.unknown && area != FrameArea.transition &&
+          tracker.nearFocus(start)) {
+        _nearFocus.putIfAbsent(area, UiFrameStats.new).record(build, raster);
+      }
     }
   }
 
@@ -132,6 +158,44 @@ class UiPerformance with WidgetsBindingObserver {
       // RSS is optional on unsupported platforms.
       return null;
     }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    UiScreenTelemetry.instance.foreground(state == AppLifecycleState.resumed);
+  }
+
+  String _areaReport() {
+    final telemetry = UiScreenTelemetry.instance;
+    final out = StringBuffer('FRAME PERFORMANCE V2 · aktuelle Sitzung\n'
+        'Zuordnung per Engine-Buildstart, nicht Callback-Zeit. '
+        'Grenzframes und Routenanimationen separat; '
+        'unknown = keine bestätigte Zeitgrenze. '
+        'Raster gehört zum selben Frame, kein Ursachenbeweis.\n');
+    out.writeln('Bestätigte Zeitgrenzen: '
+        '${telemetry.attribution.confirmedBoundaries}');
+    for (final area in FrameArea.values) {
+      final stats = _areas[area];
+      final focus = _nearFocus[area];
+      final builds = telemetry.builds[area];
+      if (stats == null && builds == null) continue;
+      out.writeln('${area.name} · Root-Build-Aufrufe=${builds ?? 0}');
+      if (stats != null) {
+        out.writeln(stats.report());
+        out.writeln('  Build >16,67/33,33 ms: ${stats.buildOver60}/'
+            '${stats.buildOver30} · Raster: ${stats.rasterOver60}/'
+            '${stats.rasterOver30} (Überlappung möglich)');
+      }
+      if (focus != null) {
+        out.writeln('  Fokusnähe (≤200 ms ab markiertem Frame): '
+            'n=${focus.frames} · >16,67 ms=${focus.over60Budget} · '
+            '>33,33 ms=${focus.over30Budget}');
+      }
+    }
+    out.write('Root-Builds: ausgewählte Widget-Aufrufe, auch verdeckt; '
+        'keine Gesamtzahl aller Rebuilds. Fokusnähe ist eine Teilmenge '
+        'und keine Ursache; interne Animationen nicht einzeln erfasst.');
+    return out.toString();
   }
 
   @override
@@ -160,6 +224,8 @@ class UiPerformance with WidgetsBindingObserver {
       'Speicherdruck-Ereignisse: $_pressure',
       'RSS umfasst diesen App-Prozess; Bildcache-Grenzen gelten nicht für '
           'Live-Bilder, Decoder oder alle GPU-Speicher.',
+      '',
+      _areaReport(),
     ].join('\n');
   }
 

@@ -31,6 +31,7 @@ extension _PlayerView on _PlayerScreenState {
   }
 
   Widget _buildView(BuildContext context) {
+    UiScreenTelemetry.instance.playerBuilt(_listOpen || _menuOpen);
     return PopScope(
       canPop: !_listOpen && !_menuOpen,
       onPopInvokedWithResult: (didPop, _) {

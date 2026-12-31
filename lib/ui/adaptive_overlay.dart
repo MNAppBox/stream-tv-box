@@ -147,6 +147,7 @@ extension _AdaptiveView on _AdaptiveScreenState {
         },
       );
     }
+    UiScreenTelemetry.instance.playerBuilt(_listOpen);
     final pending =
         _reconnect.pending || _moving || _waiting || _error.isNotEmpty;
     return PopScope(

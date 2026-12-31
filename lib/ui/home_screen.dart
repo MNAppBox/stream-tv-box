@@ -1,6 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+
+import '../core/services/ui_screen_telemetry.dart';
+import '../core/services/frame_attribution.dart';
 import 'package:flutter/services.dart';
 
 import '../core/services/live_health.dart';
@@ -355,6 +358,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _playerRouteOpen = true;
     widget.onPlayerRouteChanged?.call(true);
     final route = MaterialPageRoute<void>(
+      settings: const RouteSettings(name: UiScreenTelemetry.playerRoute),
       builder: (_) => AdaptiveScreen(
         channels: items,
         index: index,
@@ -624,5 +628,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void _redraw(VoidCallback callback) => setState(callback);
 
   @override
-  Widget build(BuildContext context) => _buildView(context);
+  Widget build(BuildContext context) {
+    UiScreenTelemetry.instance.built(FrameArea.explorer);
+    return _buildView(context);
+  }
 }

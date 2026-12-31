@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../core/services/ui_screen_telemetry.dart';
+import '../core/services/frame_attribution.dart';
+
 import '../core/services/diagnostic_runtime.dart';
 import '../core/services/vpn_service.dart';
 import '../core/services/smart_vpn.dart';
@@ -16,6 +19,7 @@ class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
   @override
   Widget build(BuildContext context) {
+    UiScreenTelemetry.instance.built(FrameArea.settings);
     final tv = CatalogLayout.of(context);
     return CatalogRemoteScope(
       child: Scaffold(
@@ -82,7 +86,10 @@ class SettingsScreen extends StatelessWidget {
                         title: 'WireGuard VPN',
                         subtitle: 'Profil importieren · isolierter Anbietertest',
                         onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(builder: (_) => const WireGuardSettings()),
+                          MaterialPageRoute<void>(
+                            settings: const RouteSettings(name: UiScreenTelemetry.settingsRoute),
+                            builder: (_) => const WireGuardSettings(),
+                          ),
                         ),
                       ),
                       PremiumSettingsAction(
@@ -90,7 +97,10 @@ class SettingsScreen extends StatelessWidget {
                         title: 'VPN-Diagnose',
                         subtitle: 'Passive Messwerte und Belege',
                         onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(builder: (_) => const VpnDiagnosticsScreen()),
+                          MaterialPageRoute<void>(
+                            settings: const RouteSettings(name: UiScreenTelemetry.settingsRoute),
+                            builder: (_) => const VpnDiagnosticsScreen(),
+                          ),
                         ),
                       ),
                       PremiumSettingsAction(
@@ -98,7 +108,10 @@ class SettingsScreen extends StatelessWidget {
                         title: 'Hilfe & Fehlerbericht',
                         subtitle: 'Verbindung, Wiedergabe und Fehlerdiagnose',
                         onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(builder: (_) => const ErrorReportScreen()),
+                          MaterialPageRoute<void>(
+                            settings: const RouteSettings(name: UiScreenTelemetry.reportRoute),
+                            builder: (_) => const ErrorReportScreen(),
+                          ),
                         ),
                       ),
                     ],
@@ -163,6 +176,7 @@ class ErrorReportScreen extends StatefulWidget {
 class _ErrorReportScreenState extends State<ErrorReportScreen> {
   final _runtime = DiagnosticRuntime.instance;
   String _report = '';
+  int _refreshId = 0;
   bool _loading = true, _previous = true, _sharing = false;
   @override
   void initState() {
@@ -171,19 +185,39 @@ class _ErrorReportScreenState extends State<ErrorReportScreen> {
   }
 
   Future<void> _refresh() async {
+    final id = ++_refreshId;
+    final telemetry = UiScreenTelemetry.instance;
+    telemetry.reportPhase(id == 1
+        ? FrameArea.reportPreparing : FrameArea.reportRefreshing);
     setState(() => _loading = true);
     try {
       final report = await _runtime.report(includePrevious: _previous);
-      if (!mounted) return;
+      if (!mounted || id != _refreshId) return;
+      // Measure the composed string before it enters the text layout.
+      // The existing snapshot has a two-second timeout and no retry queue.
+      await _runtime.sample(point: UiMemoryPoint.reportComposed);
+      if (!mounted || id != _refreshId) return;
+      telemetry.reportPhase(FrameArea.reportPreview);
       setState(() {
         _report = report;
         _loading = false;
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || id != _refreshId) return;
+      telemetry.reportPhase(FrameArea.reportPreview);
       // Preserve the last successful report instead of disabling all actions.
       setState(() => _loading = false);
       _message('Bericht konnte nicht aktualisiert werden.');
+    } finally {
+      if (mounted && id == _refreshId) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || id != _refreshId) return;
+          if (ModalRoute.of(context)?.isCurrent != true) return;
+          telemetry.reportLayoutDone();
+          // Reuse the guarded snapshot once after layout; no timer or GC.
+          _runtime.sample(point: UiMemoryPoint.previewLayout);
+        });
+      }
     }
   }
 
@@ -213,7 +247,9 @@ class _ErrorReportScreenState extends State<ErrorReportScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) {
+    UiScreenTelemetry.instance.reportBuilt();
+    return Scaffold(
     appBar: AppBar(title: const Text('Hilfe & Fehlerbericht')),
     body: SafeArea(
       child: Padding(
@@ -258,6 +294,7 @@ class _ErrorReportScreenState extends State<ErrorReportScreen> {
                       ? null
                       : () => Navigator.of(context).push(
                           MaterialPageRoute<void>(
+                            settings: const RouteSettings(name: UiScreenTelemetry.exportRoute),
                             builder: (_) =>
                                 DiagnosticExportScreen(report: _report),
                           ),
@@ -281,7 +318,8 @@ class _ErrorReportScreenState extends State<ErrorReportScreen> {
         ),
       ),
     ),
-  );
+    );
+  }
 }
 
 class WireGuardSettings extends StatefulWidget {

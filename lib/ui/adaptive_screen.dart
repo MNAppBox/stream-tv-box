@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+
+import '../core/services/ui_screen_telemetry.dart';
 import 'package:flutter/services.dart';
 
 import '../core/models/channel.dart';

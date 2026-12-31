@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+
+import '../core/services/ui_screen_telemetry.dart';
+import '../core/services/frame_attribution.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart';
 
@@ -93,6 +96,7 @@ class _QuickChannelDrawerState extends State<QuickChannelDrawer> {
     if (_closed || widget.channels.isEmpty) return;
     final next = _validIndex(_highlight.value + delta);
     if (next == _highlight.value) return;
+    UiScreenTelemetry.instance.focusActivity();
     _highlight.value = next;
     _showHighlighted();
   }
@@ -165,7 +169,9 @@ class _QuickChannelDrawerState extends State<QuickChannelDrawer> {
   }
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
+  Widget build(BuildContext context) {
+    UiScreenTelemetry.instance.built(FrameArea.drawer);
+    return LayoutBuilder(
     builder: (context, constraints) {
       final maxWidth = constraints.maxWidth;
       final width = (maxWidth >= 600
@@ -265,7 +271,8 @@ class _QuickChannelDrawerState extends State<QuickChannelDrawer> {
     ],
       );
     },
-  );
+    );
+  }
 
   Widget _row(int index) {
     final active = index == widget.currentIndex;

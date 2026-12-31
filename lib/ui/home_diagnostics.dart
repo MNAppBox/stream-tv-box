@@ -23,7 +23,10 @@ extension _HomeDiagnostics on _HomeScreenState {
     _smart.cancelPredictiveNavigation();
     DiagnosticLog.instance.add(Event.settings);
     await Navigator.of(context)
-        .push(MaterialPageRoute<void>(builder: (_) => const SettingsScreen()));
+        .push(MaterialPageRoute<void>(
+          settings: const RouteSettings(name: UiScreenTelemetry.settingsRoute),
+          builder: (_) => const SettingsScreen(),
+        ));
     if (mounted) _scheduleRefresh();
   }
 }

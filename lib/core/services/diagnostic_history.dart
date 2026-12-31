@@ -33,7 +33,7 @@ String composeDiagnosticReport(
   final sections = previous.take(4).toList();
   final summary = StringBuffer(state);
   for (var i = 0; i < sections.length; i++) {
-    final lines = sections[i].split('\n').take(3);
+    final lines = _firstThreeLines(sections[i]);
     for (final line in lines) {
       if (line.startsWith('Beendigungsgrund:') ||
           line.startsWith('Java/Kotlin:') ||
@@ -62,6 +62,21 @@ String composeDiagnosticReport(
     remaining -= part.length;
   }
   return result.toString();
+}
+
+/// Avoid allocating a list and a substring for every line of a historical
+/// report when only its first three header lines are inspected.
+Iterable<String> _firstThreeLines(String text) sync* {
+  var start = 0;
+  for (var i = 0; i < 3; i++) {
+    final end = text.indexOf('\n', start);
+    if (end < 0) {
+      yield text.substring(start);
+      return;
+    }
+    yield text.substring(start, end);
+    start = end + 1;
+  }
 }
 
 String _clip(String text, int limit, {

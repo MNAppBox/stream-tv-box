@@ -2,6 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../core/services/ui_screen_telemetry.dart';
+import '../core/services/frame_attribution.dart';
+
 import '../core/models/channel.dart';
 import '../core/models/channel_region.dart';
 import '../core/services/diagnostic_log.dart';
@@ -170,6 +173,7 @@ class _RegionalHomeScreenState extends State<RegionalHomeScreen>
     _cancelLoad();
     final selection = DiagnosticLog.instance.select(index);
     final route = MaterialPageRoute<void>(
+      settings: const RouteSettings(name: UiScreenTelemetry.playerRoute),
       builder: (_) => AdaptiveScreen(
         channels: List<Channel>.unmodifiable(shown),
         index: index,
@@ -222,7 +226,10 @@ class _RegionalHomeScreenState extends State<RegionalHomeScreen>
   Future<void> _openReport() async {
     await Navigator.of(
       context,
-    ).push(MaterialPageRoute<void>(builder: (_) => const ErrorReportScreen()));
+    ).push(MaterialPageRoute<void>(
+      settings: const RouteSettings(name: UiScreenTelemetry.reportRoute),
+      builder: (_) => const ErrorReportScreen(),
+    ));
     if (mounted) _readyChanged();
   }
 
@@ -237,6 +244,7 @@ class _RegionalHomeScreenState extends State<RegionalHomeScreen>
 
   @override
   Widget build(BuildContext context) {
+    UiScreenTelemetry.instance.built(FrameArea.explorer);
     final groups = {
       for (final channel in _channels) ..._groups(channel),
     }.toList()..sort();

@@ -12,6 +12,7 @@ import 'diagnostic_log.dart';
 import 'vpn_evidence_runtime.dart';
 import 'ui_performance.dart';
 import 'memory_lifecycle.dart';
+import 'ui_screen_telemetry.dart';
 
 class DiagnosticRuntime with WidgetsBindingObserver {
   DiagnosticRuntime._();
@@ -221,12 +222,17 @@ class DiagnosticRuntime with WidgetsBindingObserver {
     }
   }
 
-  Future<void> sample() async {
-    if (_sampling) return;
+  Future<void> sample({UiMemoryPoint point = UiMemoryPoint.ordinary}) async {
+    if (_sampling) {
+      UiScreenTelemetry.instance.sampleBusy();
+      return;
+    }
     _sampling = true;
     int? totalRamMiB, javaHeapBytes, nativeHeapBytes;
     final memory = MemoryLifecycle.instance;
     final memoryGeneration = memory.generation;
+    final screens = UiScreenTelemetry.instance;
+    final screenGeneration = screens.generation;
     try {
       final map = await channel
           .invokeMapMethod<String, dynamic>('snapshot')
@@ -268,6 +274,15 @@ class DiagnosticRuntime with WidgetsBindingObserver {
       _sampling = false;
       try {
         final rss = UiPerformance.instance.sample(totalRamMiB: totalRamMiB);
+        try {
+          screens.memorySample(
+            atMs: log.now, requestGeneration: screenGeneration,
+            rss: rss, java: javaHeapBytes, native: nativeHeapBytes,
+            point: point,
+          );
+        } catch (_) {
+          // New UI telemetry must not suppress the existing lifecycle sample.
+        }
         memory.periodic(
           atMs: log.now,
           requestGeneration: memoryGeneration,
@@ -355,7 +370,7 @@ class DiagnosticRuntime with WidgetsBindingObserver {
   }
 
   Future<String> report({bool includePrevious = true}) async {
-    await sample();
+    await sample(point: UiMemoryPoint.reportStart);
     // A force request can join a write of an older revision. At most two
     // passes share one three-second wait budget, without queueing snapshots.
     final flush = Stopwatch();
@@ -388,7 +403,8 @@ class DiagnosticRuntime with WidgetsBindingObserver {
     if (_savedRevision != log.revision && !_writeFailed) await flushOnce();
     final current = UiPerformance.appendToReport(
       log.report(),
-      '${UiPerformance.instance.report()}\n\n${MemoryLifecycle.instance.report()}',
+      '${UiPerformance.instance.report()}\n\n${MemoryLifecycle.instance.report()}'
+      '\n\n${UiScreenTelemetry.instance.memoryReport()}',
     );
     final persisted = _opened && !_writeFailed && _savedRevision == log.revision;
     final boundary = current.indexOf('\nZEITVERLAUF');

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../core/services/ui_screen_telemetry.dart';
+
 import '../core/models/channel_region.dart';
 import '../core/services/library.dart';
 import '../core/services/smart_vpn.dart';
@@ -93,6 +95,7 @@ class _CountryScreenState extends State<CountryScreen> {
   @override
   Widget build(BuildContext context) {
     final region = _active;
+    UiScreenTelemetry.instance.homeBuilt(region != null);
     return PopScope(
       canPop: region == null && !_opening && !_playerRouteOpen,
       onPopInvokedWithResult: (didPop, _) {
@@ -120,6 +123,7 @@ class _CountryScreenState extends State<CountryScreen> {
                   icon: const Icon(Icons.bug_report_outlined),
                   onPressed: _opening ? null : () {
                     Navigator.of(context).push(MaterialPageRoute<void>(
+                      settings: const RouteSettings(name: UiScreenTelemetry.reportRoute),
                       builder: (_) => const ErrorReportScreen(),
                     ));
                   },
