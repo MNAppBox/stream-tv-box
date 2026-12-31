@@ -67,147 +67,149 @@ extension _HomeView on _HomeScreenState {
         ),
       );
     }
-    return Scaffold(
-      appBar: AppBar(
-        title: Text('Deutschland (${shown.length})'),
-        actions: [
-          IconButton(
-            tooltip: 'Einstellungen',
-            icon: const Icon(Icons.settings),
-            onPressed: _openSettings,
-          ),
-          if (_vpn.ready.value && !_loading && _channels.isNotEmpty)
+    final lastIndex = shown.indexWhere((c) => c.url == Library.last);
+    return CatalogRemoteScope(
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('Deutschland'),
+          actions: [
             IconButton(
-              tooltip: 'Programm laden',
-              icon: const Icon(Icons.calendar_today),
-              onPressed: _loadGuide,
+              tooltip: 'Suche',
+              icon: Icon(_query.isEmpty ? Icons.search : Icons.saved_search),
+              onPressed: _search,
             ),
-          if (_vpn.ready.value && !_loading && _channels.isNotEmpty)
-            UpdateButton(key: ValueKey(_vpn.tunnelId)),
-          IconButton(
-            icon: Icon(_query.isEmpty ? Icons.search : Icons.saved_search),
-            onPressed: _search,
-          ),
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            onPressed: _loading || !_vpn.ready.value
-                ? null
-                : () => _load(refresh: true),
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            child: Wrap(
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 6,
-              children: [
-                VpnSwitch(onToggle: _toggleVpn),
-                TextButton(
-                  onPressed: () => _chooseVpnMode(SmartMode.automatic),
-                  child: Text(smartModeLabel(_smart.mode.value)),
-                ),
-                if (_vpn.ready.value)
-                  TextButton(
-                    onPressed: _vpn.vpnRequested && _vpn.canChange
-                        ? _vpn.changeRoute
-                        : null,
-                    child: Text(
-                      _vpn.vpnRequested
-                          ? 'DE · ${_vpn.vpnTime}$_entry'
-                          : 'Direkt verbunden',
-                      style: const TextStyle(fontSize: 12),
+            IconButton(
+              tooltip: 'Einstellungen',
+              icon: const Icon(Icons.settings),
+              onPressed: _openSettings,
+            ),
+          ],
+        ),
+        body: SafeArea(
+          top: false,
+          child: Column(
+            children: [
+              CatalogControls(
+                detailsActive: _directOnly,
+                primary: [
+                  VpnSwitch(onToggle: _toggleVpn, inPlayer: true),
+                  if (!_vpn.ready.value)
+                    TextButton(
+                      onPressed: _smart.initialized.value ? _vpn.retry : null,
+                      child: const Text('Erneut versuchen'),
                     ),
-                  )
-                else
+                  if (_vpn.ready.value && !_loading && _channels.isNotEmpty)
+                    IconButton(
+                      tooltip: 'Programm laden',
+                      icon: const Icon(Icons.calendar_today),
+                      onPressed: _loadGuide,
+                    ),
+                  if (_vpn.ready.value && !_loading && _channels.isNotEmpty)
+                    UpdateButton(key: ValueKey(_vpn.tunnelId)),
+                  IconButton(
+                    tooltip: 'Aktualisieren',
+                    icon: const Icon(Icons.refresh),
+                    onPressed: _loading || !_vpn.ready.value
+                        ? null
+                        : () => _load(refresh: true),
+                  ),
+                ],
+                details: [
                   TextButton(
-                    onPressed: _smart.initialized.value ? _vpn.retry : null,
-                    child: const Text('Erneut versuchen'),
+                    onPressed: () => _chooseVpnMode(SmartMode.automatic),
+                    child: Text(smartModeLabel(_smart.mode.value)),
                   ),
-                FilterChip(
-                  label: const Text('Ohne VPN bestätigt'),
-                  selected: _directOnly,
-                  onSelected: (value) => _redraw(() => _directOnly = value),
-                ),
-              ],
-            ),
-          ),
-          if (_loading)
-            const Expanded(child: Center(child: CircularProgressIndicator()))
-          else ...[
-            if (_previewing) ...[
-              ValueListenableBuilder<String>(
-                valueListenable: _vpn.message,
-                builder: (_, msg, child) => Text(
-                  _smart.predictivePending
-                      ? 'VPN-Standby · $msg'
-                      : 'Offline-Liste · $msg',
-                  textAlign: TextAlign.center,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              if (_vpn.vpnRequested)
-                const Text(
-                  'VPNBook und VPN Gate protokollieren Verbindungen.\n'
-                  'IPinfo und ggf. Country.is · Nur für private Nutzung',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 11),
-                ),
-              if (_pending != null)
-                TextButton(
-                  onPressed: () => _redraw(() => _pending = null),
-                  child: Text(
-                    '${_pending!.items[_pending!.index].name} · Autostart abbrechen',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                  if (_vpn.ready.value)
+                    TextButton(
+                      onPressed: _vpn.vpnRequested && _vpn.canChange
+                          ? _vpn.changeRoute
+                          : null,
+                      child: Text(
+                        _vpn.vpnRequested
+                            ? 'DE · ${_vpn.vpnTime}$_entry'
+                            : 'Direkt verbunden',
+                      ),
+                    ),
+                  FilterChip(
+                    label: const Text('Ohne VPN bestätigt'),
+                    selected: _directOnly,
+                    onSelected: (value) => _redraw(() => _directOnly = value),
                   ),
-                ),
-            ],
-            if (_refreshWanted && !_previewing)
-              const Text(
-                'Gespeicherte Liste · Aktualisierung bei Inaktivität',
-                style: TextStyle(fontSize: 11),
+                ],
               ),
-            if (_error != null)
-              Padding(
-                padding: const EdgeInsets.all(8),
-                child: Text(
-                  _error!,
-                  style: const TextStyle(color: Colors.redAccent),
-                ),
-              ),
-            SizedBox(
-              height: 56,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                children: [
-                  for (final name in [_HomeScreenState._all, ...categories])
-                    Padding(
-                      padding: const EdgeInsets.all(4),
-                      child: ChoiceChip(
-                        label: Text(name),
-                        selected: name == _category,
-                        onSelected: (_) => _redraw(() {
-                          _category = name;
-                          if (name == _HomeScreenState._all) _query = '';
-                        }),
+              if (_loading)
+                const Expanded(child: Center(child: CircularProgressIndicator()))
+              else ...[
+                if (_previewing) ...[
+                  ValueListenableBuilder<String>(
+                    valueListenable: _vpn.message,
+                    builder: (_, msg, child) => CatalogNotice(
+                      _smart.predictivePending
+                          ? 'VPN-Standby · $msg'
+                          : 'Offline-Liste · $msg',
+                      warning: true,
+                    ),
+                  ),
+                  if (_vpn.vpnRequested)
+                    const Text(
+                      'VPNBook und VPN Gate protokollieren Verbindungen.\n'
+                      'IPinfo und ggf. Country.is · Nur für private Nutzung',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 11),
+                    ),
+                  if (_pending != null)
+                    TextButton(
+                      onPressed: () => _redraw(() => _pending = null),
+                      child: Text(
+                        '${_pending!.items[_pending!.index].name} · Autostart abbrechen',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
                 ],
-              ),
-            ),
-            Expanded(child: _grid(shown)),
-          ],
-        ],
+                if (_refreshWanted && !_previewing)
+                  const Text(
+                    'Gespeicherte Liste · Aktualisierung bei Inaktivität',
+                    style: TextStyle(fontSize: 11),
+                  ),
+                if (_error != null)
+                  Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: Text(
+                      _error!,
+                      style: const TextStyle(color: Colors.redAccent),
+                    ),
+                  ),
+                Expanded(
+                  child: CatalogBrowser(
+                    categories: [_HomeScreenState._all, ...categories],
+                    selected: _category,
+                    onCategory: (name) => _redraw(() {
+                      _category = name;
+                      if (name == _HomeScreenState._all) _query = '';
+                    }),
+                    count: shown.length,
+                    query: _query,
+                    shortcut: lastIndex < 0
+                        ? null
+                        : IconButton(
+                            tooltip: 'Zuletzt gesehen: ${shown[lastIndex].name}',
+                            icon: const Icon(Icons.history),
+                            onPressed: () => _select(shown, lastIndex),
+                          ),
+                    content: (tv) => _grid(shown, tv),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }
 
-  Widget _grid(List<Channel> shown) {
-    if (shown.isEmpty)
+  Widget _grid(List<Channel> shown, bool tv) {
+    if (shown.isEmpty) {
       return Center(
         child: Text(
           _directOnly
@@ -216,6 +218,7 @@ extension _HomeView on _HomeScreenState {
           textAlign: TextAlign.center,
         ),
       );
+    }
     return Focus(
       canRequestFocus: false,
       onKeyEvent: _navigation,
@@ -224,82 +227,48 @@ extension _HomeView on _HomeScreenState {
           _scheduleRefresh();
           return false;
         },
-        child: GridView.builder(
-          padding: const EdgeInsets.all(12),
-          cacheExtent: 0,
-          gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-            maxCrossAxisExtent: 180,
-            mainAxisSpacing: 10,
-            crossAxisSpacing: 10,
-          ),
-          itemCount: shown.length,
+        child: CatalogGrid(
+          channels: shown,
+          tv: tv,
+          storageId: 'de-channel-grid:$_category:$_query:$_directOnly',
           itemBuilder: (context, i) {
             final channel = shown[i];
             final programme = EpgService.instance.now(channel);
             final direct = _vpn.directStatus(channel.url);
             final preference = _smart.preference(channel.url);
-            return Card(
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                autofocus: i == 0,
-                onFocusChange: (focused) => _highlight(channel, focused),
-                focusColor: Colors.blue.shade700,
-                onTap: () => _select(shown, i),
-                child: Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: Column(
-                    children: [
-                      Expanded(child: _logo(channel.logoUrl)),
-                      const SizedBox(height: 6),
-                      Text(
-                        channel.name,
-                        maxLines: 2,
-                        textAlign: TextAlign.center,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      if (preference == SmartPreference.vpn)
-                        const Text(
-                          'VPN erprobt',
-                          style: TextStyle(fontSize: 10),
-                        ),
-                      if (preference != SmartPreference.vpn &&
-                          (direct != DirectStatus.unknown ||
-                              !_vpn.vpnRequested ||
-                              preference == SmartPreference.direct))
-                        Text(
-                          switch (preference == SmartPreference.direct
-                              ? DirectStatus.started
-                              : direct) {
-                            DirectStatus.started => 'Direkt gestartet ✓',
-                            DirectStatus.failed => 'Direkt: Fehlversuch',
-                            DirectStatus.unknown => 'Direkt: ungetestet',
-                          },
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 10,
-                            color: direct == DirectStatus.started
-                                ? Colors.lightGreenAccent
-                                : direct == DirectStatus.failed
-                                ? Colors.amberAccent
-                                : null,
-                          ),
-                        ),
-                      if (programme != null) ...[
-                        Text(
-                          programme.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 11),
-                        ),
-                        LinearProgressIndicator(
-                          value: programme.progress(DateTime.now()),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
+            String? routeLabel;
+            Color? routeColor;
+            if (preference == SmartPreference.vpn) {
+              routeLabel = 'VPN erprobt';
+            } else if (direct != DirectStatus.unknown ||
+                !_vpn.vpnRequested ||
+                preference == SmartPreference.direct) {
+              routeLabel = switch (preference == SmartPreference.direct
+                  ? DirectStatus.started
+                  : direct) {
+                DirectStatus.started => 'Direkt gestartet ✓',
+                DirectStatus.failed => 'Direkt: Fehlversuch',
+                DirectStatus.unknown => 'Direkt: ungetestet',
+              };
+              routeColor = direct == DirectStatus.started
+                  ? Colors.lightGreenAccent
+                  : direct == DirectStatus.failed
+                  ? Colors.amberAccent
+                  : null;
+            }
+            return CatalogChannelTile(
+              name: channel.name,
+              logo: _logo(channel),
+              tv: tv,
+              autofocus: i == 0,
+              onFocusChange: (focused) => _highlight(channel, focused),
+              onTap: () => _select(shown, i),
+              favorite: Library.isFavorite(channel.url, region: channel.region),
+              lastWatched: channel.url == Library.last,
+              routeLabel: routeLabel,
+              routeColor: routeColor,
+              programme: programme?.title,
+              progress: programme?.progress(DateTime.now()),
             );
           },
         ),
@@ -307,14 +276,18 @@ extension _HomeView on _HomeScreenState {
     );
   }
 
-  Widget _logo(String? url) {
-    const fallback = Icon(Icons.tv, size: 48);
-    if (_holdLogos || !_vpn.ready.value || url == null || url.isEmpty)
+  Widget _logo(Channel channel) {
+    final url = channel.logoUrl;
+    final fallback = CatalogLogoFallback(channel.name);
+    if (_holdLogos || !_vpn.ready.value || url == null || url.isEmpty) {
       return fallback;
+    }
     return Image.network(
       url,
+      fit: BoxFit.contain,
       cacheWidth: 160,
       errorBuilder: (_, __, ___) => fallback,
     );
   }
 }
+

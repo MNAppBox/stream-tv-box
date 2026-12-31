@@ -17,6 +17,9 @@ import 'vpn_switch.dart';
 import '../core/services/epg_service.dart';
 import 'update_button.dart';
 import 'settings_screen.dart';
+import '../core/services/library.dart';
+import 'catalog_ui.dart';
+import 'catalog_channel_tile.dart';
 import '../core/services/diagnostic_log.dart';
 part 'home_diagnostics.dart';
 

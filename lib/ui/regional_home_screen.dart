@@ -10,6 +10,9 @@ import '../core/services/smart_vpn.dart';
 import '../core/services/vpn_service.dart';
 import 'adaptive_screen.dart';
 import 'settings_screen.dart';
+import '../core/services/library.dart';
+import 'catalog_ui.dart';
+import 'catalog_channel_tile.dart';
 
 /// Poland and Arabic TV use the same adaptive player, but no automatic
 /// German VPN, standby, German EPG or supplemental catalog.
@@ -237,129 +240,101 @@ class _RegionalHomeScreenState extends State<RegionalHomeScreen>
               channel.name.toLowerCase().contains(_query.toLowerCase()),
         )
         .toList();
-    return Scaffold(
-      appBar: AppBar(
-        title: Text('${widget.region.label} (${shown.length})'),
-        actions: [
-          IconButton(
-            tooltip: 'Suche',
-            icon: const Icon(Icons.search),
-            onPressed: _search,
-          ),
-          IconButton(
-            tooltip: 'Aktualisieren',
-            icon: const Icon(Icons.refresh),
-            onPressed: !_ready || _loading ? null : () => _load(refresh: true),
-          ),
-          IconButton(
-            tooltip: 'Hilfe & Fehlerbericht',
-            icon: const Icon(Icons.bug_report_outlined),
-            onPressed: _openReport,
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          if (_ready)
-            const Text('Direkt verbunden · öffentliche Sender')
-          else
-            ValueListenableBuilder<String>(
-              valueListenable: _vpn.message,
-              builder: (_, message, __) =>
-                  Text(message, textAlign: TextAlign.center),
+    return CatalogRemoteScope(
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(widget.region.label),
+          actions: [
+            IconButton(
+              tooltip: 'Suche',
+              icon: Icon(_query.isEmpty ? Icons.search : Icons.saved_search),
+              onPressed: _search,
             ),
-          if (!_ready)
-            TextButton(
-              autofocus: _channels.isEmpty,
-              onPressed: _smart.initialized.value ? _vpn.retry : null,
-              child: const Text('Erneut versuchen'),
+            IconButton(
+              tooltip: 'Aktualisieren',
+              icon: const Icon(Icons.refresh),
+              onPressed: !_ready || _loading ? null : () => _load(refresh: true),
             ),
-          if (_error != null)
-            Padding(padding: const EdgeInsets.all(8), child: Text(_error!)),
-          if (_loading || _previewPending) const LinearProgressIndicator(),
-          if (_channels.isNotEmpty)
-            SizedBox(
-              height: 56,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.all(4),
-                    child: ChoiceChip(
-                      label: const Text('Alle'),
-                      selected: _group == null,
-                      onSelected: (_) => setState(() => _group = null),
-                    ),
-                  ),
-                  for (final group in groups)
-                    Padding(
-                      padding: const EdgeInsets.all(4),
-                      child: ChoiceChip(
-                        label: Text(group),
-                        selected: _group == group,
-                        onSelected: (_) => setState(() => _group = group),
-                      ),
-                    ),
-                ],
-              ),
+            IconButton(
+              tooltip: 'Hilfe & Fehlerbericht',
+              icon: const Icon(Icons.bug_report_outlined),
+              onPressed: _openReport,
             ),
-          Expanded(
-            child: shown.isEmpty
-                ? Center(
-                    child: Text(
-                      _loading || _previewPending
-                          ? 'Senderliste wird geladen …'
-                          : 'Keine Sender',
-                    ),
-                  )
-                : GridView.builder(
-                    padding: const EdgeInsets.all(12),
-                    cacheExtent: 0,
-                    gridDelegate:
-                        const SliverGridDelegateWithMaxCrossAxisExtent(
-                          maxCrossAxisExtent: 180,
-                          mainAxisSpacing: 10,
-                          crossAxisSpacing: 10,
-                        ),
-                    itemCount: shown.length,
-                    itemBuilder: (_, index) {
-                      final channel = shown[index];
-                      return Card(
-                        clipBehavior: Clip.antiAlias,
-                        child: InkWell(
-                          autofocus: index == 0,
-                          focusColor: Colors.blue.shade700,
-                          onTap: _ready ? () => _select(shown, index) : null,
-                          child: Padding(
-                            padding: const EdgeInsets.all(8),
-                            child: Column(
-                              children: [
-                                Expanded(child: _logo(channel.logoUrl)),
-                                const SizedBox(height: 6),
-                                Text(
-                                  channel.name,
-                                  maxLines: 2,
-                                  textAlign: TextAlign.center,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ],
-                            ),
+          ],
+        ),
+        body: SafeArea(
+          top: false,
+          child: Column(
+            children: [
+              if (_ready)
+                const CatalogNotice('Direkt verbunden · öffentliche Sender')
+              else
+                ValueListenableBuilder<String>(
+                  valueListenable: _vpn.message,
+                  builder: (_, message, __) =>
+                      CatalogNotice(message, warning: true),
+                ),
+              if (!_ready)
+                TextButton(
+                  autofocus: _channels.isEmpty,
+                  onPressed: _smart.initialized.value ? _vpn.retry : null,
+                  child: const Text('Erneut versuchen'),
+                ),
+              if (_error != null) CatalogNotice(_error!, warning: true),
+              if (_loading || _previewPending)
+                const LinearProgressIndicator(minHeight: 3),
+              Expanded(
+                child: CatalogBrowser(
+                  categories: ['', ...groups],
+                  allCategory: '',
+                  selected: _group ?? '',
+                  onCategory: (group) =>
+                      setState(() => _group = group.isEmpty ? null : group),
+                  count: shown.length,
+                  query: _query,
+                  content: (tv) => shown.isEmpty
+                      ? Center(
+                          child: Text(
+                            _loading || _previewPending
+                                ? 'Senderliste wird geladen …'
+                                : 'Keine Sender',
                           ),
+                        )
+                      : CatalogGrid(
+                          channels: shown,
+                          tv: tv,
+                          storageId: '${widget.region.code}-channel-grid:$_group:$_query',
+                          itemBuilder: (_, index) {
+                            final channel = shown[index];
+                            return CatalogChannelTile(
+                              name: channel.name,
+                              logo: _logo(channel),
+                              tv: tv,
+                              autofocus: index == 0,
+                              favorite: Library.isFavorite(
+                                channel.url,
+                                region: widget.region,
+                              ),
+                              onTap: _ready ? () => _select(shown, index) : null,
+                            );
+                          },
                         ),
-                      );
-                    },
-                  ),
+                ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
 
-  Widget _logo(String? url) {
-    const fallback = Icon(Icons.tv, size: 48);
+  Widget _logo(Channel channel) {
+    final url = channel.logoUrl;
+    final fallback = CatalogLogoFallback(channel.name);
     if (!_ready || url == null || url.isEmpty) return fallback;
     return Image.network(
       url,
+      fit: BoxFit.contain,
       cacheWidth: 160,
       errorBuilder: (_, __, ___) => fallback,
     );
