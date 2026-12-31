@@ -395,7 +395,11 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
       _attempt
         ..reset()
         ..start();
-      final normal = LiveHealth.initialEstimate(warm ? null : _vpn.recentHls);
+      final recent = warm ? null : _vpn.recentHls;
+      final base = LiveHealth.initialEstimate(recent);
+      final normal = !warm && recent == null && !_runtime.retried &&
+          !_comparisonBudget.active && !_probe.active && !_smartSelection.retainedVpn
+          ? (_smart.sessionHints?.seed(base) ?? base) : base;
       final age = _age.elapsedMilliseconds;
       final plan = warm ? (seed: normal, resilient: false) : _channelPlayback.plan(
         _vpn.tunnelId,
@@ -421,8 +425,12 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
         'id': id,
         'url': _channel.url,
         'neighborOrigins': routeNeighborOrigins(
-          widget.channels.map((channel) => channel.url).toList(),
-          _index,
+          [
+            for (final offset in [-1, 0, 1])
+              if (widget.channels.isNotEmpty)
+                widget.channels[(_index + offset) % widget.channels.length].url,
+          ],
+          1,
           _channel.url,
           mode: _smart.mode.value,
           vpn: _vpn.vpnRequested,
@@ -430,7 +438,8 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
           bound: boundPlayback,
           diagnosticActive: _vpn.diagnosticActive,
           comparing: _comparisonBudget.active,
-          preference: _smart.preference,
+          preference: (url) => _smart.sessionHints?.prefer(url) == true
+              ? SmartPreference.vpn : _smart.preference(url),
         ),
         'warmNeighborOrigins': warm,
         'inspectTracks': !warm && _probe.active,
@@ -574,3 +583,4 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   @override
   Widget build(BuildContext context) => _buildView(context);
 }
+

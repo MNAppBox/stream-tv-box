@@ -165,8 +165,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Timer? _refreshTimer, _guideTimer;
   int _nextCatalogRefresh = 0;
   bool _standbyFramePending = false;
+  bool _bundledPreview = false;
 
   bool _canPrepareStandby() =>
+      !_bundledPreview &&
       _canWarm() &&
       !_loading &&
       !_refreshing &&
@@ -199,16 +201,28 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Future<void> _preview() async {
     try {
-      final cached = await _playlist.localPreview();
-      if (!mounted || cached == null) return;
+      var cached = await _playlist.localPreview();
+      if (mounted && cached == null && !_vpn.ready.value) {
+        try {
+          final bundled = await _playlist.loadAssetPlaylist('assets/playlists/germany.m3u8');
+          if (bundled.isNotEmpty && !_vpn.ready.value) {
+            _bundledPreview = true;
+            cached = (items: bundled, stale: true);
+          }
+        } catch (_) {
+          // Network loading still waits for verified readiness.
+        }
+      }
+      final preview = cached;
+      if (!mounted || preview == null) return;
       setState(() {
         _previewing = !_vpn.ready.value;
         DiagnosticLog.instance.add(
           Event.playlistReady,
           tag: Tag.other,
-          data: {Metric.count: cached.items.length},
+          data: {Metric.count: preview.items.length},
         );
-        _channels = cached.items;
+        _channels = preview.items;
         _refreshWanted = true;
         _loading = false;
       });
@@ -250,7 +264,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
     final remaining =
         _nextCatalogRefresh - _navigationClock.elapsedMilliseconds;
-    final delay = _refreshWanted || remaining < 6000 ? 6000 : remaining;
+    final delay = _bundledPreview ? 0 : (_refreshWanted || remaining < 6000 ? 6000 : remaining);
     _refreshTimer = Timer(Duration(milliseconds: delay), () {
       if (!_smart.idleHeld &&
           _vpn.ready.value && _canWarm() && !_loading && !_refreshing) {
@@ -281,6 +295,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _playlistEvent(Event.playlistReady, timer: timer, count: items.length);
       setState(() {
         _channels = items;
+        _bundledPreview = false;
         if (_category != _all &&
             !items.any((c) => _groups(c).contains(_category))) {
           _category = _all;
@@ -295,6 +310,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (mounted && id == _revision) {
         _playlist.close();
         _playlist = PlaylistService();
+        _bundledPreview = false;
         _refreshWanted = false;
         _nextCatalogRefresh = _navigationClock.elapsedMilliseconds + 300000;
       }
@@ -481,6 +497,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _playlistEvent(Event.playlistReady, timer: timer, count: items.length);
       _markEntry();
       _channels = items;
+      _bundledPreview = false;
       _refreshWanted = true;
       _category = _all;
     } catch (e) {
@@ -587,3 +604,4 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) => _buildView(context);
 }
+

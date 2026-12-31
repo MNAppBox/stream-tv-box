@@ -184,6 +184,12 @@ extension _AdaptiveEvents on _AdaptiveScreenState {
     _height = data['height'] as int;
     _buffer = (data['buffer'] as num) / 1000;
     _rate = (data['rate'] as num).toDouble();
+    if (!_warmDirect && _frame && _smart.current(_smartSelection) &&
+        _diagTunnel == _vpn.tunnelId && _diagEvidenceEpoch == _vpn.evidenceRouteEpoch &&
+        !_smartSelection.retainedVpn && !_probe.active && !_comparisonBudget.active) {
+      _smart.sessionHints?.sample(_segments, _rate, _buffer,
+          !waiting && !_paused && data['playing'] == true && !_resilient);
+    }
     _diagStatus(
       data,
       first,
@@ -215,6 +221,7 @@ extension _AdaptiveEvents on _AdaptiveScreenState {
             _smartSelection.confirmRetainedVpn(
               _channel.url, _diagTunnel, evidenceEpoch,
             )) {
+          _smart.sessionHints?.playing(_smartSelection, _channel.url);
           // Confirm app-level tunnel identity and actual running playback,
           // not the public IP of the media request.
           _diag(Event.warmRoute, tag: Tag.vpn, data: {
@@ -283,3 +290,4 @@ extension _AdaptiveEvents on _AdaptiveScreenState {
     if (redraw) _redraw(() {});
   }
 }
+

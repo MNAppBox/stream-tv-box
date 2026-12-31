@@ -9,7 +9,12 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
         frame: _frame,
         waitingMs: _stall.elapsedMilliseconds,
         problem: problem,
-      )) await _fallbackWarm(id);
+      )) {
+        if (!_frame && problem == 'HTTP 403' && _channel.url == _primary.url) {
+          _smart.sessionHints?.rejected(_smartSelection);
+        }
+        await _fallbackWarm(id);
+      }
       return;
     }
     if (!_recoveryGate.enter(id)) return;
@@ -534,3 +539,4 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
     }
   }
 }
+

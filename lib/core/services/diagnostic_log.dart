@@ -638,11 +638,17 @@ class DiagnosticLog {
         '${e.key.name}=${e.value is int ? e.value : e.value.toStringAsFixed(2)}',
     ].join(' | ');
     if ((event == Event.boundPlayback &&
-            values[Metric.boundPlaybackOutcome] != 5) ||
+            values[Metric.boundPlaybackOutcome] != 5 &&
+            values[Metric.boundPlaybackOutcome] != 2) ||
         (event == Event.routeHealth &&
             (values[Metric.routeHealthKind] == 3 ||
                 values[Metric.routeHealthKind] == 4)) ||
-        event == Event.warmRoute ||
+        (event == Event.manifestHttp &&
+            ((values[Metric.httpDnsMs] ?? 0) >= 1500 ||
+             values[Metric.httpStatus] == 403)) ||
+        (event == Event.warmRoute &&
+            (values[Metric.warmRetainedVpn] != null ||
+             (values[Metric.warmRouteOutcome] ?? 0) >= 3)) ||
         event == Event.idleVpnHold ||
         event == Event.predictiveStandby ||
         event == Event.vpnProviderTrial ||
@@ -903,3 +909,4 @@ class TrafficDelta {
     };
   }
 }
+

@@ -12,6 +12,7 @@ import 'idle_vpn_hold.dart';
 import 'playback_route_pilot.dart';
 import 'predictive_standby.dart';
 import 'smart_route.dart';
+import 'session_hints.dart';
 import 'vpn_service.dart';
 
 export 'smart_route.dart' show SmartMode, SmartPreference, SmartSelection;
@@ -20,6 +21,18 @@ export 'smart_route.dart' show SmartMode, SmartPreference, SmartSelection;
 /// validation, cancellation, and retry. Never runs a second VPN tunnel.
 class SmartVpn with WidgetsBindingObserver {
   SmartVpn._();
+  SmartSelection? _temporary;
+  final _hints = SessionHints();
+  SessionHints? get sessionHints {
+    if (catalogDirectOnly || mode.value != SmartMode.automatic ||
+        !_vpn.ready.value || !_vpn.vpnRequested || _vpn.diagnosticActive ||
+        _vpn.trialActive || !PlaybackRoutePilot.retainTunnel) {
+      _hints.reset();
+      return null;
+    }
+    _hints.bind(_vpn.tunnelId, _vpn.evidenceRouteEpoch);
+    return _hints;
+  }
   static final instance = SmartVpn._();
   static const _modeKey = 'smart_vpn_mode_v1';
   static const _memoryKey = 'smart_vpn_routes_v1';
@@ -189,6 +202,7 @@ class SmartVpn with WidgetsBindingObserver {
     final lease = _idle.current;
     if (lease != null) _finishIdle(lease, 5, disconnect: false);
     _idleRevision++;
+    _hints.reset();
     _catalog.region = region;
     mode.value = _catalog.mode;
     if (initialized.value) _apply(mode.value == SmartMode.always);
@@ -233,9 +247,10 @@ class SmartVpn with WidgetsBindingObserver {
           routeEpoch: _vpn.evidenceRouteEpoch,
           readyVpn: _idleEligible(stopped: true),
         );
+    final hinted = sessionHints?.prefer(url) == true;
     final s = SmartSelection(
       url,
-      preference(url),
+      hinted ? SmartPreference.vpn : preference(url),
       diagnosticSelection: diagnosticSelection,
       reuseReadyVpn:
           !PlaybackRoutePilot.retainTunnel &&
@@ -247,6 +262,7 @@ class SmartVpn with WidgetsBindingObserver {
           _vpn.ready.value &&
           !_vpn.diagnosticActive,
     );
+    _temporary = hinted ? s : null;
     _active = s;
     _leaving = null;
     _legacyStopped = null;
@@ -287,6 +303,7 @@ class SmartVpn with WidgetsBindingObserver {
 
   void setMode(SmartMode next, {SmartSelection? selection}) {
     if (!_catalog.permits(next)) return;
+    _hints.reset();
     if (selection != null && !current(selection)) return;
     if (selection == null && _active != null) return;
     _idleRevision++;
@@ -335,6 +352,7 @@ class SmartVpn with WidgetsBindingObserver {
   void started(SmartSelection s, String source, int tunnel) {
     if (catalogDirectOnly || _vpn.trialActive || !current(s) ||
         !_vpn.ready.value || tunnel != _vpn.tunnelId) return;
+    if (identical(s, _temporary) && _vpn.vpnRequested) return;
     final p = s.success(mode.value, source, _vpn.vpnRequested);
     if (p == null) return;
     DiagnosticLog.instance.add(
@@ -488,3 +506,4 @@ class SmartVpn with WidgetsBindingObserver {
     _apply(mode.value == SmartMode.always);
   }
 }
+
