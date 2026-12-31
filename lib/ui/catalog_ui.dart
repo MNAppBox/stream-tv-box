@@ -81,10 +81,10 @@ class _CatalogFocusCardState extends State<CatalogFocusCard> {
       },
       child: Material(
         color: active
-            ? const Color(0xFF183338)
+            ? const Color(0xFF203D40)
             : widget.selected
-            ? const Color(0xFF142C30)
-            : TvDesignTokens.surface,
+            ? const Color(0xFF172E31)
+            : const Color(0xFF161E25),
         shape: RoundedRectangleBorder(
           borderRadius: radius,
           side: BorderSide(
@@ -92,7 +92,7 @@ class _CatalogFocusCardState extends State<CatalogFocusCard> {
                 ? TvDesignTokens.focus
                 : widget.selected
                 ? const Color(0xFF387D75)
-                : const Color(0xFF202C34),
+                : const Color(0xFF26323A),
             width: TvDesignTokens.focusWidth,
           ),
         ),

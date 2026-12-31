@@ -62,12 +62,17 @@ class CatalogChannelTile extends StatelessWidget {
   final double? progress;
 
   Widget _logo(double scale, bool dense) => Container(
-    width: (tv ? (dense ? 43 : 54) : 62) * scale,
+    width: (tv ? (dense ? 48 : 58) : 66) * scale,
     height: (dense ? 43 : 50) * scale,
     padding: EdgeInsets.all(dense ? 5 : 6),
     decoration: BoxDecoration(
-      color: const Color(0xFF202F39),
-      borderRadius: BorderRadius.circular(9),
+      gradient: const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [Color(0xFF2C414B), Color(0xFF1C2830)],
+      ),
+      borderRadius: BorderRadius.circular(8),
+      border: Border.all(color: const Color(0xFF384A53)),
     ),
     child: logo,
   );
@@ -75,14 +80,6 @@ class CatalogChannelTile extends StatelessWidget {
   Widget _name(double scale, bool dense) => Row(
     mainAxisSize: MainAxisSize.max,
     children: [
-      if (favorite) ...[
-        const Icon(Icons.star, size: 15, color: TvDesignTokens.warning),
-        const SizedBox(width: 4),
-      ],
-      if (lastWatched) ...[
-        const Icon(Icons.history, size: 15, color: TvDesignTokens.focus),
-        const SizedBox(width: 4),
-      ],
       Expanded(
         child: Text(
           name,
@@ -97,6 +94,20 @@ class CatalogChannelTile extends StatelessWidget {
           ),
         ),
       ),
+      if (favorite || lastWatched) ...[
+        const SizedBox(width: 4),
+        Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (favorite)
+              Icon(Icons.star_rounded, size: 12 * scale,
+                  color: TvDesignTokens.warning, semanticLabel: 'Favorit'),
+            if (lastWatched)
+              Icon(Icons.history, size: 12 * scale,
+                  color: TvDesignTokens.focus, semanticLabel: 'Zuletzt gesehen'),
+          ],
+        ),
+      ],
     ],
   );
 
@@ -122,6 +133,8 @@ class CatalogChannelTile extends StatelessWidget {
           LinearProgressIndicator(
             minHeight: dense ? 2 : 3,
             value: progress!.clamp(0.0, 1.0).toDouble(),
+            backgroundColor: const Color(0xFF35444D),
+            color: TvDesignTokens.focus,
           ),
         ],
       ],
@@ -134,6 +147,7 @@ class CatalogChannelTile extends StatelessWidget {
           style: TextStyle(
             color: routeColor ?? TvDesignTokens.secondaryText,
             fontSize: (dense ? 10.5 : 11) * scale,
+            fontWeight: FontWeight.w600,
             height: 1.1,
           ),
         ),

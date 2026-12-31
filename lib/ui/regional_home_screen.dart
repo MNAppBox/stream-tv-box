@@ -240,13 +240,19 @@ class _RegionalHomeScreenState extends State<RegionalHomeScreen>
     final groups = {
       for (final channel in _channels) ..._groups(channel),
     }.toList()..sort();
-    final shown = _channels
+    final eligible = _channels
         .where(
           (channel) =>
-              (_group == null || _groups(channel).contains(_group)) &&
               channel.name.toLowerCase().contains(_query.toLowerCase()),
         )
         .toList();
+    final shown = eligible.where((channel) =>
+        _group == null || _groups(channel).contains(_group)).toList();
+    final last = Library.lastFor(widget.region);
+    final favorites = widget.inline ? eligible.where((channel) =>
+        Library.isFavorite(channel.url, region: widget.region)).toList() : const <Channel>[];
+    final recent = widget.inline ? eligible.where((channel) => channel.url == last)
+        .take(1).toList() : const <Channel>[];
     final counts = <String, int>{'': _channels.length};
     if (widget.inline) {
       for (final channel in _channels) {
@@ -292,36 +298,62 @@ class _RegionalHomeScreenState extends State<RegionalHomeScreen>
     ];
     void category(String group) =>
         setState(() => _group = group.isEmpty ? null : group);
-    Widget grid(bool tv) => shown.isEmpty
+    Widget grid(bool tv, {List<Channel>? items, String collection = 'standard',
+      String emptyMessage = 'Keine Sender', List<Channel>? playbackList}) {
+      final displayed = items ?? shown;
+      return displayed.isEmpty
         ? Center(child: Text(_loading || _previewPending
-            ? 'Senderliste wird geladen …' : 'Keine Sender'))
+            ? 'Senderliste wird geladen …' : emptyMessage))
         : CatalogGrid(
-            channels: shown,
+            channels: displayed,
             tv: tv,
             premium: widget.inline,
-            storageId: '${widget.region.code}-channel-grid:$_group:$_query',
+            storageId: collection == 'standard'
+                ? '${widget.region.code}-channel-grid:$_group:$_query'
+                : '${widget.region.code}-collection:$collection:$_query',
             itemBuilder: (_, index) {
-              final channel = shown[index];
+              final channel = displayed[index];
               return CatalogChannelTile(
                 name: channel.name,
                 logo: _logo(channel),
                 tv: tv,
                 autofocus: !widget.inline && index == 0,
                 favorite: Library.isFavorite(channel.url, region: widget.region),
-                onTap: _ready ? () => _select(shown, index) : null,
+                lastWatched: channel.url == last,
+                onTap: _ready ? () {
+                  final playbackIndex = playbackList?.indexOf(channel) ?? -1;
+                  if (playbackList != null && playbackIndex >= 0) {
+                    _select(playbackList, playbackIndex);
+                  } else {
+                    _select(displayed, index);
+                  }
+                } : null,
               );
             },
           );
+    }
     final Widget content = widget.inline
         ? ExplorerCategories(
             categories: ['', ...groups],
             counts: counts,
+            collections: {
+              ExplorerCollection.favorites: ExplorerCollectionData(
+                count: favorites.length,
+                content: (tv) => grid(tv, items: favorites, collection: 'favorites',
+                    emptyMessage: 'Keine passenden Favoriten'),
+              ),
+              ExplorerCollection.recent: ExplorerCollectionData(
+                count: recent.length,
+                content: (tv) => grid(tv, items: recent, collection: 'recent', playbackList: eligible,
+                    emptyMessage: 'Kein passender zuletzt gesehener Sender'),
+              ),
+            },
             allCategory: '',
             selected: _group ?? '',
             onCategory: category,
             count: shown.length,
             query: _query,
-            content: grid,
+            content: (tv) => grid(tv),
           )
         : CatalogBrowser(
             categories: ['', ...groups],
@@ -330,7 +362,7 @@ class _RegionalHomeScreenState extends State<RegionalHomeScreen>
             onCategory: category,
             count: shown.length,
             query: _query,
-            content: grid,
+            content: (tv) => grid(tv),
           );
     return ExplorerCatalogFrame(
       region: widget.region,

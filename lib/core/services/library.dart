@@ -16,7 +16,8 @@ class Library {
       _favorites.putIfAbsent(region, () => <String>{});
 
   static Set<String> get favorites => _items(ChannelRegion.germany);
-  static String? get last => _last[ChannelRegion.germany];
+  static String? get last => lastFor(ChannelRegion.germany);
+  static String? lastFor(ChannelRegion region) => _last[region];
 
   static bool isFavorite(
     String url, {

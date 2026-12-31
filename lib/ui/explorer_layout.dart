@@ -37,9 +37,15 @@ class ExplorerLayout extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             Image.asset('assets/explorer/${region.code}.jpg',
-              fit: BoxFit.cover, alignment: Alignment.centerRight,
-              color: const Color(0xC8080B0E), colorBlendMode: BlendMode.srcOver,
+              fit: BoxFit.cover, alignment: AlignmentDirectional.centerEnd,
               errorBuilder: (_, __, ___) => const SizedBox.shrink()),
+            const DecoratedBox(decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: AlignmentDirectional.centerStart,
+                end: AlignmentDirectional.centerEnd,
+                colors: [Color(0xF0080B0E), Color(0xC0080B0E), Color(0x90080B0E)],
+              ),
+            )),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8),
               child: Row(
@@ -79,6 +85,7 @@ class ExplorerLayout extends StatelessWidget {
                 width: (constraints.maxWidth * .20).clamp(166.0, 240.0 * scale).toDouble(),
                 child: ListView(
                   primary: false,
+                  padding: EdgeInsets.zero,
                   children: [
                     for (final region in ChannelRegion.values) _region(region, true, scale),
                   ],
@@ -148,7 +155,7 @@ class _WelcomePanel extends StatelessWidget {
       fit: StackFit.expand,
       children: [
         Image.asset('assets/explorer/de.jpg', fit: BoxFit.cover,
-          alignment: Alignment.centerRight,
+          alignment: AlignmentDirectional.centerEnd,
           errorBuilder: (_, __, ___) => const ColoredBox(color: TvDesignTokens.surface)),
         const DecoratedBox(decoration: BoxDecoration(
           gradient: LinearGradient(

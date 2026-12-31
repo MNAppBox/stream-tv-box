@@ -4,17 +4,17 @@ extension _HomeView on _HomeScreenState {
   Widget _buildView(BuildContext context) {
     final categories = {for (final c in _channels) ..._groups(c)}.toList()
       ..sort();
-    final shown = _channels
+    final eligible = _channels
         .where(
           (c) =>
-              (_category == _HomeScreenState._all ||
-                  _groups(c).contains(_category)) &&
               c.name.toLowerCase().contains(_query.toLowerCase()) &&
               (!_directOnly ||
                   (_vpn.directStatus(c.url) == DirectStatus.started ||
                       _smart.preference(c.url) == SmartPreference.direct)),
         )
         .toList();
+    final shown = eligible.where((c) =>
+        _category == _HomeScreenState._all || _groups(c).contains(_category)).toList();
 
     if (!_vpn.ready.value && !_previewing) {
       final body = Center(
@@ -77,6 +77,10 @@ extension _HomeView on _HomeScreenState {
         }
       }
     }
+    final favorites = _inline ? eligible.where((c) =>
+        Library.isFavorite(c.url, region: c.region)).toList() : const <Channel>[];
+    final recent = _inline ? eligible.where((c) => c.url == Library.last)
+        .take(1).toList() : const <Channel>[];
     final lastIndex = shown.indexWhere((c) => c.url == Library.last);
     final actions = <Widget>[
       if (_inline && !_loading && lastIndex >= 0)
@@ -204,6 +208,22 @@ extension _HomeView on _HomeScreenState {
             ? ExplorerCategories(
                 categories: [_HomeScreenState._all, ...categories],
                 counts: counts,
+                collections: {
+                  ExplorerCollection.favorites: ExplorerCollectionData(
+                    count: favorites.length,
+                    content: (tv) => _loading
+                        ? const Center(child: CircularProgressIndicator())
+                        : _grid(favorites, tv, collection: 'favorites',
+                            emptyMessage: 'Keine passenden Favoriten'),
+                  ),
+                  ExplorerCollection.recent: ExplorerCollectionData(
+                    count: recent.length,
+                    content: (tv) => _loading
+                        ? const Center(child: CircularProgressIndicator())
+                        : _grid(recent, tv, collection: 'recent', playbackList: eligible,
+                            emptyMessage: 'Kein passender zuletzt gesehener Sender'),
+                  ),
+                },
                 selected: _category,
                 onCategory: category,
                 count: shown.length,
@@ -233,13 +253,16 @@ extension _HomeView on _HomeScreenState {
     );
   }
 
-  Widget _grid(List<Channel> shown, bool tv) {
+  Widget _grid(List<Channel> shown, bool tv, {
+    String collection = 'standard', String? emptyMessage,
+    List<Channel>? playbackList,
+  }) {
     if (shown.isEmpty) {
       return Center(
         child: Text(
-          _directOnly
+          emptyMessage ?? (_directOnly
               ? 'Noch keine bestätigten Direkt-Starts in dieser Auswahl'
-              : 'Keine Sender',
+              : 'Keine Sender'),
           textAlign: TextAlign.center,
         ),
       );
@@ -256,7 +279,9 @@ extension _HomeView on _HomeScreenState {
           channels: shown,
           tv: tv,
           premium: _inline,
-          storageId: 'de-channel-grid:$_category:$_query:$_directOnly',
+          storageId: collection == 'standard'
+              ? 'de-channel-grid:$_category:$_query:$_directOnly'
+              : 'de-collection:$collection:$_query:$_directOnly',
           itemBuilder: (context, i) {
             final channel = shown[i];
             final programme = EpgService.instance.now(channel);
@@ -288,7 +313,14 @@ extension _HomeView on _HomeScreenState {
               tv: tv,
               autofocus: !_inline && i == 0,
               onFocusChange: (focused) => _highlight(channel, focused),
-              onTap: () => _select(shown, i),
+              onTap: () {
+                final playbackIndex = playbackList?.indexOf(channel) ?? -1;
+                if (playbackList != null && playbackIndex >= 0) {
+                  _select(playbackList, playbackIndex);
+                } else {
+                  _select(shown, i);
+                }
+              },
               favorite: Library.isFavorite(channel.url, region: channel.region),
               lastWatched: channel.url == Library.last,
               routeLabel: routeLabel,
@@ -316,4 +348,3 @@ extension _HomeView on _HomeScreenState {
     );
   }
 }
-

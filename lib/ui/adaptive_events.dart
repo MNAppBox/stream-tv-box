@@ -109,6 +109,10 @@ extension _AdaptiveEvents on _AdaptiveScreenState {
       _resetComparisonBudget(outcome: 3);
       _frame = true;
       _runtime.started();
+      // Record the catalog identity, not a temporary recovery URL.
+      if (Library.lastFor(_primary.region) != _primary.url) {
+        Library.watched(_primary.url, region: _primary.region);
+      }
       if (!_warmDirect) _AdaptiveScreenState._sourceRecovery.clear(_channel.url);
       final nativeFrame = data['frameMs'] as int? ?? -1;
       _sourceStart.stop();
@@ -290,4 +294,3 @@ extension _AdaptiveEvents on _AdaptiveScreenState {
     if (redraw) _redraw(() {});
   }
 }
-

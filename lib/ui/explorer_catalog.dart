@@ -64,7 +64,7 @@ class ExplorerHero extends StatelessWidget {
           Image.asset(
             'assets/explorer/${region.code}.jpg',
             fit: BoxFit.cover,
-            alignment: Alignment.centerRight,
+            alignment: AlignmentDirectional.centerEnd,
             errorBuilder: (_, __, ___) => const SizedBox.shrink(),
           ),
           const DecoratedBox(
@@ -98,6 +98,22 @@ class ExplorerHero extends StatelessWidget {
   }
 }
 
+enum ExplorerCollection {
+  favorites('Favoriten', Icons.star_rounded, Color(0xFFFFCB74)),
+  recent('Zuletzt gesehen', Icons.history_rounded, Color(0xFF66F0DC));
+
+  const ExplorerCollection(this.label, this.icon, this.color);
+  final String label;
+  final IconData icon;
+  final Color color;
+}
+
+class ExplorerCollectionData {
+  const ExplorerCollectionData({required this.count, required this.content});
+  final int count;
+  final Widget Function(bool tv) content;
+}
+
 /// Explicit category activation; opening a region never also opens a group.
 /// Search results remain available without requiring an extra selection.
 class ExplorerCategories extends StatefulWidget {
@@ -112,6 +128,7 @@ class ExplorerCategories extends StatefulWidget {
     this.allCategory = 'Alle',
     this.shortcut,
     this.counts = const {},
+    this.collections = const {},
   });
 
   final List<String> categories;
@@ -121,6 +138,7 @@ class ExplorerCategories extends StatefulWidget {
   final Widget Function(bool tv) content;
   final Widget? shortcut;
   final Map<String, int> counts;
+  final Map<ExplorerCollection, ExplorerCollectionData> collections;
 
   static String label(String value, String all) {
     if (value == all) return 'Alle Sender';
@@ -194,6 +212,42 @@ class _ExplorerCategoriesState extends State<ExplorerCategories> {
   double _stride = 0, _railWidth = 0;
   bool _syncPending = false;
   late List<String> _categories;
+  ExplorerCollection? _collection;
+
+  List<Object> get _entries => [
+    if (_categories.contains(widget.allCategory)) widget.allCategory,
+    for (final item in ExplorerCollection.values)
+      if (widget.collections.containsKey(item)) item,
+    for (final name in _categories)
+      if (name != widget.allCategory) name,
+  ];
+
+  Object get _selectedEntry => _collection ?? widget.selected;
+  String _key(Object item, {bool slot = false}) {
+    final suffix = slot ? '-slot' : '';
+    return item is ExplorerCollection
+        ? 'explorer-collection$suffix:${item.name}'
+        : 'explorer-category$suffix:$item';
+  }
+
+  String _label(Object item) => item is ExplorerCollection
+      ? item.label
+      : ExplorerCategories.label(item as String, widget.allCategory);
+
+  int? _count(Object item) => item is ExplorerCollection
+      ? widget.collections[item]?.count
+      : widget.counts[item];
+
+  Color _accent(Object item) {
+    if (item is ExplorerCollection) return item.color;
+    final icon = ExplorerCategories.icon(item as String, widget.allCategory);
+    if (icon == Icons.emoji_events_outlined) return const Color(0xFF89D9A2);
+    if (icon == Icons.movie_outlined) return const Color(0xFFBBA5FF);
+    if (icon == Icons.newspaper) return const Color(0xFF8AC9F7);
+    if (icon == Icons.music_note_rounded) return const Color(0xFFE9A8CA);
+    if (icon == Icons.child_care) return const Color(0xFFF4C98B);
+    return TvDesignTokens.focus;
+  }
 
   @override
   void initState() {
@@ -216,7 +270,14 @@ class _ExplorerCategoriesState extends State<ExplorerCategories> {
       }
     }
     _categories = next;
-    if (different || widget.selected != oldWidget.selected) {
+    final collectionChanged = ExplorerCollection.values.any((item) =>
+        widget.collections.containsKey(item) != oldWidget.collections.containsKey(item));
+    if (_collection != null && !widget.collections.containsKey(_collection)) {
+      _collection = null;
+      _expanded = false;
+    }
+    if (widget.selected != oldWidget.selected) _collection = null;
+    if (different || collectionChanged || widget.selected != oldWidget.selected) {
       _scheduleSelectionVisibility();
     }
   }
@@ -231,7 +292,7 @@ class _ExplorerCategoriesState extends State<ExplorerCategories> {
       if (!mounted || !_rail.hasClients || _stride <= 0) return;
       final position = _rail.position;
       if (!position.hasContentDimensions || position.viewportDimension <= 0) return;
-      final index = _categories.indexOf(widget.selected);
+      final index = _entries.indexOf(_selectedEntry);
       if (index < 0) return;
       final start = index * _stride;
       final end = start + _stride;
@@ -251,10 +312,14 @@ class _ExplorerCategoriesState extends State<ExplorerCategories> {
     super.dispose();
   }
 
-  void _select(String value) {
-    final close = _expanded && value == widget.selected && widget.query.isEmpty;
-    setState(() => _expanded = !close);
-    if (!close) widget.onCategory(value);
+  void _select(Object value) {
+    final close = _expanded && value == _selectedEntry && widget.query.isEmpty;
+    setState(() {
+      _expanded = !close;
+      _collection = value is ExplorerCollection ? value : null;
+    });
+    if (!close && value is String) widget.onCategory(value);
+    _scheduleSelectionVisibility();
   }
 
   @override
@@ -263,6 +328,8 @@ class _ExplorerCategoriesState extends State<ExplorerCategories> {
     final scale = tv ? CatalogLayout.tvScale(context) : 1.0;
     final factor = CatalogLayout.textFactor(context);
     final open = _expanded || widget.query.isNotEmpty;
+    final entries = _entries;
+    final collection = widget.collections[_collection];
     return LayoutBuilder(
       builder: (context, constraints) {
         if (constraints.maxHeight < 16) return const SizedBox.shrink();
@@ -278,8 +345,8 @@ class _ExplorerCategoriesState extends State<ExplorerCategories> {
           _scheduleSelectionVisibility();
         }
         final indices = <Key, int>{
-          for (var i = 0; i < _categories.length; i++)
-            ValueKey('explorer-category-slot:${_categories[i]}'): i,
+          for (var i = 0; i < entries.length; i++)
+            ValueKey(_key(entries[i], slot: true)): i,
         };
         return Padding(
           padding: const EdgeInsetsDirectional.fromSTEB(4, 2, 4, 4),
@@ -295,45 +362,57 @@ class _ExplorerCategoriesState extends State<ExplorerCategories> {
                   padding: EdgeInsets.zero,
                   itemExtent: stride,
                   cacheExtent: stride * 2,
-                  itemCount: _categories.length,
+                  itemCount: entries.length,
                   findChildIndexCallback: (key) => indices[key],
                   itemBuilder: (_, index) {
-                    final name = _categories[index];
-                    final active = open && name == widget.selected;
+                    final name = entries[index];
+                    final active = open && name == _selectedEntry;
+                    final accent = _accent(name);
+                    final count = _count(name);
                     return Padding(
-                      key: ValueKey('explorer-category-slot:$name'),
+                      key: ValueKey(_key(name, slot: true)),
                       padding: const EdgeInsetsDirectional.only(end: 7),
                       child: CatalogFocusCard(
-                        key: ValueKey('explorer-category:$name'),
+                        key: ValueKey(_key(name)),
                         selected: active,
                         radius: 9,
                         onTap: () => _select(name),
-                        child: Padding(
-                          padding: const EdgeInsets.all(4),
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              if (!compact) ...[
-                                Icon(ExplorerCategories.icon(name, widget.allCategory),
-                                    size: 18 * scale,
-                                    color: active ? TvDesignTokens.focus : TvDesignTokens.secondaryText),
-                                const SizedBox(height: 2),
-                              ],
-                              Flexible(
-                                child: Text(
-                                  ExplorerCategories.label(name, widget.allCategory),
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(fontSize: 12.5 * scale, fontWeight: FontWeight.w700),
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [accent.withAlpha(active ? 42 : 24), accent.withAlpha(0)],
+                            ),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.all(4),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                if (!compact) ...[
+                                  Icon(name is ExplorerCollection ? name.icon :
+                                    ExplorerCategories.icon(name as String, widget.allCategory),
+                                      size: 18 * scale,
+                                      color: accent),
+                                  const SizedBox(height: 2),
+                                ],
+                                Flexible(
+                                  child: Text(
+                                    _label(name),
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(fontSize: 12.5 * scale, height: 1.0, fontWeight: FontWeight.w700),
+                                  ),
                                 ),
-                              ),
-                              if (showCount && widget.counts.containsKey(name))
-                                Text('${widget.counts[name]} Sender',
-                                  maxLines: 1, overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: 10.5 * scale,
-                                    color: TvDesignTokens.secondaryText)),
-                            ],
+                                if (showCount && count != null)
+                                  Text('$count Sender',
+                                    maxLines: 1, overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontSize: 10.5 * scale,
+                                      color: TvDesignTokens.secondaryText)),
+                              ],
+                            ),
                           ),
                         ),
                       ),
@@ -350,20 +429,22 @@ class _ExplorerCategoriesState extends State<ExplorerCategories> {
                         Expanded(
                           child: Text(
                             widget.query.isEmpty
-                                ? ExplorerCategories.label(widget.selected, widget.allCategory)
-                                : 'Suche: ${widget.query}',
+                                ? _label(_selectedEntry)
+                                : _collection == null
+                                    ? 'Suche: ${widget.query}'
+                                    : '${_label(_selectedEntry)} · Suche: ${widget.query}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15 * scale),
                           ),
                         ),
-                        Text('${widget.count} Sender',
+                        Text('${collection?.count ?? widget.count} Sender',
                             style: TextStyle(fontSize: 12 * scale, color: TvDesignTokens.secondaryText)),
                         if (widget.shortcut != null) widget.shortcut!,
                       ],
                     ),
                   ),
-                Expanded(child: widget.content(tv)),
+                Expanded(child: (collection?.content ?? widget.content)(tv)),
               ] else
                 const Spacer(),
             ],

@@ -25,6 +25,7 @@ import '../core/services/startup_media.dart' show StartupMediaWatch;
 import '../core/services/tunnel_resume.dart';
 import '../core/services/stream_speed.dart';
 import '../core/services/vpn_service.dart';
+import '../core/services/library.dart';
 import 'player_screen.dart';
 import '../core/services/smart_vpn.dart';
 import 'vpn_switch.dart';
@@ -583,4 +584,3 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   @override
   Widget build(BuildContext context) => _buildView(context);
 }
-
