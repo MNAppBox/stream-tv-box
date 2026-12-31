@@ -8,89 +8,108 @@ import '../core/services/playback_route_pilot.dart';
 import 'vpn_switch.dart';
 import 'diagnostic_export_screen.dart';
 import 'vpn_diagnostics_screen.dart';
+import 'catalog_ui.dart';
+import 'premium_settings_widgets.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Einstellungen')),
-    body: ListView(
-      children: [
-        const _RoutingSettings(),
-        ValueListenableBuilder<bool>(
-          valueListenable: PlaybackRoutePilot.enabled,
-          builder: (context, enabled, _) => SwitchListTile(
-            title: const Text('VPN-Pfadbindung (experimentell)'),
-            subtitle: const Text(
-              'Nativer HLS-Player · aktueller Netzwerkpfad. '
-              'Kein VPN-Bypass. Nur bis App-Neustart.',
+  Widget build(BuildContext context) {
+    final tv = CatalogLayout.of(context);
+    return CatalogRemoteScope(
+      child: Scaffold(
+        appBar: AppBar(title: const Text('Einstellungen')),
+        body: SafeArea(
+          top: false,
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1120),
+              child: ListView(
+                padding: EdgeInsets.symmetric(horizontal: tv ? 24 : 12, vertical: 12),
+                children: [
+                  const _RoutingSettings(),
+                  PremiumSettingsSection(
+                    title: 'Wiedergabe · Experimentell',
+                    children: [
+                      ValueListenableBuilder<bool>(
+                        valueListenable: PlaybackRoutePilot.enabled,
+                        builder: (context, enabled, _) => PremiumSettingsAction(
+                          icon: Icons.alt_route,
+                          title: 'VPN-Pfadbindung (experimentell)',
+                          subtitle: 'Nativer HLS-Player · aktueller Netzwerkpfad. '
+                              'Kein VPN-Bypass. Nur bis App-Neustart.',
+                          toggle: enabled,
+                          onTap: () => PlaybackRoutePilot.enabled.value = !PlaybackRoutePilot.enabled.value,
+                        ),
+                      ),
+                      ValueListenableBuilder<bool>(
+                        valueListenable: PlaybackRoutePilot.warmDirect,
+                        builder: (context, enabled, _) => PremiumSettingsAction(
+                          icon: Icons.bedtime_outlined,
+                          title: 'VPN Schlafmodus (experimentell)',
+                          subtitle: 'Automatisch · bekannte Direkt-Sender über gebundenes '
+                              'physisches Netz, VPN bleibt verbunden. In der Senderliste '
+                              'bis zu 45 s bereit. Mit VPN-Pfadbindung einmalige Vorbereitung '
+                              'nach Anzeige der Senderliste (max. 12 s Wartebudget). '
+                              'Andere App-Anfragen können über VPN laufen. '
+                              'Bei Problemen zurück zum bisherigen Modus. Nur bis App-Neustart.',
+                          toggle: enabled,
+                          onTap: () => PlaybackRoutePilot.warmDirect.value = !PlaybackRoutePilot.warmDirect.value,
+                        ),
+                      ),
+                      ValueListenableBuilder<bool>(
+                        valueListenable: PlaybackRoutePilot.persistent,
+                        builder: (context, enabled, _) => PremiumSettingsAction(
+                          icon: Icons.timer_outlined,
+                          title: 'VPN länger bereithalten (experimentell)',
+                          subtitle: 'Mit Schlafmodus: Senderliste bis zu 5 Minuten. '
+                              'Auch unbekannte native HLS-Sender zuerst über den physischen '
+                              'Pfad testen, wenn VPN bereits bereit ist. Kein Lernen aus diesen '
+                              'Versuchen. Legacy und Fehler verwenden den bisherigen Modus. '
+                              'Nur bis App-Neustart.',
+                          toggle: enabled,
+                          onTap: () => PlaybackRoutePilot.persistent.value = !PlaybackRoutePilot.persistent.value,
+                        ),
+                      ),
+                    ],
+                  ),
+                  PremiumSettingsSection(
+                    title: 'VPN & Diagnose',
+                    children: [
+                      PremiumSettingsAction(
+                        icon: Icons.vpn_lock,
+                        title: 'WireGuard VPN',
+                        subtitle: 'Profil importieren · isolierter Anbietertest',
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(builder: (_) => const WireGuardSettings()),
+                        ),
+                      ),
+                      PremiumSettingsAction(
+                        icon: Icons.monitor_heart_outlined,
+                        title: 'VPN-Diagnose',
+                        subtitle: 'Passive Messwerte und Belege',
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(builder: (_) => const VpnDiagnosticsScreen()),
+                        ),
+                      ),
+                      PremiumSettingsAction(
+                        icon: Icons.bug_report_outlined,
+                        title: 'Hilfe & Fehlerbericht',
+                        subtitle: 'Verbindung, Wiedergabe und Fehlerdiagnose',
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(builder: (_) => const ErrorReportScreen()),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
-            value: enabled,
-            onChanged: (value) => PlaybackRoutePilot.enabled.value = value,
           ),
         ),
-        ValueListenableBuilder<bool>(
-          valueListenable: PlaybackRoutePilot.warmDirect,
-          builder: (context, enabled, _) => SwitchListTile(
-            title: const Text('VPN Schlafmodus (experimentell)'),
-            subtitle: const Text(
-              'Automatisch · bekannte Direkt-Sender über gebundenes '
-              'physisches Netz, VPN bleibt verbunden. In der Senderliste '
-              'bis zu 45 s bereit. Mit VPN-Pfadbindung einmalige Vorbereitung '
-              'nach Anzeige der Senderliste (max. 12 s Wartebudget). '
-              'Andere App-Anfragen können über VPN laufen. '
-              'Bei Problemen zurück zum bisherigen Modus. Nur bis App-Neustart.',
-            ),
-            value: enabled,
-            onChanged: (value) => PlaybackRoutePilot.warmDirect.value = value,
-          ),
-        ),
-        ValueListenableBuilder<bool>(
-          valueListenable: PlaybackRoutePilot.persistent,
-          builder: (context, enabled, _) => SwitchListTile(
-            title: const Text('VPN länger bereithalten (experimentell)'),
-            subtitle: const Text(
-              'Mit Schlafmodus: Senderliste bis zu 5 Minuten. '
-              'Auch unbekannte native HLS-Sender zuerst über den physischen '
-              'Pfad testen, wenn VPN bereits bereit ist. Kein Lernen aus diesen '
-              'Versuchen. Legacy und Fehler verwenden den bisherigen Modus. '
-              'Nur bis App-Neustart.',
-            ),
-            value: enabled,
-            onChanged: (value) => PlaybackRoutePilot.persistent.value = value,
-          ),
-        ),
-        ListTile(
-          leading: const Icon(Icons.vpn_lock),
-          title: const Text('WireGuard VPN'),
-          subtitle: const Text('Profil importieren · isolierter Anbietertest'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute<void>(builder: (_) => const WireGuardSettings()),
-          ),
-        ),
-        ListTile(
-          leading: const Icon(Icons.monitor_heart_outlined),
-          title: const Text('VPN-Diagnose'),
-          subtitle: const Text('Passive Messwerte und Belege'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute<void>(builder: (_) => const VpnDiagnosticsScreen()),
-          ),
-        ),
-        ListTile(
-          autofocus: true,
-          leading: const Icon(Icons.bug_report_outlined),
-          title: const Text('Hilfe & Fehlerbericht'),
-          subtitle: const Text('Verbindung, Wiedergabe und Fehlerdiagnose'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute<void>(builder: (_) => const ErrorReportScreen()),
-          ),
-        ),
-      ],
-    ),
-  );
+      ),
+    );
+  }
 }
 
 class _RoutingSettings extends StatelessWidget {
@@ -100,19 +119,24 @@ class _RoutingSettings extends StatelessWidget {
     final smart = SmartVpn.instance;
     return ValueListenableBuilder<SmartMode>(
       valueListenable: smart.mode,
-      builder: (context, mode, _) => Column(
+      builder: (context, mode, _) => PremiumSettingsSection(
+        title: 'Verbindungsmodus',
         children: [
           for (final option in SmartMode.values)
-            ListTile(
-              leading: Icon(
-                option == mode ? Icons.check_circle : Icons.circle_outlined,
-              ),
-              title: Text(smartModeLabel(option)),
-              subtitle: Text(switch (option) {
+            PremiumSettingsAction(
+              icon: switch (option) {
+                SmartMode.automatic => Icons.auto_awesome,
+                SmartMode.always => Icons.vpn_lock,
+                SmartMode.direct => Icons.public,
+              },
+              selected: option == mode,
+              autofocus: option == mode,
+              title: smartModeLabel(option),
+              subtitle: switch (option) {
                 SmartMode.automatic => 'Direkt zuerst · VPN nur bei Bedarf',
                 SmartMode.always => 'Alle Verbindungen über VPN',
                 SmartMode.direct => 'Keine automatische VPN-Verbindung',
-              }),
+              },
               onTap: () async {
                 if (!smart.initialized.value || option == mode) return;
                 if (option != SmartMode.always &&
@@ -123,7 +147,6 @@ class _RoutingSettings extends StatelessWidget {
                 smart.setMode(option);
               },
             ),
-          const Divider(),
         ],
       ),
     );

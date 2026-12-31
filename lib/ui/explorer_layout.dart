@@ -21,54 +21,82 @@ class ExplorerLayout extends StatelessWidget {
   final Map<ChannelRegion, FocusNode> focusNodes;
   final bool busy;
 
-  Widget _region(ChannelRegion region, bool tv, double scale) => Padding(
-    padding: const EdgeInsets.only(bottom: 8),
-    child: SizedBox(
-      height: (tv ? 62.0 : 60.0) * scale,
-      child: CatalogFocusCard(
-        key: ValueKey('explorer-region:${region.code}'),
-        focusNode: focusNodes[region],
-        autofocus: region == ChannelRegion.germany && active == null,
-        selected: active == region,
-        onTap: () {
-          if (!busy) onRegion(region);
-        },
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            Image.asset('assets/explorer/${region.code}.jpg',
-              fit: BoxFit.cover, alignment: AlignmentDirectional.centerEnd,
-              errorBuilder: (_, __, ___) => const SizedBox.shrink()),
-            const DecoratedBox(decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: AlignmentDirectional.centerStart,
-                end: AlignmentDirectional.centerEnd,
-                colors: [Color(0xF0080B0E), Color(0xC0080B0E), Color(0x90080B0E)],
+  Widget _region(ChannelRegion region, bool tv, double scale) {
+    final landing = active == null;
+    final selected = active == region;
+    final height = (tv ? (landing ? 78.0 : 62.0) : (landing ? 84.0 : 60.0)) * scale;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: SizedBox(
+        height: height,
+        child: CatalogFocusCard(
+          key: ValueKey('explorer-region:${region.code}'),
+          focusNode: focusNodes[region],
+          autofocus: region == ChannelRegion.germany && landing,
+          selected: selected,
+          radius: 12,
+          onTap: () {
+            if (!busy) onRegion(region);
+          },
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              Image.asset(
+                'assets/explorer/${region.code}.jpg',
+                fit: BoxFit.cover,
+                alignment: AlignmentDirectional.centerEnd,
+                errorBuilder: (_, __, ___) => const SizedBox.shrink(),
               ),
-            )),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              child: Row(
-                children: [
-                  SizedBox(width: 27 * scale, height: 22 * scale,
-                    child: _RegionMark(region)),
-                  const SizedBox(width: 8),
-                  Expanded(child: Text(
-                    region.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 14.5 * scale, fontWeight: FontWeight.w700),
-                  )),
-                  Icon(active == region ? Icons.expand_less : Icons.expand_more,
-                      size: 17, color: TvDesignTokens.focus),
-                ],
+              const DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: AlignmentDirectional.centerStart,
+                    end: AlignmentDirectional.centerEnd,
+                    colors: [Color(0xF0080B0E), Color(0xCC080B0E), Color(0x60080B0E)],
+                  ),
+                ),
               ),
-            ),
-          ],
+              Padding(
+                padding: EdgeInsetsDirectional.fromSTEB(10 * scale, 4, 8, 4),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 35 * scale,
+                      height: 32 * scale,
+                      padding: EdgeInsets.all(4 * scale),
+                      decoration: BoxDecoration(
+                        color: const Color(0xB01B2830),
+                        borderRadius: BorderRadius.circular(7),
+                      ),
+                      child: _RegionMark(region),
+                    ),
+                    SizedBox(width: 8 * scale),
+                    Expanded(
+                      child: Text(
+                        region.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: (landing && !tv ? 17 : 14.5) * scale,
+                          fontWeight: FontWeight.w700,
+                          color: TvDesignTokens.text,
+                        ),
+                      ),
+                    ),
+                    Icon(
+                      selected ? Icons.expand_less : Icons.expand_more,
+                      size: 19 * scale,
+                      color: selected ? TvDesignTokens.focus : TvDesignTokens.secondaryText,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -82,7 +110,8 @@ class ExplorerLayout extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               SizedBox(
-                width: (constraints.maxWidth * .20).clamp(166.0, 240.0 * scale).toDouble(),
+                width: (constraints.maxWidth * (active == null ? .25 : .20))
+                    .clamp(166.0, (active == null ? 280.0 : 240.0) * scale).toDouble(),
                 child: ListView(
                   primary: false,
                   padding: EdgeInsets.zero,
@@ -104,7 +133,13 @@ class ExplorerLayout extends StatelessWidget {
       return SingleChildScrollView(
         primary: false,
         padding: const EdgeInsetsDirectional.fromSTEB(12, 6, 12, 12),
-        child: Column(children: [
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (active == null)
+            const Padding(
+              padding: EdgeInsetsDirectional.fromSTEB(2, 6, 2, 14),
+              child: Text('Länder & Sprachen',
+                style: TextStyle(fontSize: 23, fontWeight: FontWeight.w700)),
+            ),
           for (final region in ChannelRegion.values) ...[
             _region(region, false, 1),
             if (active == region && panel != null)
@@ -149,40 +184,84 @@ class _WelcomePanel extends StatelessWidget {
   const _WelcomePanel();
 
   @override
-  Widget build(BuildContext context) => ClipRRect(
-    borderRadius: BorderRadius.circular(14),
-    child: Stack(
-      fit: StackFit.expand,
-      children: [
-        Image.asset('assets/explorer/de.jpg', fit: BoxFit.cover,
-          alignment: AlignmentDirectional.centerEnd,
-          errorBuilder: (_, __, ___) => const ColoredBox(color: TvDesignTokens.surface)),
-        const DecoratedBox(decoration: BoxDecoration(
+  Widget build(BuildContext context) {
+    final scale = CatalogLayout.tvScale(context);
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(14),
+      child: DecoratedBox(
+        decoration: const BoxDecoration(
           gradient: LinearGradient(
-            begin: AlignmentDirectional.centerStart,
-            end: AlignmentDirectional.centerEnd,
-            colors: [Color(0xFA080B0E), Color(0xAD080B0E), Color(0x44080B0E)],
-          ),
-        )),
-        const Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: Padding(
-            padding: EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(Icons.live_tv_rounded, color: TvDesignTokens.focus, size: 36),
-                SizedBox(height: 12),
-                Text('Live TV', style: TextStyle(fontSize: 32, fontWeight: FontWeight.w800)),
-                SizedBox(height: 6),
-                Text('Wähle ein Land oder eine Sprache',
-                  style: TextStyle(color: TvDesignTokens.secondaryText, fontSize: 16)),
-              ],
-            ),
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0xFF1B3035), Color(0xFF0B1116)],
           ),
         ),
-      ],
-    ),
-  );
+        child: LayoutBuilder(
+          builder: (context, constraints) => Stack(
+            fit: StackFit.expand,
+            children: [
+              Align(
+                alignment: Alignment.topCenter,
+                child: SizedBox(
+                  width: double.infinity,
+                  height: constraints.maxHeight * .52,
+                  child: Image.asset(
+                    'assets/explorer/de.jpg',
+                    fit: BoxFit.cover,
+                    alignment: AlignmentDirectional.centerEnd,
+                    errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                  ),
+                ),
+              ),
+              const DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Color(0x18080B0E), Color(0xD9080B0E), Color(0xFF0B1116)],
+                    stops: [0, .52, 1],
+                  ),
+                ),
+              ),
+              Align(
+                alignment: AlignmentDirectional.bottomStart,
+                child: Padding(
+                  padding: EdgeInsets.all(20 * scale),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: AlignmentDirectional.bottomStart,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                      if (constraints.maxHeight >= 200 * scale)
+                        Image.asset(
+                          'assets/branding/stream_box_mark.png',
+                          width: 48 * scale,
+                          height: 40 * scale,
+                          cacheWidth: 96,
+                          fit: BoxFit.contain,
+                          excludeFromSemantics: true,
+                          errorBuilder: (_, __, ___) => Icon(
+                            Icons.live_tv_rounded, color: TvDesignTokens.focus, size: 36 * scale),
+                        ),
+                      const SizedBox(height: 8),
+                      Text('Live TV',
+                        maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 34 * scale, fontWeight: FontWeight.w800)),
+                      const SizedBox(height: 6),
+                      Text('Wähle ein Land oder eine Sprache',
+                        maxLines: 2, overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: TvDesignTokens.secondaryText, fontSize: 15 * scale)),
+                    ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

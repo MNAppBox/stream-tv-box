@@ -61,18 +61,18 @@ class CatalogChannelTile extends StatelessWidget {
   final Color? routeColor;
   final double? progress;
 
-  Widget _logo(double scale, bool dense) => Container(
-    width: (tv ? (dense ? 48 : 58) : 66) * scale,
-    height: (dense ? 43 : 50) * scale,
+  Widget _logo(double scale, bool dense, bool wide) => Container(
+    width: (tv ? (wide ? 64 : 48) : 76) * scale,
+    height: (tv ? (dense ? 46 : 54) : 50) * scale,
     padding: EdgeInsets.all(dense ? 5 : 6),
     decoration: BoxDecoration(
       gradient: const LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
-        colors: [Color(0xFF2C414B), Color(0xFF1C2830)],
+        colors: [Color(0xFF263940), Color(0xFF17242B)],
       ),
-      borderRadius: BorderRadius.circular(8),
-      border: Border.all(color: const Color(0xFF384A53)),
+      borderRadius: BorderRadius.circular(10),
+      border: Border.all(color: const Color(0xFF3B515A)),
     ),
     child: logo,
   );
@@ -140,16 +140,34 @@ class CatalogChannelTile extends StatelessWidget {
       ],
       if (routeLabel != null) ...[
         SizedBox(height: dense ? 2 : 3),
-        Text(
-          routeLabel!,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            color: routeColor ?? TvDesignTokens.secondaryText,
-            fontSize: (dense ? 10.5 : 11) * scale,
-            fontWeight: FontWeight.w600,
-            height: 1.1,
-          ),
+        Row(
+          mainAxisAlignment: tv ? MainAxisAlignment.start : MainAxisAlignment.center,
+          children: [
+            if (tv) ...[
+              Container(
+                width: 5 * scale,
+                height: 5 * scale,
+                decoration: BoxDecoration(
+                  color: routeColor ?? TvDesignTokens.secondaryText,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              SizedBox(width: 4 * scale),
+            ],
+            Flexible(
+              child: Text(
+                routeLabel!,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: routeColor ?? TvDesignTokens.secondaryText,
+                  fontSize: (dense ? 10.5 : 11) * scale,
+                  fontWeight: FontWeight.w600,
+                  height: 1.1,
+                ),
+              ),
+            ),
+          ],
         ),
       ],
     ],
@@ -171,7 +189,7 @@ class CatalogChannelTile extends StatelessWidget {
             child: tv
                 ? Row(
                     children: [
-                      _logo(scale, dense),
+                      _logo(scale, dense, constraints.maxWidth >= 260 * scale),
                       SizedBox(width: dense ? 7 : 10),
                       Expanded(child: _information(scale, dense)),
                     ],
@@ -179,7 +197,7 @@ class CatalogChannelTile extends StatelessWidget {
                 : Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      _logo(scale, false),
+                      _logo(scale, false, false),
                       const SizedBox(height: 7),
                       _information(scale, false),
                     ],

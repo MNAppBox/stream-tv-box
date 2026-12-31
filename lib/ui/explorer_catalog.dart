@@ -72,7 +72,7 @@ class ExplorerHero extends StatelessWidget {
               gradient: LinearGradient(
                 begin: AlignmentDirectional.centerStart,
                 end: AlignmentDirectional.centerEnd,
-                colors: [Color(0xF0080B0E), Color(0xA0080B0E), Color(0x65080B0E)],
+                colors: [Color(0xF5080B0E), Color(0xBB080B0E), Color(0x76080B0E)],
               ),
             ),
           ),
@@ -80,6 +80,15 @@ class ExplorerHero extends StatelessWidget {
             padding: const EdgeInsetsDirectional.fromSTEB(12, 0, 4, 0),
             child: Row(
               children: [
+                Container(
+                  width: 3,
+                  height: 22 * s,
+                  decoration: BoxDecoration(
+                    color: TvDesignTokens.focus,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                SizedBox(width: 9 * s),
                 Expanded(
                   child: Text(
                     region.label,
@@ -97,7 +106,6 @@ class ExplorerHero extends StatelessWidget {
     );
   }
 }
-
 enum ExplorerCollection {
   favorites('Favoriten', Icons.star_rounded, Color(0xFFFFCB74)),
   recent('Zuletzt gesehen', Icons.history_rounded, Color(0xFF66F0DC));
@@ -107,7 +115,6 @@ enum ExplorerCollection {
   final IconData icon;
   final Color color;
 }
-
 class ExplorerCollectionData {
   const ExplorerCollectionData({required this.count, required this.content});
   final int count;
@@ -375,14 +382,14 @@ class _ExplorerCategoriesState extends State<ExplorerCategories> {
                       child: CatalogFocusCard(
                         key: ValueKey(_key(name)),
                         selected: active,
-                        radius: 9,
+                        radius: 11,
                         onTap: () => _select(name),
                         child: DecoratedBox(
                           decoration: BoxDecoration(
                             gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: [accent.withAlpha(active ? 42 : 24), accent.withAlpha(0)],
+                              begin: AlignmentDirectional.topStart,
+                              end: AlignmentDirectional.bottomEnd,
+                              colors: [accent.withAlpha(active ? 58 : 36), accent.withAlpha(0)],
                             ),
                           ),
                           child: Padding(
@@ -391,10 +398,14 @@ class _ExplorerCategoriesState extends State<ExplorerCategories> {
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
                                 if (!compact) ...[
-                                  Icon(name is ExplorerCollection ? name.icon :
-                                    ExplorerCategories.icon(name as String, widget.allCategory),
-                                      size: 18 * scale,
-                                      color: accent),
+                                  DecoratedBox(
+                                    decoration: BoxDecoration(color: accent.withAlpha(19),
+                                      borderRadius: BorderRadius.circular(5)),
+                                    child: Padding(padding: EdgeInsets.symmetric(horizontal: 6 * scale),
+                                      child: Icon(name is ExplorerCollection ? name.icon :
+                                        ExplorerCategories.icon(name as String, widget.allCategory),
+                                        size: 18 * scale, color: accent)),
+                                  ),
                                   const SizedBox(height: 2),
                                 ],
                                 Flexible(
@@ -403,7 +414,9 @@ class _ExplorerCategoriesState extends State<ExplorerCategories> {
                                     maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
                                     textAlign: TextAlign.center,
-                                    style: TextStyle(fontSize: 12.5 * scale, height: 1.0, fontWeight: FontWeight.w700),
+                                    style: TextStyle(fontSize: 12.5 * scale, height: 1.0,
+                                      fontWeight: FontWeight.w700,
+                                      color: active ? TvDesignTokens.focus : TvDesignTokens.text),
                                   ),
                                 ),
                                 if (showCount && count != null)
@@ -445,7 +458,13 @@ class _ExplorerCategoriesState extends State<ExplorerCategories> {
                     ),
                   ),
                 Expanded(child: (collection?.content ?? widget.content)(tv)),
-              ] else
+              ] else if (available - rowHeight >= 72 * factor)
+                const Expanded(child: Center(child: Text(
+                  'Wähle eine Kategorie, um Sender anzuzeigen.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: TvDesignTokens.secondaryText, fontSize: 14),
+                )))
+              else
                 const Spacer(),
             ],
           ),
