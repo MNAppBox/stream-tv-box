@@ -205,13 +205,15 @@ extension _AdaptiveEvents on _AdaptiveScreenState {
           Metric.totalMs: _attempt.elapsedMilliseconds,
         });
       } else {
+        final evidenceEpoch = _diagEvidenceEpoch;
         if (_vpn.ready.value && _vpn.vpnRequested &&
             !_vpn.diagnosticActive && !_vpn.trialActive &&
             _smart.current(_smartSelection) &&
             _diagTunnel == _vpn.tunnelId &&
-            _diagEvidenceEpoch == _vpn.evidenceRouteEpoch &&
+            evidenceEpoch != null &&
+            evidenceEpoch == _vpn.evidenceRouteEpoch &&
             _smartSelection.confirmRetainedVpn(
-              _channel.url, _diagTunnel, _diagEvidenceEpoch,
+              _channel.url, _diagTunnel, evidenceEpoch,
             )) {
           // Confirm app-level tunnel identity and actual running playback,
           // not the public IP of the media request.

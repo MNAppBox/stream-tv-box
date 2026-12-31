@@ -30,16 +30,18 @@ extension _AdaptiveWarmDirect on _AdaptiveScreenState {
       _haltBoundPlayback(id, 3);
       return;
     }
+    final evidenceEpoch = _diagEvidenceEpoch;
     final retained = !forceDirect && _canWarmDirect &&
         _smart.current(_smartSelection) &&
         _diagTunnel == _vpn.tunnelId &&
-        _diagEvidenceEpoch == _vpn.evidenceRouteEpoch &&
+        evidenceEpoch != null &&
+        evidenceEpoch == _vpn.evidenceRouteEpoch &&
         _smartSelection.retainVpnAfterWarmFailure(
           mode: _smart.mode.value, source: _primary.url,
           ready: _vpn.vpnRequested && _vpn.ready.value,
           enabled: PlaybackRoutePilot.enabled.value,
           diagnostic: _vpn.diagnosticActive || _vpn.trialActive,
-          tunnel: _diagTunnel, routeEpoch: _diagEvidenceEpoch,
+          tunnel: _diagTunnel, routeEpoch: evidenceEpoch,
         );
     if (!retained) _warmSession.block();
     _diag(Event.warmRoute, tag: Tag.direct, data: {
