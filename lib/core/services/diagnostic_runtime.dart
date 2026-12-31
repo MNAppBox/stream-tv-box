@@ -10,6 +10,7 @@ import 'active_vpn_diagnostics.dart';
 import 'diagnostic_history.dart';
 import 'diagnostic_log.dart';
 import 'vpn_evidence_runtime.dart';
+import 'ui_performance.dart';
 
 class DiagnosticRuntime with WidgetsBindingObserver {
   DiagnosticRuntime._();
@@ -212,6 +213,7 @@ class DiagnosticRuntime with WidgetsBindingObserver {
   Future<void> sample() async {
     if (_sampling) return;
     _sampling = true;
+    int? totalRamMiB;
     try {
       final map = await channel
           .invokeMapMethod<String, dynamic>('snapshot')
@@ -219,6 +221,7 @@ class DiagnosticRuntime with WidgetsBindingObserver {
       if (map == null) return;
       int? n(String k) =>
           map[k] is int && (map[k] as int) >= 0 ? map[k] as int : null;
+      totalRamMiB = n('ramTotalMiB');
       final tag = switch (map['transport']) {
         'wifi' => Tag.wifi,
         'cellular' => Tag.cellular,
@@ -248,6 +251,7 @@ class DiagnosticRuntime with WidgetsBindingObserver {
     } catch (_) {
     } finally {
       _sampling = false;
+      UiPerformance.instance.sample(totalRamMiB: totalRamMiB);
     }
   }
 
@@ -356,7 +360,9 @@ class DiagnosticRuntime with WidgetsBindingObserver {
         ? await ActiveVpnDiagnostics.readTrace()
         : null;
     if (_savedRevision != log.revision && !_writeFailed) await flushOnce();
-    final current = log.report();
+    final current = UiPerformance.appendToReport(
+      log.report(), UiPerformance.instance.report(),
+    );
     final persisted = _opened && !_writeFailed && _savedRevision == log.revision;
     final boundary = current.indexOf('\nZEITVERLAUF');
     final withTrace = trace == null

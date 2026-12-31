@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart';
 
 import '../core/models/channel.dart';
@@ -280,10 +281,10 @@ class _QuickChannelDrawerState extends State<QuickChannelDrawer> {
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: () => _confirm(index),
-          child: ValueListenableBuilder<int>(
-            valueListenable: _highlight,
-            // The costly content (logo, guide and text) remains the exact
-            // same widget while the D-pad changes only the highlight border.
+          child: DrawerHighlightSurface(
+            cursor: _highlight,
+            index: index,
+            active: active,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8),
               child: Row(
@@ -347,24 +348,79 @@ class _QuickChannelDrawerState extends State<QuickChannelDrawer> {
                 ],
               ),
             ),
-            builder: (_, highlighted, child) => DecoratedBox(
-              decoration: BoxDecoration(
-                color: highlighted == index
-                    ? const Color(0xFF203D40)
-                    : active ? const Color(0xFF172E31) : const Color(0xFF19232A),
-                border: Border.all(
-                  color: highlighted == index
-                      ? TvDesignTokens.focus
-                      : const Color(0xFF25343A),
-                  width: TvDesignTokens.focusWidth,
-                ),
-                borderRadius: BorderRadius.circular(9),
-              ),
-              child: child,
-            ),
           ),
         ),
       ),
     );
   }
+}
+
+
+/// Only the previously and newly highlighted row rebuild their decoration.
+/// Other visible rows receive a notification but do not call setState.
+class DrawerHighlightSurface extends StatefulWidget {
+  const DrawerHighlightSurface({
+    super.key,
+    required this.cursor,
+    required this.index,
+    required this.active,
+    required this.child,
+  });
+
+  final ValueListenable<int> cursor;
+  final int index;
+  final bool active;
+  final Widget child;
+
+  @override
+  State<DrawerHighlightSurface> createState() => _DrawerHighlightSurfaceState();
+}
+
+class _DrawerHighlightSurfaceState extends State<DrawerHighlightSurface> {
+  late bool _highlighted;
+
+  @override
+  void initState() {
+    super.initState();
+    _highlighted = widget.cursor.value == widget.index;
+    widget.cursor.addListener(_cursorChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant DrawerHighlightSurface oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.cursor, widget.cursor)) {
+      oldWidget.cursor.removeListener(_cursorChanged);
+      widget.cursor.addListener(_cursorChanged);
+    }
+    _highlighted = widget.cursor.value == widget.index;
+  }
+
+  void _cursorChanged() {
+    if (!mounted) return;
+    final next = widget.cursor.value == widget.index;
+    if (next != _highlighted) setState(() => _highlighted = next);
+  }
+
+  @override
+  void dispose() {
+    widget.cursor.removeListener(_cursorChanged);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    key: ValueKey('drawer-decoration:${widget.index}'),
+    decoration: BoxDecoration(
+      color: _highlighted
+          ? const Color(0xFF203D40)
+          : widget.active ? const Color(0xFF172E31) : const Color(0xFF19232A),
+      border: Border.all(
+        color: _highlighted ? TvDesignTokens.focus : const Color(0xFF25343A),
+        width: TvDesignTokens.focusWidth,
+      ),
+      borderRadius: BorderRadius.circular(9),
+    ),
+    child: widget.child,
+  );
 }

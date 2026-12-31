@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/models/channel.dart';
+import '../core/models/channel_region.dart';
 import 'tv_design_tokens.dart';
 
 /// Large landscape screens use the 10-foot layout; portrait/narrow screens
@@ -386,7 +387,7 @@ class CatalogBrowser extends StatelessWidget {
 
 /// Lazy grid with stable channel identity across playlist updates. An extra
 /// TV row allows directional focus to reach beyond the visible viewport.
-class CatalogGrid extends StatelessWidget {
+class CatalogGrid extends StatefulWidget {
   const CatalogGrid({
     super.key,
     required this.channels,
@@ -402,24 +403,68 @@ class CatalogGrid extends StatelessWidget {
   final String storageId;
 
   @override
-  Widget build(BuildContext context) {
-    final factor = CatalogLayout.textFactor(context);
-    final extent = (tv ? (premium ? 84.0 : 112.0) * CatalogLayout.tvScale(context) : 158.0) * factor;
+  State<CatalogGrid> createState() => _CatalogGridState();
+}
+
+class _CatalogGridState extends State<CatalogGrid> {
+  List<(ChannelRegion, String)> _identitySnapshot = const [];
+  List<ValueKey<String>> _keys = const [];
+  Map<Key, int> _indices = const {};
+
+  @override
+  void initState() {
+    super.initState();
+    _syncIdentity();
+  }
+
+  @override
+  void didUpdateWidget(covariant CatalogGrid oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncIdentity();
+  }
+
+  void _syncIdentity() {
+    final channels = widget.channels;
+    var same = channels.length == _identitySnapshot.length;
+    if (same) {
+      for (var i = 0; i < channels.length; i++) {
+        final old = _identitySnapshot[i];
+        final next = channels[i];
+        if (old.$1 != next.region || old.$2 != next.url) {
+          same = false;
+          break;
+        }
+      }
+    }
+    if (same) return;
     final occurrences = <String, int>{};
     final keys = <ValueKey<String>>[];
     final indices = <Key, int>{};
     for (var i = 0; i < channels.length; i++) {
       final c = channels[i];
-      // The playlist parser's ID contains its order, so use URL identity.
       final identity = '${c.region.code}|${c.url}';
       final ordinal = occurrences.update(identity, (n) => n + 1, ifAbsent: () => 0);
       final key = ValueKey('$identity|$ordinal');
       keys.add(key);
       indices[key] = i;
     }
+    // Retain identities, not old channel metadata; also handles in-place lists.
+    _identitySnapshot = [
+      for (final channel in channels) (channel.region, channel.url),
+    ];
+    _keys = keys;
+    _indices = indices;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final factor = CatalogLayout.textFactor(context);
+    final tv = widget.tv;
+    final premium = widget.premium;
+    final extent = (tv ? (premium ? 84.0 : 112.0) * CatalogLayout.tvScale(context) : 158.0) * factor;
     return LayoutBuilder(
       builder: (context, constraints) => GridView.builder(
-        key: PageStorageKey(storageId),
+        key: PageStorageKey(widget.storageId),
         primary: premium ? false : null,
         padding: EdgeInsets.symmetric(vertical: premium && tv ? 4 : 8),
         cacheExtent: tv ? extent + (premium ? 8 : 10) : 0,
@@ -430,11 +475,11 @@ class CatalogGrid extends StatelessWidget {
           crossAxisSpacing: premium && tv ? 8 : 10,
           mainAxisExtent: extent,
         ),
-        itemCount: channels.length,
-        findChildIndexCallback: (key) => indices[key],
+        itemCount: widget.channels.length,
+        findChildIndexCallback: (key) => _indices[key],
         itemBuilder: (context, index) => KeyedSubtree(
-          key: keys[index],
-          child: itemBuilder(context, index),
+          key: _keys[index],
+          child: widget.itemBuilder(context, index),
         ),
       ),
     );

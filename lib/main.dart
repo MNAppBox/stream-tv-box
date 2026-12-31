@@ -4,9 +4,11 @@ import 'package:media_kit/media_kit.dart';
 import 'ui/country_screen.dart';
 import 'ui/tv_design_tokens.dart';
 import 'core/services/diagnostic_runtime.dart';
+import 'core/services/ui_performance.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  UiPerformance.instance.start();
   DiagnosticRuntime.instance.start();
   MediaKit.ensureInitialized();
   runApp(const StreamBoxTvApp());
