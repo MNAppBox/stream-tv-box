@@ -11,6 +11,7 @@ import 'diagnostic_history.dart';
 import 'diagnostic_log.dart';
 import 'vpn_evidence_runtime.dart';
 import 'ui_performance.dart';
+import 'memory_lifecycle.dart';
 
 class DiagnosticRuntime with WidgetsBindingObserver {
   DiagnosticRuntime._();
@@ -47,6 +48,16 @@ class DiagnosticRuntime with WidgetsBindingObserver {
     } catch (_) {
       // Evidence collection is optional; the original journal still runs.
     }
+    // Retain the original VPN evidence collector and isolate both observers.
+    final previousEvidence = log.onEvidence;
+    log.onEvidence = (sequence, elapsed, event, tag, fault, values) {
+      try {
+        previousEvidence?.call(sequence, elapsed, event, tag, fault, values);
+      } catch (_) {}
+      try {
+        MemoryLifecycle.instance.observe(elapsed, event, values);
+      } catch (_) {}
+    };
     log.onRecorded = _recorded;
     log.add(Event.appStart);
     final handler = FlutterError.onError;
@@ -213,7 +224,9 @@ class DiagnosticRuntime with WidgetsBindingObserver {
   Future<void> sample() async {
     if (_sampling) return;
     _sampling = true;
-    int? totalRamMiB;
+    int? totalRamMiB, javaHeapBytes, nativeHeapBytes;
+    final memory = MemoryLifecycle.instance;
+    final memoryGeneration = memory.generation;
     try {
       final map = await channel
           .invokeMapMethod<String, dynamic>('snapshot')
@@ -222,6 +235,8 @@ class DiagnosticRuntime with WidgetsBindingObserver {
       int? n(String k) =>
           map[k] is int && (map[k] as int) >= 0 ? map[k] as int : null;
       totalRamMiB = n('ramTotalMiB');
+      javaHeapBytes = n('javaHeapUsedBytes');
+      nativeHeapBytes = n('nativeHeapAllocatedBytes');
       final tag = switch (map['transport']) {
         'wifi' => Tag.wifi,
         'cellular' => Tag.cellular,
@@ -251,7 +266,18 @@ class DiagnosticRuntime with WidgetsBindingObserver {
     } catch (_) {
     } finally {
       _sampling = false;
-      UiPerformance.instance.sample(totalRamMiB: totalRamMiB);
+      try {
+        final rss = UiPerformance.instance.sample(totalRamMiB: totalRamMiB);
+        memory.periodic(
+          atMs: log.now,
+          requestGeneration: memoryGeneration,
+          rssBytes: rss,
+          javaHeapBytes: javaHeapBytes,
+          nativeHeapBytes: nativeHeapBytes,
+        );
+      } catch (_) {
+        // Optional memory telemetry must not affect original diagnostics.
+      }
     }
   }
 
@@ -361,7 +387,8 @@ class DiagnosticRuntime with WidgetsBindingObserver {
         : null;
     if (_savedRevision != log.revision && !_writeFailed) await flushOnce();
     final current = UiPerformance.appendToReport(
-      log.report(), UiPerformance.instance.report(),
+      log.report(),
+      '${UiPerformance.instance.report()}\n\n${MemoryLifecycle.instance.report()}',
     );
     final persisted = _opened && !_writeFailed && _savedRevision == log.revision;
     final boundary = current.indexOf('\nZEITVERLAUF');

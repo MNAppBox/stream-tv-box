@@ -338,6 +338,15 @@ class MainActivity : FlutterActivity() {
         }
         val memory = ActivityManager.MemoryInfo()
         (getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(memory)
+        // Cheap allocator counters only; no PSS/smaps scan or forced GC.
+        // On unsupported devices the original snapshot is still returned.
+        val heap = runCatching {
+            val runtime = Runtime.getRuntime()
+            mapOf<String, Any>(
+                "javaHeapUsedBytes" to (runtime.totalMemory() - runtime.freeMemory()).coerceAtLeast(0L),
+                "nativeHeapAllocatedBytes" to android.os.Debug.getNativeHeapAllocatedSize().coerceAtLeast(0L)
+            )
+        }.getOrDefault(emptyMap<String, Any>())
         return mapOf(
             "transport" to transport,
             "validated" to (if (caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true) 1 else 0),
@@ -347,7 +356,7 @@ class MainActivity : FlutterActivity() {
             "build" to versionCode(),
             "ramTotalMiB" to memory.totalMem / 1048576L,
             "ramAvailableMiB" to memory.availMem / 1048576L
-        ) + if (sameNetwork && link != null) {
+        ) + heap + if (sameNetwork && link != null) {
             buildMap<String, Any> {
                 if (Build.VERSION.SDK_INT >= 29 && link.mtu > 0) put("linkMtu", link.mtu)
                 put("dnsServerCount", link.dnsServers.size)

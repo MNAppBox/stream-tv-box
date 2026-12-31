@@ -114,21 +114,23 @@ class UiPerformance with WidgetsBindingObserver {
   }
 
   /// Called from the original 10-second diagnostics sampling path.
-  void sample({int? totalRamMiB}) {
-    if (!_started) return;
+  int? sample({int? totalRamMiB}) {
+    if (!_started) return null;
     if (!_ramKnown && totalRamMiB != null && totalRamMiB > 0) {
       _ramKnown = true;
       _applyBudget(UiImageBudget.forRam(totalRamMiB));
     }
     try {
       final rss = ProcessInfo.currentRss;
-      if (rss <= 0) return;
+      if (rss <= 0) return null;
       _samples++;
       _rssFirst ??= rss;
       _rssLatest = rss;
       _rssPeak = math.max(_rssPeak ?? 0, rss);
+      return rss;
     } catch (_) {
       // RSS is optional on unsupported platforms.
+      return null;
     }
   }
 
