@@ -79,8 +79,8 @@ extension _HomeView on _HomeScreenState {
     }
     final favorites = _inline ? eligible.where((c) =>
         Library.isFavorite(c.url, region: c.region)).toList() : const <Channel>[];
-    final recent = _inline ? eligible.where((c) => c.url == Library.last)
-        .take(1).toList() : const <Channel>[];
+    final recent = _inline ? recentCatalogChannels(eligible, ChannelRegion.germany)
+        : const <Channel>[];
     final lastIndex = shown.indexWhere((c) => c.url == Library.last);
     final actions = <Widget>[
       if (_inline && !_loading && lastIndex >= 0)
@@ -211,10 +211,18 @@ extension _HomeView on _HomeScreenState {
                 collections: {
                   ExplorerCollection.favorites: ExplorerCollectionData(
                     count: favorites.length,
-                    content: (tv) => _loading
-                        ? const Center(child: CircularProgressIndicator())
-                        : _grid(favorites, tv, collection: 'favorites',
-                            emptyMessage: 'Keine passenden Favoriten'),
+                    content: (tv) => FavoriteCollectionPanel(
+                      channels: eligible,
+                      tv: tv,
+                      storageId: 'de-favorite-editor:$_query:$_directOnly',
+                      view: _loading && favorites.isEmpty
+                          ? const Center(child: CircularProgressIndicator())
+                          : _grid(favorites, tv, collection: 'favorites',
+                              emptyMessage: 'Keine passenden Favoriten'),
+                      onToggle: (channel) => _redraw(() {
+                        Library.toggle(channel.url, region: channel.region);
+                      }),
+                    ),
                   ),
                   ExplorerCollection.recent: ExplorerCollectionData(
                     count: recent.length,
@@ -222,6 +230,16 @@ extension _HomeView on _HomeScreenState {
                         ? const Center(child: CircularProgressIndicator())
                         : _grid(recent, tv, collection: 'recent', playbackList: eligible,
                             emptyMessage: 'Kein passender zuletzt gesehener Sender'),
+                  ),
+                  ExplorerCollection.guide: ExplorerCollectionData(
+                    count: eligible.length,
+                    content: (tv) => _loading && eligible.isEmpty
+                        ? const Center(child: CircularProgressIndicator())
+                        : ExplorerProgrammeGuide(
+                            channels: eligible,
+                            storageId: 'de-programme-guide:$_query:$_directOnly',
+                            onSelect: (index) => _select(eligible, index),
+                          ),
                   ),
                 },
                 selected: _category,

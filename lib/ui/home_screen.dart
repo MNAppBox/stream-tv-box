@@ -10,6 +10,7 @@ import '../core/services/direct_access.dart';
 import '../core/models/channel.dart';
 import '../core/models/channel_region.dart';
 import 'explorer_catalog.dart';
+import 'explorer_collections.dart';
 import '../core/services/playlist_service.dart';
 import '../core/services/supplemental_catalog.dart';
 import '../core/services/vpn_service.dart';
@@ -625,4 +626,3 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) => _buildView(context);
 }
-

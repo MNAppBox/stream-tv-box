@@ -83,6 +83,22 @@ class EpgService {
       ? _guide[epgKey(c.tvgId ?? '')] ?? _guide[epgKey(c.name)] ?? const []
       : const [];
 
+  /// Read-only, bounded view of the already loaded 24-hour guide.
+  /// No network work, no guide mutation, and no fabricated programme slots.
+  List<Programme> programmesFor(Channel c, {required DateTime at, int limit = 3}) {
+    return upcomingProgrammes(_list(c), at: at, limit: limit);
+  }
+
+  /// The parser already sorts each channel's schedule by start time.
+  static List<Programme> upcomingProgrammes(Iterable<Programme> programmes, {
+    required DateTime at, int limit = 3,
+  }) {
+    final count = limit.clamp(0, 6).toInt();
+    return List<Programme>.unmodifiable(programmes
+        .where((p) => p.stop.isAfter(at) && p.stop.isAfter(p.start))
+        .take(count));
+  }
+
   Programme? now(Channel c) {
     final t = DateTime.now();
     for (final p in _list(c)) {

@@ -15,6 +15,7 @@ import '../core/services/library.dart';
 import 'catalog_ui.dart';
 import 'catalog_channel_tile.dart';
 import 'explorer_catalog.dart';
+import 'explorer_collections.dart';
 
 /// Poland and Arabic TV use the same adaptive player, but no automatic
 /// German VPN, standby, German EPG or supplemental catalog.
@@ -250,8 +251,8 @@ class _RegionalHomeScreenState extends State<RegionalHomeScreen>
     final last = Library.lastFor(widget.region);
     final favorites = widget.inline ? eligible.where((channel) =>
         Library.isFavorite(channel.url, region: widget.region)).toList() : const <Channel>[];
-    final recent = widget.inline ? eligible.where((channel) => channel.url == last)
-        .take(1).toList() : const <Channel>[];
+    final recent = widget.inline ? recentCatalogChannels(eligible, widget.region)
+        : const <Channel>[];
     final counts = <String, int>{'': _channels.length};
     if (widget.inline) {
       for (final channel in _channels) {
@@ -338,8 +339,16 @@ class _RegionalHomeScreenState extends State<RegionalHomeScreen>
             collections: {
               ExplorerCollection.favorites: ExplorerCollectionData(
                 count: favorites.length,
-                content: (tv) => grid(tv, items: favorites, collection: 'favorites',
-                    emptyMessage: 'Keine passenden Favoriten'),
+                content: (tv) => FavoriteCollectionPanel(
+                  channels: eligible,
+                  tv: tv,
+                  storageId: '${widget.region.code}-favorite-editor:$_query',
+                  view: grid(tv, items: favorites, collection: 'favorites',
+                      emptyMessage: 'Keine passenden Favoriten'),
+                  onToggle: (channel) => setState(() {
+                    Library.toggle(channel.url, region: channel.region);
+                  }),
+                ),
               ),
               ExplorerCollection.recent: ExplorerCollectionData(
                 count: recent.length,
@@ -385,4 +394,3 @@ class _RegionalHomeScreenState extends State<RegionalHomeScreen>
     );
   }
 }
-

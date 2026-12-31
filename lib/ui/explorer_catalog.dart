@@ -108,7 +108,8 @@ class ExplorerHero extends StatelessWidget {
 }
 enum ExplorerCollection {
   favorites('Favoriten', Icons.star_rounded, Color(0xFFFFCB74)),
-  recent('Zuletzt gesehen', Icons.history_rounded, Color(0xFF66F0DC));
+  recent('Zuletzt gesehen', Icons.history_rounded, Color(0xFF66F0DC)),
+  guide('Programm', Icons.calendar_today, Color(0xFF8AC9F7));
 
   const ExplorerCollection(this.label, this.icon, this.color);
   final String label;
