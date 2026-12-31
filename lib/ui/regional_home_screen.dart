@@ -6,6 +6,7 @@ import '../core/models/channel.dart';
 import '../core/models/channel_region.dart';
 import '../core/services/diagnostic_log.dart';
 import '../core/services/playlist_service.dart';
+import '../core/services/catalog_expansion.dart';
 import '../core/services/smart_vpn.dart';
 import '../core/services/vpn_service.dart';
 import 'adaptive_screen.dart';
@@ -159,11 +160,7 @@ class _RegionalHomeScreenState extends State<RegionalHomeScreen>
     }
   }
 
-  List<String> _groups(Channel c) => c.group
-      .split(';')
-      .map((g) => g.trim())
-      .where((g) => g.isNotEmpty)
-      .toList();
+  List<String> _groups(Channel c) => CatalogExpansion.groups(c);
 
   Future<void> _select(List<Channel> shown, int index) async {
     if (!_ready || !_current || _playing) return;
@@ -175,7 +172,9 @@ class _RegionalHomeScreenState extends State<RegionalHomeScreen>
       builder: (_) => AdaptiveScreen(
         channels: List<Channel>.unmodifiable(shown),
         index: index,
-        sourceCatalog: List<Channel>.unmodifiable(_channels),
+        sourceCatalog: List<Channel>.unmodifiable(
+          CatalogExpansion.recoveryCatalog(_channels),
+        ),
         diagnosticSelection: selection,
       ),
     );
@@ -386,3 +385,4 @@ class _RegionalHomeScreenState extends State<RegionalHomeScreen>
     );
   }
 }
+

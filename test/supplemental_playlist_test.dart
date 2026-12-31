@@ -3,6 +3,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:stream_box_tv/core/services/playlist_service.dart';
+import 'package:stream_box_tv/core/services/catalog_expansion.dart';
+import 'package:stream_box_tv/core/models/channel_region.dart';
 import 'package:stream_box_tv/core/services/supplemental_catalog.dart';
 import 'package:stream_box_tv/core/services/supplemental_playlist.dart';
 
@@ -46,15 +48,17 @@ void main() {
         client: MockClient((r) async => http.Response(primary, 200)),
       );
       addTearDown(service.close);
-      expect((await service.loadHomePlaylist()).length, 1);
+      final expansionCount = CatalogExpansion.candidates(ChannelRegion.germany).length;
+      expect((await service.loadHomePlaylist()).length, 1 + expansionCount);
       expect(requests, 0);
       final items = await service.loadHomePlaylist(
         refresh: true,
         supplementOnline: true,
       );
-      expect(items.map((c) => c.name), ['Main', 'Motorvision']);
+      expect(items.take(2).map((c) => c.name), ['Main', 'Motorvision']);
+      expect(items.length, 2 + expansionCount);
       expect(requests, 2);
-      expect((await service.loadHomePlaylist()).length, 2);
+      expect((await service.loadHomePlaylist()).length, 2 + expansionCount);
       expect(requests, 2);
     },
   );
@@ -172,3 +176,4 @@ void main() {
     await expectLater(svc.refresh(), throwsStateError);
   });
 }
+

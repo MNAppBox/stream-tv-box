@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import '../models/channel.dart';
 import '../models/channel_region.dart';
 import 'regional_playlist.dart';
+import 'catalog_expansion.dart';
 import 'diagnostic_log.dart';
 import 'playlist_cache.dart';
 import 'supplemental_catalog.dart';
@@ -29,7 +30,10 @@ class PlaylistService {
 
   Future<List<Channel>> loadAssetPlaylist(String assetPath) async {
     final content = await rootBundle.loadString(assetPath);
-    return parseM3u8(content);
+    final items = parseM3u8(content);
+    return assetPath == 'assets/playlists/germany.m3u8' && region.germanVpn
+        ? CatalogExpansion.merge(items, region)
+        : items;
   }
 
   String get _cacheKey => region.cacheKey;
@@ -61,17 +65,25 @@ class PlaylistService {
         DateTime.now().millisecondsSinceEpoch,
         preview: true,
       );
-      if (cached == null) return null;
+      if (cached == null) return _expansionPreview();
       final primary = parseM3u8(cached.body);
-      if (primary.isEmpty) return null;
-      if (!region.germanVpn) return (items: primary, stale: cached.stale);
+      if (primary.isEmpty) return _expansionPreview();
+      if (!region.germanVpn) {
+        return (items: CatalogExpansion.merge(primary, region), stale: cached.stale);
+      }
       final extra = await SupplementalPlaylist.cached();
       final items = SupplementalCatalog.merge(primary, extra);
-      return (items: items, stale: cached.stale);
+      return (items: CatalogExpansion.merge(items, region), stale: cached.stale);
     } catch (_) {
-      return null;
+      return _expansionPreview();
     }
   }
+
+  // Keep the German bundled-preview scheduling unchanged. Regional screens
+  // can show the packaged candidates while their primary catalog is loading.
+  ({List<Channel> items, bool stale})? _expansionPreview() => region.germanVpn
+      ? null
+      : (items: CatalogExpansion.candidates(region), stale: true);
 
   List<Channel> _cached(SharedPreferences prefs) {
     final cached = PlaylistCache.read(
@@ -149,7 +161,7 @@ class PlaylistService {
     final id = _request + 1;
     final primary = await loadRemotePlaylist(region.playlistUrl, refresh: refresh);
     if (id != _request) throw StateError('Abgebrochen');
-    if (!region.germanVpn) return primary;
+    if (!region.germanVpn) return CatalogExpansion.merge(primary, region);
     final extra = supplementOnline
         ? await _supplemental.refresh()
         : await SupplementalPlaylist.cached();
@@ -165,7 +177,7 @@ class PlaylistService {
         },
       );
     }
-    return items;
+    return CatalogExpansion.merge(items, region);
   }
 
   /// In-play recovery must use fresh data, never stale fallback entries.
@@ -231,3 +243,4 @@ class PlaylistService {
     return match?.group(1);
   }
 }
+

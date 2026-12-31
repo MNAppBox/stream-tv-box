@@ -4,6 +4,7 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:stream_box_tv/core/models/channel_region.dart';
 import 'package:stream_box_tv/core/services/library.dart';
+import 'package:stream_box_tv/core/services/catalog_expansion.dart';
 import 'package:stream_box_tv/core/services/playlist_service.dart';
 import 'package:stream_box_tv/core/services/supplemental_playlist.dart';
 
@@ -42,21 +43,22 @@ void main() {
     }
 
     final polish = service(pl), arabic = service(ar);
-    expect(await polish.localPreview(), isNull);
-    expect(await arabic.localPreview(), isNull);
+    expect((await polish.localPreview())?.items.length, CatalogExpansion.candidates(pl).length);
+    expect((await arabic.localPreview())?.items.length, CatalogExpansion.candidates(ar).length);
+    expect(urls, isEmpty);
     expect(
-      (await polish.loadHomePlaylist(supplementOnline: true)).single.region,
-      pl,
+      (await polish.loadHomePlaylist(supplementOnline: true)).map((c) => c.region),
+      everyElement(pl),
     );
     expect(
-      (await arabic.loadHomePlaylist(supplementOnline: true)).single.region,
-      ar,
+      (await arabic.loadHomePlaylist(supplementOnline: true)).map((c) => c.region),
+      everyElement(ar),
     );
     expect(urls, [pl.playlistUrl, ar.playlistUrl]);
     expect(supplements, 0);
-    expect((await polish.localPreview())?.items.single.name, 'pl');
-    expect((await arabic.localPreview())?.items.single.name, 'ar');
-    expect((await service(de).localPreview())?.items.single.name, 'Deutsch');
+    expect((await polish.localPreview())?.items.first.name, 'pl');
+    expect((await arabic.localPreview())?.items.first.name, 'ar');
+    expect((await service(de).localPreview())?.items.first.name, 'Deutsch');
     await expectLater(
       polish.loadRemotePlaylist(de.playlistUrl),
       throwsFormatException,
@@ -84,7 +86,7 @@ void main() {
         service.loadHomePlaylist(refresh: true),
         throwsFormatException,
       );
-      expect((await service.localPreview())?.items.single.name, 'Cached');
+      expect((await service.localPreview())?.items.first.name, 'Cached');
     },
   );
 
@@ -118,3 +120,4 @@ void main() {
     },
   );
 }
+
