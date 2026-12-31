@@ -24,7 +24,7 @@ class ExplorerLayout extends StatelessWidget {
   Widget _region(ChannelRegion region, bool tv, double scale) => Padding(
     padding: const EdgeInsets.only(bottom: 8),
     child: SizedBox(
-      height: (tv ? 68.0 : 60.0) * scale,
+      height: (tv ? 62.0 : 60.0) * scale,
       child: CatalogFocusCard(
         key: ValueKey('explorer-region:${region.code}'),
         focusNode: focusNodes[region],
@@ -44,14 +44,14 @@ class ExplorerLayout extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 8),
               child: Row(
                 children: [
-                  SizedBox(width: 30 * scale, height: 23 * scale,
+                  SizedBox(width: 27 * scale, height: 22 * scale,
                     child: _RegionMark(region)),
                   const SizedBox(width: 8),
                   Expanded(child: Text(
                     region.label,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 15 * scale, fontWeight: FontWeight.w700),
+                    style: TextStyle(fontSize: 14.5 * scale, fontWeight: FontWeight.w700),
                   )),
                   Icon(active == region ? Icons.expand_less : Icons.expand_more,
                       size: 17, color: TvDesignTokens.focus),
@@ -76,7 +76,7 @@ class ExplorerLayout extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               SizedBox(
-                width: (constraints.maxWidth * .23).clamp(184.0, 300.0 * scale).toDouble(),
+                width: (constraints.maxWidth * .20).clamp(166.0, 240.0 * scale).toDouble(),
                 child: ListView(
                   primary: false,
                   children: [

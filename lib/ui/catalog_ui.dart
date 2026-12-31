@@ -81,9 +81,9 @@ class _CatalogFocusCardState extends State<CatalogFocusCard> {
       },
       child: Material(
         color: active
-            ? const Color(0xFF22383D)
+            ? const Color(0xFF183338)
             : widget.selected
-            ? const Color(0xFF192E32)
+            ? const Color(0xFF142C30)
             : TvDesignTokens.surface,
         shape: RoundedRectangleBorder(
           borderRadius: radius,
@@ -92,7 +92,7 @@ class _CatalogFocusCardState extends State<CatalogFocusCard> {
                 ? TvDesignTokens.focus
                 : widget.selected
                 ? const Color(0xFF387D75)
-                : const Color(0xFF28333A),
+                : const Color(0xFF202C34),
             width: TvDesignTokens.focusWidth,
           ),
         ),
@@ -404,7 +404,7 @@ class CatalogGrid extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final factor = CatalogLayout.textFactor(context);
-    final extent = (tv ? 112.0 * CatalogLayout.tvScale(context) : 158.0) * factor;
+    final extent = (tv ? (premium ? 84.0 : 112.0) * CatalogLayout.tvScale(context) : 158.0) * factor;
     final occurrences = <String, int>{};
     final keys = <ValueKey<String>>[];
     final indices = <Key, int>{};
@@ -421,13 +421,13 @@ class CatalogGrid extends StatelessWidget {
       builder: (context, constraints) => GridView.builder(
         key: PageStorageKey(storageId),
         primary: premium ? false : null,
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        cacheExtent: tv ? extent + 10 : 0,
+        padding: EdgeInsets.symmetric(vertical: premium && tv ? 4 : 8),
+        cacheExtent: tv ? extent + (premium ? 8 : 10) : 0,
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: premium && tv && constraints.maxWidth >= 840 * CatalogLayout.tvScale(context)
+          crossAxisCount: premium && tv && constraints.maxWidth >= 630 * CatalogLayout.tvScale(context)
               ? 3 : constraints.maxWidth >= 300 ? 2 : 1,
-          mainAxisSpacing: 10,
-          crossAxisSpacing: 10,
+          mainAxisSpacing: premium && tv ? 8 : 10,
+          crossAxisSpacing: premium && tv ? 8 : 10,
           mainAxisExtent: extent,
         ),
         itemCount: channels.length,

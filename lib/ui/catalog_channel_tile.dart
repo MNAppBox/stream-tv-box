@@ -61,18 +61,18 @@ class CatalogChannelTile extends StatelessWidget {
   final Color? routeColor;
   final double? progress;
 
-  Widget _logo(double scale) => Container(
-    width: (tv ? 54 : 62) * scale,
-    height: 50 * scale,
-    padding: const EdgeInsets.all(6),
+  Widget _logo(double scale, bool dense) => Container(
+    width: (tv ? (dense ? 43 : 54) : 62) * scale,
+    height: (dense ? 43 : 50) * scale,
+    padding: EdgeInsets.all(dense ? 5 : 6),
     decoration: BoxDecoration(
-      color: const Color(0xFF27343C),
+      color: const Color(0xFF202F39),
       borderRadius: BorderRadius.circular(9),
     ),
     child: logo,
   );
 
-  Widget _name(double scale) => Row(
+  Widget _name(double scale, bool dense) => Row(
     mainAxisSize: MainAxisSize.max,
     children: [
       if (favorite) ...[
@@ -91,8 +91,8 @@ class CatalogChannelTile extends StatelessWidget {
           textAlign: tv ? TextAlign.start : TextAlign.center,
           style: TextStyle(
             color: TvDesignTokens.text,
-            fontSize: (tv ? 17 : 15) * scale,
-            height: 1.12,
+            fontSize: (tv ? (dense ? 15 : 17) : 15) * scale,
+            height: dense ? 1.08 : 1.12,
             fontWeight: FontWeight.w700,
           ),
         ),
@@ -100,40 +100,40 @@ class CatalogChannelTile extends StatelessWidget {
     ],
   );
 
-  Widget _information(double scale) => Column(
+  Widget _information(double scale, bool dense) => Column(
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: tv ? CrossAxisAlignment.start : CrossAxisAlignment.center,
     children: [
-      _name(scale),
+      _name(scale, dense),
       if (programme != null) ...[
-        const SizedBox(height: 3),
+        SizedBox(height: dense ? 2 : 3),
         Text(
           programme!,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
             color: TvDesignTokens.secondaryText,
-            fontSize: 12 * scale,
+            fontSize: (dense ? 11 : 12) * scale,
             height: 1.1,
           ),
         ),
         if (progress != null && progress!.isFinite) ...[
-          const SizedBox(height: 4),
+          SizedBox(height: dense ? 2 : 4),
           LinearProgressIndicator(
-            minHeight: 3,
+            minHeight: dense ? 2 : 3,
             value: progress!.clamp(0.0, 1.0).toDouble(),
           ),
         ],
       ],
       if (routeLabel != null) ...[
-        const SizedBox(height: 3),
+        SizedBox(height: dense ? 2 : 3),
         Text(
           routeLabel!,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
             color: routeColor ?? TvDesignTokens.secondaryText,
-            fontSize: 11 * scale,
+            fontSize: (dense ? 10.5 : 11) * scale,
             height: 1.1,
           ),
         ),
@@ -144,29 +144,35 @@ class CatalogChannelTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scale = tv ? CatalogLayout.tvScale(context) : 1.0;
-    return CatalogFocusCard(
-      onTap: onTap,
-      autofocus: autofocus,
-      onFocusChange: onFocusChange,
-      child: Padding(
-        padding: const EdgeInsets.all(9),
-        child: tv
-            ? Row(
-                children: [
-                  _logo(scale),
-                  const SizedBox(width: 10),
-                  Expanded(child: _information(scale)),
-                ],
-              )
-            : Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  _logo(scale),
-                  const SizedBox(height: 7),
-                  _information(scale),
-                ],
-              ),
-      ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final dense = tv && constraints.maxHeight.isFinite &&
+            constraints.maxHeight < 105 * scale * CatalogLayout.textFactor(context);
+        return CatalogFocusCard(
+          onTap: onTap,
+          autofocus: autofocus,
+          onFocusChange: onFocusChange,
+          child: Padding(
+            padding: EdgeInsets.all(dense ? 6 : 9),
+            child: tv
+                ? Row(
+                    children: [
+                      _logo(scale, dense),
+                      SizedBox(width: dense ? 7 : 10),
+                      Expanded(child: _information(scale, dense)),
+                    ],
+                  )
+                : Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      _logo(scale, false),
+                      const SizedBox(height: 7),
+                      _information(scale, false),
+                    ],
+                  ),
+          ),
+        );
+      },
     );
   }
 }
