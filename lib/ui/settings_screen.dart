@@ -7,6 +7,7 @@ import '../core/services/smart_vpn.dart';
 import '../core/services/playback_route_pilot.dart';
 import 'vpn_switch.dart';
 import 'diagnostic_export_screen.dart';
+import 'diagnostic_report_preview.dart';
 import 'vpn_diagnostics_screen.dart';
 import 'catalog_ui.dart';
 import 'premium_settings_widgets.dart';
@@ -171,12 +172,19 @@ class _ErrorReportScreenState extends State<ErrorReportScreen> {
 
   Future<void> _refresh() async {
     setState(() => _loading = true);
-    final report = await _runtime.report(includePrevious: _previous);
-    if (mounted)
+    try {
+      final report = await _runtime.report(includePrevious: _previous);
+      if (!mounted) return;
       setState(() {
         _report = report;
         _loading = false;
       });
+    } catch (_) {
+      if (!mounted) return;
+      // Preserve the last successful report instead of disabling all actions.
+      setState(() => _loading = false);
+      _message('Bericht konnte nicht aktualisiert werden.');
+    }
   }
 
   void _message(String msg) {
@@ -267,17 +275,7 @@ class _ErrorReportScreenState extends State<ErrorReportScreen> {
             const Divider(),
             if (_loading) const LinearProgressIndicator(),
             Expanded(
-              child: Scrollbar(
-                child: SingleChildScrollView(
-                  child: SelectableText(
-                    _report,
-                    style: const TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 13,
-                    ),
-                  ),
-                ),
-              ),
+              child: DiagnosticReportPreview(report: _report),
             ),
           ],
         ),
