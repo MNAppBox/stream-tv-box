@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/models/channel.dart';
+import '../core/services/epg_service.dart';
 import 'tv_design_tokens.dart';
+import 'player_visuals.dart';
 
 /// In-player overlay. Only confirmation invokes onSelected.
 class QuickChannelDrawer extends StatefulWidget {
@@ -36,7 +38,9 @@ class QuickChannelDrawer extends StatefulWidget {
 class _QuickChannelDrawerState extends State<QuickChannelDrawer> {
   final _focus = FocusNode(debugLabel: 'QuickChannelDrawer');
   late final ScrollController _scroll;
-  late int _highlight;
+  late final ValueNotifier<int> _highlight;
+  double _rowExtent = TvDesignTokens.rowHeight;
+  double _scale = 1;
   bool _closed = false;
 
   int _validIndex(int index) => widget.channels.isEmpty
@@ -46,9 +50,9 @@ class _QuickChannelDrawerState extends State<QuickChannelDrawer> {
   @override
   void initState() {
     super.initState();
-    _highlight = _validIndex(widget.currentIndex);
+    _highlight = ValueNotifier(_validIndex(widget.currentIndex));
     _scroll = ScrollController(
-      initialScrollOffset: _highlight * TvDesignTokens.rowHeight,
+      initialScrollOffset: _highlight.value * TvDesignTokens.rowHeight,
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _closed) return;
@@ -58,10 +62,26 @@ class _QuickChannelDrawerState extends State<QuickChannelDrawer> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final width = MediaQuery.sizeOf(context).width;
+    _scale = (width / 960).clamp(1.0, 1.35).toDouble();
+    final textFactor = (MediaQuery.textScalerOf(context).scale(16) / 16)
+        .clamp(1.0, 3.0).toDouble();
+    final nextExtent = TvDesignTokens.rowHeight * _scale * textFactor;
+    if (_rowExtent != nextExtent) {
+      _rowExtent = nextExtent;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_closed) _showHighlighted();
+      });
+    }
+  }
+
+  @override
   void didUpdateWidget(covariant QuickChannelDrawer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (_highlight != _validIndex(_highlight)) {
-      _highlight = _validIndex(_highlight);
+    if (_highlight.value != _validIndex(_highlight.value)) {
+      _highlight.value = _validIndex(_highlight.value);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && !_closed) _showHighlighted();
       });
@@ -70,9 +90,9 @@ class _QuickChannelDrawerState extends State<QuickChannelDrawer> {
 
   void _move(int delta) {
     if (_closed || widget.channels.isEmpty) return;
-    final next = _validIndex(_highlight + delta);
-    if (next == _highlight) return;
-    setState(() => _highlight = next);
+    final next = _validIndex(_highlight.value + delta);
+    if (next == _highlight.value) return;
+    _highlight.value = next;
     _showHighlighted();
   }
 
@@ -82,8 +102,8 @@ class _QuickChannelDrawerState extends State<QuickChannelDrawer> {
     if (!position.hasContentDimensions || position.viewportDimension <= 0) {
       return;
     }
-    final top = _highlight * TvDesignTokens.rowHeight;
-    final bottom = top + TvDesignTokens.rowHeight;
+    final top = _highlight.value * _rowExtent;
+    final bottom = top + _rowExtent;
     var target = position.pixels;
     if (top < target) {
       target = top;
@@ -122,7 +142,7 @@ class _QuickChannelDrawerState extends State<QuickChannelDrawer> {
     } else if (key == LogicalKeyboardKey.select ||
         key == LogicalKeyboardKey.enter ||
         key == LogicalKeyboardKey.space) {
-      if (event is KeyDownEvent) _confirm(_highlight);
+      if (event is KeyDownEvent) _confirm(_highlight.value);
     } else if (key == QuickChannelDrawer.endKey(Directionality.of(context)) ||
         key == LogicalKeyboardKey.escape) {
       if (event is KeyDownEvent) _close();
@@ -139,11 +159,18 @@ class _QuickChannelDrawerState extends State<QuickChannelDrawer> {
     _closed = true;
     _focus.dispose();
     _scroll.dispose();
+    _highlight.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => Stack(
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final maxWidth = constraints.maxWidth;
+      final width = (maxWidth >= 600
+          ? (maxWidth * .36).clamp(300.0, 480.0)
+          : (maxWidth * .90).clamp(0.0, 360.0)).toDouble();
+      return Stack(
     fit: StackFit.expand,
     children: [
       Positioned.fill(
@@ -159,7 +186,7 @@ class _QuickChannelDrawerState extends State<QuickChannelDrawer> {
           child: Listener(
             behavior: HitTestBehavior.opaque,
             child: SizedBox(
-              width: TvDesignTokens.drawerWidth,
+              width: width,
               height: double.infinity,
               child: Focus(
                 focusNode: _focus,
@@ -167,7 +194,7 @@ class _QuickChannelDrawerState extends State<QuickChannelDrawer> {
                 child: ExcludeFocus(
                   child: RepaintBoundary(
                     child: Material(
-                      color: TvDesignTokens.drawerSurface,
+                      color: const Color(0xF510171C),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -175,16 +202,30 @@ class _QuickChannelDrawerState extends State<QuickChannelDrawer> {
                             padding: const EdgeInsets.all(12),
                             child: Row(
                               children: [
-                                const Expanded(
-                                  child: Text(
-                                    'Senderliste',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: TvDesignTokens.text,
-                                      fontSize: TvDesignTokens.channelSize,
-                                      fontWeight: FontWeight.w600,
-                                    ),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        'Senderliste',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: TvDesignTokens.text,
+                                          fontSize: 21 * _scale,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Text('${widget.channels.length} Sender',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: TvDesignTokens.secondaryText,
+                                          fontSize: 12 * _scale,
+                                        )),
+                                    ],
                                   ),
                                 ),
                                 IconButton(
@@ -204,7 +245,8 @@ class _QuickChannelDrawerState extends State<QuickChannelDrawer> {
                             Expanded(
                               child: ListView.builder(
                                 controller: _scroll,
-                                itemExtent: TvDesignTokens.rowHeight,
+                                itemExtent: _rowExtent,
+                                cacheExtent: _rowExtent * 2,
                                 itemCount: widget.channels.length,
                                 itemBuilder: (_, index) => _row(index),
                               ),
@@ -220,11 +262,16 @@ class _QuickChannelDrawerState extends State<QuickChannelDrawer> {
         ),
       ),
     ],
+      );
+    },
   );
 
   Widget _row(int index) {
     final active = index == widget.currentIndex;
-    final highlighted = index == _highlight;
+    final channel = widget.channels[index];
+    final current = EpgService.instance.now(channel);
+    final subtitle = current?.title ??
+        (channel.group == 'General' ? 'Allgemein' : channel.group);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       child: Semantics(
@@ -233,54 +280,87 @@ class _QuickChannelDrawerState extends State<QuickChannelDrawer> {
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: () => _confirm(index),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: highlighted
-                  ? TvDesignTokens.surfaceRaised
-                  : Colors.transparent,
-              border: Border.all(
-                color: highlighted
-                    ? TvDesignTokens.focus
-                    : Colors.transparent,
-                width: TvDesignTokens.focusWidth,
-              ),
-              borderRadius: BorderRadius.circular(8),
-            ),
+          child: ValueListenableBuilder<int>(
+            valueListenable: _highlight,
+            // The costly content (logo, guide and text) remains the exact
+            // same widget while the D-pad changes only the highlight border.
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 8),
               child: Row(
                 children: [
                   SizedBox(
-                    width: 42,
+                    width: 28 * _scale,
                     child: Text(
                       '${index + 1}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: TvDesignTokens.secondaryText,
-                      ),
-                    ),
-                  ),
-                  Expanded(
-                    child: Text(
-                      widget.channels[index].name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        color: active ? TvDesignTokens.focus : TvDesignTokens.text,
-                        fontSize: TvDesignTokens.bodySize,
+                        color: TvDesignTokens.secondaryText,
+                        fontSize: 11 * _scale,
                       ),
                     ),
                   ),
-                  if (active) ...[
-                    const SizedBox(width: 6),
-                    const Icon(
-                      Icons.play_arrow,
-                      color: TvDesignTokens.focus,
+                  PlayerChannelMark(
+                    name: channel.name,
+                    logoUrl: channel.logoUrl,
+                    size: 33 * _scale,
+                  ),
+                  SizedBox(width: 8 * _scale),
+                  Expanded(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          channel.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: active ? TvDesignTokens.focus : TvDesignTokens.text,
+                            fontSize: 14.5 * _scale,
+                            fontWeight: FontWeight.w700,
+                            height: 1.1,
+                          ),
+                        ),
+                        if (subtitle.isNotEmpty) ...[
+                          const SizedBox(height: 3),
+                          Text(
+                            subtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: TvDesignTokens.secondaryText,
+                              fontSize: 11 * _scale,
+                              height: 1.1,
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
-                  ],
+                  ),
+                  SizedBox(
+                    width: 20 * _scale,
+                    child: active
+                        ? Icon(Icons.play_arrow, color: TvDesignTokens.focus, size: 20 * _scale)
+                        : null,
+                  ),
                 ],
               ),
+            ),
+            builder: (_, highlighted, child) => DecoratedBox(
+              decoration: BoxDecoration(
+                color: highlighted == index
+                    ? const Color(0xFF203D40)
+                    : active ? const Color(0xFF172E31) : const Color(0xFF19232A),
+                border: Border.all(
+                  color: highlighted == index
+                      ? TvDesignTokens.focus
+                      : const Color(0xFF25343A),
+                  width: TvDesignTokens.focusWidth,
+                ),
+                borderRadius: BorderRadius.circular(9),
+              ),
+              child: child,
             ),
           ),
         ),

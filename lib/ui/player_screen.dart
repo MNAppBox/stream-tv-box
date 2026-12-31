@@ -15,6 +15,8 @@ import '../core/services/tunnel_resume.dart';
 import '../core/services/vpn_service.dart';
 import '../core/services/stream_speed.dart';
 import 'player_widgets.dart';
+import 'player_visuals.dart';
+import 'tv_design_tokens.dart';
 import 'quick_channel_drawer.dart';
 import '../core/services/smart_vpn.dart';
 import 'vpn_switch.dart';
@@ -379,10 +381,20 @@ class _PlayerScreenState extends State<PlayerScreen>
   void _redrawRuntime(VoidCallback callback) => setState(callback);
 
   void _info() {
-    _infoTimer?.cancel();
     setState(() => _showInfo = true);
+    _armInfoTimeout();
+  }
+
+  void _armInfoTimeout() {
+    _infoTimer?.cancel();
     _infoTimer = Timer(const Duration(seconds: 4), () {
-      setState(() => _showInfo = false);
+      if (!mounted) return;
+      if (!_listOpen && !_menuOpen &&
+          _focus.hasFocus && !_focus.hasPrimaryFocus) {
+        _armInfoTimeout();
+        return;
+      }
+      if (_showInfo) setState(() => _showInfo = false);
     });
   }
 

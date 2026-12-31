@@ -209,6 +209,7 @@ extension _AdaptiveNavigation on _AdaptiveScreenState {
       }
       return KeyEventResult.handled;
     }
+    if (_overlay) _armInfoTimeout();
     if (k == LogicalKeyboardKey.arrowUp || k == LogicalKeyboardKey.channelUp) {
       _zap(1);
     } else if (k == LogicalKeyboardKey.arrowDown ||

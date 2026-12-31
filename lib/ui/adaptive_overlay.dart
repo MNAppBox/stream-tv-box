@@ -2,15 +2,20 @@ part of 'adaptive_screen.dart';
 
 extension _AdaptiveOverlay on _AdaptiveScreenState {
   void _info() {
-    _infoTimer?.cancel();
     _redraw(() => _overlay = true);
+    _armInfoTimeout();
+  }
+
+  void _armInfoTimeout() {
+    _infoTimer?.cancel();
     _infoTimer = Timer(const Duration(seconds: 5), () {
-      if (mounted &&
-          !_vpnFocus.hasFocus &&
-          !_autoFocus.hasFocus &&
-          !_alternateFocus.hasFocus) {
-        _redraw(() => _overlay = false);
+      if (!mounted) return;
+      // Do not unmount controls that currently own remote focus.
+      if (_vpnFocus.hasFocus || _autoFocus.hasFocus || _alternateFocus.hasFocus) {
+        _armInfoTimeout();
+        return;
       }
+      if (_overlay) _redraw(() => _overlay = false);
     });
   }
 
@@ -59,6 +64,7 @@ extension _AdaptiveOverlay on _AdaptiveScreenState {
           number: _index + 1,
           total: widget.channels.length,
           live: _frame && !pending && !_paused,
+          favorite: Library.isFavorite(_primary.url, region: _primary.region),
           status: _playerStatus(pending),
           children: [
             PlayerControls(
@@ -168,10 +174,13 @@ extension _AdaptiveView on _AdaptiveScreenState {
                   fit: StackFit.expand,
                   children: [
                     if (_texture != null && _frame)
-                      Center(
-                        child: AspectRatio(
-                          aspectRatio: _ratio,
-                          child: Texture(textureId: _texture!),
+                      StablePlayerSurface(
+                        identity: (_texture!, _ratio),
+                        child: Center(
+                          child: AspectRatio(
+                            aspectRatio: _ratio,
+                            child: Texture(textureId: _texture!),
+                          ),
                         ),
                       ),
                     if (!_listOpen && (pending || _overlay || _paused))

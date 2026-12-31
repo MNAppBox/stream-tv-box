@@ -45,11 +45,18 @@ extension _PlayerView on _PlayerScreenState {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              Video(
-                key: ValueKey(_fit),
-                controller: _controller,
-                controls: NoVideoControls,
-                fit: _PlayerScreenState._fits[_fit],
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: _info,
+                child: StablePlayerSurface(
+                  identity: (_controller, _fit),
+                  child: Video(
+                    key: ValueKey(_fit),
+                    controller: _controller,
+                    controls: NoVideoControls,
+                    fit: _PlayerScreenState._fits[_fit],
+                  ),
+                ),
               ),
               if (_reconnect.pending || (_failed && !_opened))
                 const ColoredBox(color: Colors.black),
@@ -108,17 +115,29 @@ extension _PlayerView on _PlayerScreenState {
                 ),
               if (_menuOpen)
                 PositionedDirectional(
-                  end: 48,
-                  top: 48,
-                  width: 320,
+                  end: 12,
+                  top: 12,
+                  width: (MediaQuery.sizeOf(context).width - 24)
+                      .clamp(0.0, 360.0).toDouble(),
                   child: Material(
-                    color: Colors.black87,
-                    child: Column(
+                    color: TvDesignTokens.drawerSurface,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      side: const BorderSide(color: Color(0xFF30434A)),
+                    ),
+                    clipBehavior: Clip.hardEdge,
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxHeight: (MediaQuery.sizeOf(context).height - 24)
+                            .clamp(0.0, double.infinity).toDouble(),
+                      ),
+                      child: SingleChildScrollView(
+                        child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         ListTile(
                           focusNode: _itemFocus,
-                          focusColor: Colors.blue.shade700,
+                          focusColor: const Color(0x3866F0DC),
                           leading: Icon(
                             Library.isFavorite(_key, region: widget.channels[_index].region)
                                 ? Icons.star
@@ -143,12 +162,14 @@ extension _PlayerView on _PlayerScreenState {
                               : () => _changeSmartMode(SmartMode.automatic),
                         ),
                         ListTile(
-                          focusColor: Colors.blue.shade700,
+                          focusColor: const Color(0x3866F0DC),
                           leading: const Icon(Icons.aspect_ratio),
                           title: const Text('Bildformat'),
                           onTap: _resize,
                         ),
                       ],
+                        ),
+                      ),
                     ),
                   ),
                 ),

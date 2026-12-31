@@ -62,6 +62,7 @@ extension _PlayerNavigation on _PlayerScreenState {
       }
       return KeyEventResult.ignored;
     }
+    if (_showInfo) _armInfoTimeout();
     if (key == QuickChannelDrawer.startKey(direction)) {
       _openList();
       return KeyEventResult.handled;

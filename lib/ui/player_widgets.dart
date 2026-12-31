@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/models/channel.dart';
 import '../core/services/epg_service.dart';
 import 'tv_design_tokens.dart';
+import 'player_visuals.dart';
 
 /// Screen-wide TV dock. The video always remains outside this widget.
 class PlayerBanner extends StatelessWidget {
@@ -27,7 +28,12 @@ class PlayerBanner extends StatelessWidget {
   Widget build(BuildContext context) => RepaintBoundary(
     child: LayoutBuilder(
       builder: (context, constraints) {
-        final wide = constraints.maxWidth >= 600;
+        final viewport = MediaQuery.sizeOf(context);
+        final wide = constraints.maxWidth >= 600 &&
+            viewport.width >= viewport.height * 1.12;
+        final scale = wide
+            ? (constraints.maxWidth / 960).clamp(1.0, 1.35).toDouble()
+            : 1.0;
         final guide = EpgService.instance;
         final now = guide.now(channel);
         final next = guide.next(channel);
@@ -39,6 +45,7 @@ class PlayerBanner extends StatelessWidget {
           live: live,
           favorite: favorite,
           wide: wide,
+          scale: scale,
         );
         final programme = ProgrammeDetails(
           current: now,
@@ -52,12 +59,13 @@ class PlayerBanner extends StatelessWidget {
             gradient: LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              colors: [Color(0xDB080B0E), Color(0xFF080B0E)],
+              colors: [Color(0xD9141E24), Color(0xFC080B0E)],
             ),
+            border: Border(top: BorderSide(color: Color(0x8070C8BA), width: 1)),
           ),
           child: Padding(
             padding: EdgeInsetsDirectional.fromSTEB(
-              wide ? 32 : 14, 14, wide ? 32 : 14, 12,
+              wide ? 30 * scale : 12, 12, wide ? 30 * scale : 12, 12,
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -112,57 +120,78 @@ class _ChannelHeader extends StatelessWidget {
     required this.live,
     required this.favorite,
     required this.wide,
+    required this.scale,
   });
 
   final Channel channel;
   final int number, total;
   final bool live, favorite, wide;
+  final double scale;
 
   @override
-  Widget build(BuildContext context) => Column(
-    mainAxisSize: MainAxisSize.min,
-    crossAxisAlignment: CrossAxisAlignment.start,
+  Widget build(BuildContext context) => Row(
+    crossAxisAlignment: CrossAxisAlignment.center,
     children: [
-      Wrap(
-        spacing: 12,
-        runSpacing: 4,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          Text(
-            'Sender $number / $total',
-            style: const TextStyle(
-              color: TvDesignTokens.secondaryText,
-              fontSize: TvDesignTokens.captionSize,
-            ),
-          ),
-          if (live)
-            const Row(
-              mainAxisSize: MainAxisSize.min,
+      PlayerChannelMark(
+        name: channel.name,
+        logoUrl: channel.logoUrl,
+        size: (wide ? 58 : 44) * scale,
+      ),
+      SizedBox(width: 11 * scale),
+      Expanded(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: 10,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Icon(Icons.circle, size: 9, color: TvDesignTokens.success),
-                SizedBox(width: 6),
                 Text(
-                  'LIVE',
+                  'Sender $number / $total',
                   style: TextStyle(
-                    color: TvDesignTokens.success,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
+                    color: TvDesignTokens.secondaryText,
+                    fontSize: 13 * scale,
                   ),
                 ),
+                if (live)
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF17362C),
+                      borderRadius: BorderRadius.circular(5),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.circle, size: 7, color: TvDesignTokens.success),
+                          const SizedBox(width: 5),
+                          Text('LIVE', style: TextStyle(
+                            color: TvDesignTokens.success,
+                            fontSize: 11 * scale,
+                            fontWeight: FontWeight.w800,
+                          )),
+                        ],
+                      ),
+                    ),
+                  ),
               ],
             ),
-        ],
-      ),
-      const SizedBox(height: 4),
-      Text(
-        '${favorite ? '★ ' : ''}${channel.name}',
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          color: TvDesignTokens.text,
-          fontSize: wide ? 28 : TvDesignTokens.channelSize,
-          fontWeight: FontWeight.w700,
-          height: 1.15,
+            const SizedBox(height: 4),
+            Text(
+              '${favorite ? '★ ' : ''}${channel.name}',
+              maxLines: wide ? 2 : 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: TvDesignTokens.text,
+                fontSize: (wide ? 26 : 20) * scale,
+                fontWeight: FontWeight.w800,
+                height: 1.1,
+              ),
+            ),
+          ],
         ),
       ),
     ],
@@ -247,8 +276,11 @@ class PlayerStatusLine extends StatelessWidget {
 
       // The retry label must receive a bounded width, including with large
       // accessibility text or Flutter's wide test font.
-      if (retryButton == null || inlineRetry) return messageRow;
-      return Column(
+      final Widget content;
+      if (retryButton == null || inlineRetry) {
+        content = messageRow;
+      } else {
+        content = Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -258,6 +290,17 @@ class PlayerStatusLine extends StatelessWidget {
             child: retryButton,
           ),
         ],
+        );
+      }
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          color: error ? const Color(0xFF382127) : const Color(0xFF17272D),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          child: content,
+        ),
       );
     },
   );
@@ -309,7 +352,8 @@ class ProgrammeDetails extends StatelessWidget {
             'Jetzt',
             style: TextStyle(
               fontSize: TvDesignTokens.captionSize,
-              color: TvDesignTokens.secondaryText,
+              color: TvDesignTokens.focus,
+              fontWeight: FontWeight.w700,
             ),
           ),
           Text(
@@ -319,6 +363,7 @@ class ProgrammeDetails extends StatelessWidget {
             style: const TextStyle(
               fontSize: TvDesignTokens.bodySize,
               color: TvDesignTokens.text,
+              fontWeight: FontWeight.w600,
             ),
           ),
           Padding(

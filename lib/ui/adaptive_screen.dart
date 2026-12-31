@@ -30,6 +30,7 @@ import 'player_screen.dart';
 import '../core/services/smart_vpn.dart';
 import 'vpn_switch.dart';
 import 'player_widgets.dart';
+import 'player_visuals.dart';
 import 'quick_channel_drawer.dart';
 
 part 'adaptive_overlay.dart';
