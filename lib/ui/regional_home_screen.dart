@@ -13,13 +13,16 @@ import 'settings_screen.dart';
 import '../core/services/library.dart';
 import 'catalog_ui.dart';
 import 'catalog_channel_tile.dart';
+import 'explorer_catalog.dart';
 
 /// Poland and Arabic TV use the same adaptive player, but no automatic
 /// German VPN, standby, German EPG or supplemental catalog.
 class RegionalHomeScreen extends StatefulWidget {
-  const RegionalHomeScreen({super.key, required this.region})
+  const RegionalHomeScreen({super.key, required this.region, this.inline = false, this.onPlayerRouteChanged})
     : assert(region != ChannelRegion.germany);
   final ChannelRegion region;
+  final bool inline;
+  final ValueChanged<bool>? onPlayerRouteChanged;
 
   @override
   State<RegionalHomeScreen> createState() => _RegionalHomeScreenState();
@@ -165,6 +168,7 @@ class _RegionalHomeScreenState extends State<RegionalHomeScreen>
   Future<void> _select(List<Channel> shown, int index) async {
     if (!_ready || !_current || _playing) return;
     _playing = true;
+    widget.onPlayerRouteChanged?.call(true);
     _cancelLoad();
     final selection = DiagnosticLog.instance.select(index);
     final route = MaterialPageRoute<void>(
@@ -180,7 +184,10 @@ class _RegionalHomeScreenState extends State<RegionalHomeScreen>
       await route.completed;
     } finally {
       _playing = false;
-      if (mounted) _readyChanged();
+      if (mounted) {
+        widget.onPlayerRouteChanged?.call(false);
+        _readyChanged();
+      }
     }
   }
 
@@ -240,91 +247,98 @@ class _RegionalHomeScreenState extends State<RegionalHomeScreen>
               channel.name.toLowerCase().contains(_query.toLowerCase()),
         )
         .toList();
-    return CatalogRemoteScope(
-      child: Scaffold(
-        appBar: AppBar(
-          title: Text(widget.region.label),
-          actions: [
-            IconButton(
-              tooltip: 'Suche',
-              icon: Icon(_query.isEmpty ? Icons.search : Icons.saved_search),
-              onPressed: _search,
-            ),
-            IconButton(
-              tooltip: 'Aktualisieren',
-              icon: const Icon(Icons.refresh),
-              onPressed: !_ready || _loading ? null : () => _load(refresh: true),
-            ),
-            IconButton(
-              tooltip: 'Hilfe & Fehlerbericht',
-              icon: const Icon(Icons.bug_report_outlined),
-              onPressed: _openReport,
-            ),
-          ],
-        ),
-        body: SafeArea(
-          top: false,
-          child: Column(
-            children: [
-              if (_ready)
-                const CatalogNotice('Direkt verbunden · öffentliche Sender')
-              else
-                ValueListenableBuilder<String>(
-                  valueListenable: _vpn.message,
-                  builder: (_, message, __) =>
-                      CatalogNotice(message, warning: true),
-                ),
-              if (!_ready)
-                TextButton(
-                  autofocus: _channels.isEmpty,
-                  onPressed: _smart.initialized.value ? _vpn.retry : null,
-                  child: const Text('Erneut versuchen'),
-                ),
-              if (_error != null) CatalogNotice(_error!, warning: true),
-              if (_loading || _previewPending)
-                const LinearProgressIndicator(minHeight: 3),
-              Expanded(
-                child: CatalogBrowser(
-                  categories: ['', ...groups],
-                  allCategory: '',
-                  selected: _group ?? '',
-                  onCategory: (group) =>
-                      setState(() => _group = group.isEmpty ? null : group),
-                  count: shown.length,
-                  query: _query,
-                  content: (tv) => shown.isEmpty
-                      ? Center(
-                          child: Text(
-                            _loading || _previewPending
-                                ? 'Senderliste wird geladen …'
-                                : 'Keine Sender',
-                          ),
-                        )
-                      : CatalogGrid(
-                          channels: shown,
-                          tv: tv,
-                          storageId: '${widget.region.code}-channel-grid:$_group:$_query',
-                          itemBuilder: (_, index) {
-                            final channel = shown[index];
-                            return CatalogChannelTile(
-                              name: channel.name,
-                              logo: _logo(channel),
-                              tv: tv,
-                              autofocus: index == 0,
-                              favorite: Library.isFavorite(
-                                channel.url,
-                                region: widget.region,
-                              ),
-                              onTap: _ready ? () => _select(shown, index) : null,
-                            );
-                          },
-                        ),
-                ),
-              ),
-            ],
-          ),
-        ),
+    final counts = <String, int>{'': _channels.length};
+    if (widget.inline) {
+      for (final channel in _channels) {
+        for (final group in _groups(channel).toSet()) {
+          counts.update(group, (n) => n + 1, ifAbsent: () => 1);
+        }
+      }
+    }
+    final actions = <Widget>[
+      IconButton(
+        tooltip: 'Suche',
+        icon: Icon(_query.isEmpty ? Icons.search : Icons.saved_search),
+        onPressed: _search,
       ),
+      IconButton(
+        tooltip: 'Aktualisieren',
+        icon: const Icon(Icons.refresh),
+        onPressed: !_ready || _loading ? null : () => _load(refresh: true),
+      ),
+      IconButton(
+        tooltip: 'Hilfe & Fehlerbericht',
+        icon: const Icon(Icons.bug_report_outlined),
+        onPressed: _openReport,
+      ),
+    ];
+    final controls = <Widget>[
+      if (_ready)
+        const CatalogNotice('Direkt verbunden · öffentliche Sender')
+      else
+        ValueListenableBuilder<String>(
+          valueListenable: _vpn.message,
+          builder: (_, message, __) => CatalogNotice(message, warning: true),
+        ),
+      if (!_ready)
+        TextButton(
+          autofocus: !widget.inline && _channels.isEmpty,
+          onPressed: _smart.initialized.value ? _vpn.retry : null,
+          child: const Text('Erneut versuchen'),
+        ),
+      if (_error != null) CatalogNotice(_error!, warning: true),
+      if (_loading || _previewPending)
+        const LinearProgressIndicator(minHeight: 3),
+    ];
+    void category(String group) =>
+        setState(() => _group = group.isEmpty ? null : group);
+    Widget grid(bool tv) => shown.isEmpty
+        ? Center(child: Text(_loading || _previewPending
+            ? 'Senderliste wird geladen …' : 'Keine Sender'))
+        : CatalogGrid(
+            channels: shown,
+            tv: tv,
+            premium: widget.inline,
+            storageId: '${widget.region.code}-channel-grid:$_group:$_query',
+            itemBuilder: (_, index) {
+              final channel = shown[index];
+              return CatalogChannelTile(
+                name: channel.name,
+                logo: _logo(channel),
+                tv: tv,
+                autofocus: !widget.inline && index == 0,
+                favorite: Library.isFavorite(channel.url, region: widget.region),
+                onTap: _ready ? () => _select(shown, index) : null,
+              );
+            },
+          );
+    final Widget content = widget.inline
+        ? ExplorerCategories(
+            categories: ['', ...groups],
+            counts: counts,
+            allCategory: '',
+            selected: _group ?? '',
+            onCategory: category,
+            count: shown.length,
+            query: _query,
+            content: grid,
+          )
+        : CatalogBrowser(
+            categories: ['', ...groups],
+            allCategory: '',
+            selected: _group ?? '',
+            onCategory: category,
+            count: shown.length,
+            query: _query,
+            content: grid,
+          );
+    return ExplorerCatalogFrame(
+      region: widget.region,
+      inline: widget.inline,
+      actions: actions,
+      body: widget.inline
+          ? ExplorerBody(controls: controls, content: content)
+          : Column(children: [...controls, Expanded(child: content)]),
     );
   }
 

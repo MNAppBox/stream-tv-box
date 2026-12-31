@@ -17,194 +17,219 @@ extension _HomeView on _HomeScreenState {
         .toList();
 
     if (!_vpn.ready.value && !_previewing) {
-      return Scaffold(
-        body: SafeArea(
-          child: Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    _vpn.vpnRequested ? Icons.vpn_lock : Icons.public,
-                    size: 44,
-                  ),
-                  const SizedBox(height: 14),
-                  ValueListenableBuilder<String>(
-                    valueListenable: _vpn.message,
-                    builder: (_, msg, child) =>
-                        Text(msg, textAlign: TextAlign.center),
-                  ),
-                  const SizedBox(height: 16),
-                  ElevatedButton(
-                    autofocus: true,
-                    onPressed: _smart.initialized.value ? _vpn.retry : null,
-                    child: const Text('Erneut versuchen'),
-                  ),
-                  const SizedBox(height: 10),
-                  VpnSwitch(onToggle: _toggleVpn),
-                  TextButton(
-                    onPressed: () => _chooseVpnMode(SmartMode.automatic),
-                    child: Text('Modus: ${smartModeLabel(_smart.mode.value)}'),
-                  ),
-                  const SizedBox(height: 10),
-                  TextButton.icon(
-                    onPressed: _openSettings,
-                    icon: const Icon(Icons.settings),
-                    label: const Text('Einstellungen'),
-                  ),
-                  if (_vpn.vpnRequested)
-                    const Text(
-                      'VPNBook und VPN Gate protokollieren Verbindungen.\n'
-                      'Standortprüfung über IPinfo und ggf. Country.is · Nur für private Nutzung',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 13),
-                    ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-    final lastIndex = shown.indexWhere((c) => c.url == Library.last);
-    return CatalogRemoteScope(
-      child: Scaffold(
-        appBar: AppBar(
-          title: const Text('Deutschland'),
-          actions: [
-            IconButton(
-              tooltip: 'Suche',
-              icon: Icon(_query.isEmpty ? Icons.search : Icons.saved_search),
-              onPressed: _search,
-            ),
-            IconButton(
-              tooltip: 'Einstellungen',
-              icon: const Icon(Icons.settings),
-              onPressed: _openSettings,
-            ),
-          ],
-        ),
-        body: SafeArea(
-          top: false,
+      final body = Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(20),
           child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              CatalogControls(
-                detailsActive: _directOnly,
-                primary: [
-                  VpnSwitch(onToggle: _toggleVpn, inPlayer: true),
-                  if (!_vpn.ready.value)
-                    TextButton(
-                      onPressed: _smart.initialized.value ? _vpn.retry : null,
-                      child: const Text('Erneut versuchen'),
-                    ),
-                  if (_vpn.ready.value && !_loading && _channels.isNotEmpty)
-                    IconButton(
-                      tooltip: 'Programm laden',
-                      icon: const Icon(Icons.calendar_today),
-                      onPressed: _loadGuide,
-                    ),
-                  if (_vpn.ready.value && !_loading && _channels.isNotEmpty)
-                    UpdateButton(key: ValueKey(_vpn.tunnelId)),
-                  IconButton(
-                    tooltip: 'Aktualisieren',
-                    icon: const Icon(Icons.refresh),
-                    onPressed: _loading || !_vpn.ready.value
-                        ? null
-                        : () => _load(refresh: true),
-                  ),
-                ],
-                details: [
-                  TextButton(
-                    onPressed: () => _chooseVpnMode(SmartMode.automatic),
-                    child: Text(smartModeLabel(_smart.mode.value)),
-                  ),
-                  if (_vpn.ready.value)
-                    TextButton(
-                      onPressed: _vpn.vpnRequested && _vpn.canChange
-                          ? _vpn.changeRoute
-                          : null,
-                      child: Text(
-                        _vpn.vpnRequested
-                            ? 'DE · ${_vpn.vpnTime}$_entry'
-                            : 'Direkt verbunden',
-                      ),
-                    ),
-                  FilterChip(
-                    label: const Text('Ohne VPN bestätigt'),
-                    selected: _directOnly,
-                    onSelected: (value) => _redraw(() => _directOnly = value),
-                  ),
-                ],
+              Icon(
+                _vpn.vpnRequested ? Icons.vpn_lock : Icons.public,
+                size: 44,
               ),
-              if (_loading)
-                const Expanded(child: Center(child: CircularProgressIndicator()))
-              else ...[
-                if (_previewing) ...[
-                  ValueListenableBuilder<String>(
-                    valueListenable: _vpn.message,
-                    builder: (_, msg, child) => CatalogNotice(
-                      _smart.predictivePending
-                          ? 'VPN-Standby · $msg'
-                          : 'Offline-Liste · $msg',
-                      warning: true,
-                    ),
-                  ),
-                  if (_vpn.vpnRequested)
-                    const Text(
-                      'VPNBook und VPN Gate protokollieren Verbindungen.\n'
-                      'IPinfo und ggf. Country.is · Nur für private Nutzung',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 11),
-                    ),
-                  if (_pending != null)
-                    TextButton(
-                      onPressed: () => _redraw(() => _pending = null),
-                      child: Text(
-                        '${_pending!.items[_pending!.index].name} · Autostart abbrechen',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                ],
-                if (_refreshWanted && !_previewing)
-                  const Text(
-                    'Gespeicherte Liste · Aktualisierung bei Inaktivität',
-                    style: TextStyle(fontSize: 11),
-                  ),
-                if (_error != null)
-                  Padding(
-                    padding: const EdgeInsets.all(8),
-                    child: Text(
-                      _error!,
-                      style: const TextStyle(color: Colors.redAccent),
-                    ),
-                  ),
-                Expanded(
-                  child: CatalogBrowser(
-                    categories: [_HomeScreenState._all, ...categories],
-                    selected: _category,
-                    onCategory: (name) => _redraw(() {
-                      _category = name;
-                      if (name == _HomeScreenState._all) _query = '';
-                    }),
-                    count: shown.length,
-                    query: _query,
-                    shortcut: lastIndex < 0
-                        ? null
-                        : IconButton(
-                            tooltip: 'Zuletzt gesehen: ${shown[lastIndex].name}',
-                            icon: const Icon(Icons.history),
-                            onPressed: () => _select(shown, lastIndex),
-                          ),
-                    content: (tv) => _grid(shown, tv),
-                  ),
+              const SizedBox(height: 14),
+              ValueListenableBuilder<String>(
+                valueListenable: _vpn.message,
+                builder: (_, msg, child) =>
+                    Text(msg, textAlign: TextAlign.center),
+              ),
+              const SizedBox(height: 16),
+              ElevatedButton(
+                autofocus: !_inline,
+                onPressed: _smart.initialized.value ? _vpn.retry : null,
+                child: const Text('Erneut versuchen'),
+              ),
+              const SizedBox(height: 10),
+              VpnSwitch(onToggle: _toggleVpn),
+              TextButton(
+                onPressed: () => _chooseVpnMode(SmartMode.automatic),
+                child: Text('Modus: ${smartModeLabel(_smart.mode.value)}'),
+              ),
+              const SizedBox(height: 10),
+              TextButton.icon(
+                onPressed: _openSettings,
+                icon: const Icon(Icons.settings),
+                label: const Text('Einstellungen'),
+              ),
+              if (_vpn.vpnRequested)
+                const Text(
+                  'VPNBook und VPN Gate protokollieren Verbindungen.\n'
+                  'Standortprüfung über IPinfo und ggf. Country.is · Nur für private Nutzung',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 13),
                 ),
-              ],
             ],
           ),
         ),
+      );
+      return _inline
+          ? ExplorerCatalogFrame(region: ChannelRegion.germany, inline: true,
+              actions: const [], body: body)
+          : Scaffold(body: SafeArea(child: body));
+    }
+    final counts = <String, int>{_HomeScreenState._all: _channels.length};
+    if (_inline) {
+      for (final channel in _channels) {
+        for (final group in _groups(channel).toSet()) {
+          if (group != _HomeScreenState._all) {
+            counts.update(group, (n) => n + 1, ifAbsent: () => 1);
+          }
+        }
+      }
+    }
+    final lastIndex = shown.indexWhere((c) => c.url == Library.last);
+    final actions = <Widget>[
+      if (_inline && !_loading && lastIndex >= 0)
+        IconButton(
+          tooltip: 'Zuletzt gesehen: ${shown[lastIndex].name}',
+          icon: const Icon(Icons.history),
+          onPressed: () => _select(shown, lastIndex),
+        ),
+      IconButton(
+        tooltip: 'Suche',
+        icon: Icon(_query.isEmpty ? Icons.search : Icons.saved_search),
+        onPressed: _search,
       ),
+      IconButton(
+        tooltip: 'Einstellungen',
+        icon: const Icon(Icons.settings),
+        onPressed: _openSettings,
+      ),
+    ];
+    final controls = <Widget>[
+      CatalogControls(
+        detailsActive: _directOnly,
+        primary: [
+          VpnSwitch(onToggle: _toggleVpn, inPlayer: true),
+          if (!_vpn.ready.value)
+            TextButton(
+              onPressed: _smart.initialized.value ? _vpn.retry : null,
+              child: const Text('Erneut versuchen'),
+            ),
+          if (_vpn.ready.value && !_loading && _channels.isNotEmpty)
+            IconButton(
+              tooltip: 'Programm laden',
+              icon: const Icon(Icons.calendar_today),
+              onPressed: _loadGuide,
+            ),
+          if (_vpn.ready.value && !_loading && _channels.isNotEmpty)
+            UpdateButton(key: ValueKey(_vpn.tunnelId)),
+          IconButton(
+            tooltip: 'Aktualisieren',
+            icon: const Icon(Icons.refresh),
+            onPressed: _loading || !_vpn.ready.value
+                ? null
+                : () => _load(refresh: true),
+          ),
+        ],
+        details: [
+          TextButton(
+            onPressed: () => _chooseVpnMode(SmartMode.automatic),
+            child: Text(smartModeLabel(_smart.mode.value)),
+          ),
+          if (_vpn.ready.value)
+            TextButton(
+              onPressed: _vpn.vpnRequested && _vpn.canChange
+                  ? _vpn.changeRoute
+                  : null,
+              child: Text(
+                _vpn.vpnRequested
+                    ? 'DE · ${_vpn.vpnTime}$_entry'
+                    : 'Direkt verbunden',
+              ),
+            ),
+          FilterChip(
+            label: const Text('Ohne VPN bestätigt'),
+            selected: _directOnly,
+            onSelected: (value) => _redraw(() => _directOnly = value),
+          ),
+        ],
+      ),
+      if (_loading && _inline) const LinearProgressIndicator(minHeight: 3),
+      if (!_loading) ...[
+        if (_previewing) ...[
+          ValueListenableBuilder<String>(
+            valueListenable: _vpn.message,
+            builder: (_, msg, child) => CatalogNotice(
+              _smart.predictivePending
+                  ? 'VPN-Standby · $msg'
+                  : 'Offline-Liste · $msg',
+              warning: true,
+            ),
+          ),
+          if (_vpn.vpnRequested)
+            const Text(
+              'VPNBook und VPN Gate protokollieren Verbindungen.\n'
+              'IPinfo und ggf. Country.is · Nur für private Nutzung',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 11),
+            ),
+          if (_pending != null)
+            TextButton(
+              onPressed: () => _redraw(() => _pending = null),
+              child: Text(
+                '${_pending!.items[_pending!.index].name} · Autostart abbrechen',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+        ],
+        if (_refreshWanted && !_previewing)
+          const Text(
+            'Gespeicherte Liste · Aktualisierung bei Inaktivität',
+            style: TextStyle(fontSize: 11),
+          ),
+        if (_error != null)
+          Padding(
+            padding: const EdgeInsets.all(8),
+            child: Text(
+              _error!,
+              style: const TextStyle(color: Colors.redAccent),
+            ),
+          ),
+      ],
+    ];
+    void category(String name) => _redraw(() {
+      _category = name;
+      if (name == _HomeScreenState._all) _query = '';
+    });
+    final shortcut = lastIndex < 0
+        ? null
+        : IconButton(
+            tooltip: 'Zuletzt gesehen: ${shown[lastIndex].name}',
+            icon: const Icon(Icons.history),
+            onPressed: () => _select(shown, lastIndex),
+          );
+    final Widget content = _inline
+            ? ExplorerCategories(
+                categories: [_HomeScreenState._all, ...categories],
+                counts: counts,
+                selected: _category,
+                onCategory: category,
+                count: shown.length,
+                query: _query,
+                content: (tv) => _loading
+                    ? const Center(child: CircularProgressIndicator())
+                    : _grid(shown, tv),
+              )
+            : _loading
+                ? const Center(child: CircularProgressIndicator())
+                : CatalogBrowser(
+                categories: [_HomeScreenState._all, ...categories],
+                selected: _category,
+                onCategory: category,
+                count: shown.length,
+                query: _query,
+                shortcut: shortcut,
+                content: (tv) => _grid(shown, tv),
+              );
+    return ExplorerCatalogFrame(
+      region: ChannelRegion.germany,
+      inline: _inline,
+      actions: actions,
+      body: _inline
+          ? ExplorerBody(controls: controls, content: content)
+          : Column(children: [...controls, Expanded(child: content)]),
     );
   }
 
@@ -230,6 +255,7 @@ extension _HomeView on _HomeScreenState {
         child: CatalogGrid(
           channels: shown,
           tv: tv,
+          premium: _inline,
           storageId: 'de-channel-grid:$_category:$_query:$_directOnly',
           itemBuilder: (context, i) {
             final channel = shown[i];
@@ -260,7 +286,7 @@ extension _HomeView on _HomeScreenState {
               name: channel.name,
               logo: _logo(channel),
               tv: tv,
-              autofocus: i == 0,
+              autofocus: !_inline && i == 0,
               onFocusChange: (focused) => _highlight(channel, focused),
               onTap: () => _select(shown, i),
               favorite: Library.isFavorite(channel.url, region: channel.region),

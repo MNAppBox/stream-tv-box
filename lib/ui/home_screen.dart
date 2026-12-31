@@ -8,6 +8,8 @@ import '../core/services/playback_route_pilot.dart';
 import '../core/services/direct_access.dart';
 
 import '../core/models/channel.dart';
+import '../core/models/channel_region.dart';
+import 'explorer_catalog.dart';
 import '../core/services/playlist_service.dart';
 import '../core/services/supplemental_catalog.dart';
 import '../core/services/vpn_service.dart';
@@ -26,7 +28,9 @@ part 'home_diagnostics.dart';
 part 'home_view.dart';
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+  const HomeScreen({super.key, this.inline = false, this.onPlayerRouteChanged});
+  final bool inline;
+  final ValueChanged<bool>? onPlayerRouteChanged;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -100,6 +104,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   bool _canWarm() =>
       mounted &&
+      !_playerRouteOpen &&
       WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
       ModalRoute.of(context)?.isCurrent == true;
 
@@ -133,6 +138,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _scheduleRefresh();
     }
   }
+
+  bool get _inline => widget.inline;
 
   static const _all = 'Alle';
   var _playlist = PlaylistService();
@@ -325,7 +332,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
+  bool _playerRouteOpen = false;
+
   void _select(List<Channel> items, int index) {
+    if (_playerRouteOpen) return;
     if (!_smart.initialized.value ||
         (!_vpn.ready.value && _smart.mode.value != SmartMode.automatic)) {
       if (_previewing) setState(() => _pending = (items: items, index: index));
@@ -341,24 +351,32 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     EpgService.instance.cancel();
     final selection = DiagnosticLog.instance.select(index);
     _smart.handoffPredictive(selection);
-    Navigator.of(context)
-        .push(
-          MaterialPageRoute<void>(
-            builder: (_) => AdaptiveScreen(
-              channels: items,
-              index: index,
-              sourceCatalog: _channels,
-              diagnosticSelection: selection,
-            ),
-          ),
-        )
-        .whenComplete(() {
-          _resumeLogos();
-          if (mounted) {
-            setState(() {});
-            _scheduleRefresh();
-          }
-        });
+    _playerRouteOpen = true;
+    widget.onPlayerRouteChanged?.call(true);
+    final route = MaterialPageRoute<void>(
+      builder: (_) => AdaptiveScreen(
+        channels: items,
+        index: index,
+        sourceCatalog: _channels,
+        diagnosticSelection: selection,
+      ),
+    );
+    unawaited(_openPlayerRoute(route));
+  }
+
+  Future<void> _openPlayerRoute(MaterialPageRoute<void> route) async {
+    try {
+      await Navigator.of(context).push(route);
+      await route.completed;
+    } finally {
+      _playerRouteOpen = false;
+      if (mounted) widget.onPlayerRouteChanged?.call(false);
+      _resumeLogos();
+      if (mounted) {
+        setState(() {});
+        _scheduleRefresh();
+      }
+    }
   }
 
   void _directChanged() {

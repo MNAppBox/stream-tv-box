@@ -26,3 +26,6 @@ flutter:
   uses-material-design: true
   assets:
     - assets/playlists/germany.m3u8
+    - assets/explorer/de.jpg
+    - assets/explorer/pl.jpg
+    - assets/explorer/ar.jpg

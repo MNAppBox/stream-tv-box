@@ -393,10 +393,11 @@ class CatalogGrid extends StatelessWidget {
     required this.tv,
     required this.itemBuilder,
     required this.storageId,
+    this.premium = false,
   });
 
   final List<Channel> channels;
-  final bool tv;
+  final bool tv, premium;
   final IndexedWidgetBuilder itemBuilder;
   final String storageId;
 
@@ -419,10 +420,12 @@ class CatalogGrid extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) => GridView.builder(
         key: PageStorageKey(storageId),
+        primary: premium ? false : null,
         padding: const EdgeInsets.symmetric(vertical: 8),
         cacheExtent: tv ? extent + 10 : 0,
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: constraints.maxWidth >= 300 ? 2 : 1,
+          crossAxisCount: premium && tv && constraints.maxWidth >= 840 * CatalogLayout.tvScale(context)
+              ? 3 : constraints.maxWidth >= 300 ? 2 : 1,
           mainAxisSpacing: 10,
           crossAxisSpacing: 10,
           mainAxisExtent: extent,
