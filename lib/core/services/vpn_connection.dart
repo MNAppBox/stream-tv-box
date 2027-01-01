@@ -559,7 +559,8 @@ extension _VpnConnection on VpnService {
       // Wait for history even if native shutdown fails. It must not restore
       // stale records asynchronously during a subsequent mode transition.
       try {
-        await _stop();
+        await _stop(recoveryRevision:
+            _standbyBudget.recovering ? revision : null);
       } finally {
         await history;
       }

@@ -649,7 +649,7 @@ class VpnService {
     await _vpn.disconnect();
   }, timeout: const Duration(seconds: 20));
 
-  Future<void> _stop() async {
+  Future<void> _stop({int? recoveryRevision}) async {
     await _stopWireGuard();
     if (!_initialized) return;
     if (!_disconnection.pending &&
@@ -670,14 +670,49 @@ class VpnService {
       // another server while either observation is missing.
       var last = const VpnRouteState();
       final settle = Stopwatch()..start();
-      final stopped = await VpnRouteBarrier.wait(
+      var stopped = await VpnRouteBarrier.wait(
         read: () async => last = await _readVpnRoute(),
         accept: (state) =>
             !_disconnection.pending && _isDisconnected && state.isDirect,
         stillCurrent: () => true,
         stableFor: const Duration(milliseconds: 250),
       );
-      _logRoute(last, settle.elapsedMilliseconds, phase: 2);
+      // A genuine outage can outlast the ordinary 2.5 s route barrier.
+      // Only the owner of the idle recovery may observe a returning route
+      // for longer. Never issue another disconnect/connect here, and never
+      // treat a missing Android route as evidence of a clean stop.
+      if (stopped == null && recoveryRevision != null &&
+          last.network == null && !_disconnection.pending && _isDisconnected) {
+        final run = _evidenceRun;
+        final generation = _connectionGeneration;
+        final tunnel = _tunnelId;
+        final epoch = _evidenceRouteEpoch;
+        final observedAtMs = _elapsed.elapsedMilliseconds;
+        final waitMs = _standbyBudget.recoveryRouteWaitMs(observedAtMs);
+        final cutoffMs = observedAtMs + waitMs;
+        // A foreground selection may promote this very run. Its observation
+        // still has the original cutoff; a mode/revision change cancels it.
+        bool current() => _busy && _enabled && _foreground &&
+            !_diagnosticActive && !trialActive &&
+            _intent.current(recoveryRevision, vpn: true) &&
+            run == _evidenceRun &&
+            generation == _connectionGeneration && tunnel == _tunnelId &&
+            epoch == _evidenceRouteEpoch && !_disconnection.pending &&
+            _isDisconnected &&
+            _elapsed.elapsedMilliseconds < cutoffMs;
+        if (waitMs > 0 && current()) {
+          stopped = await VpnRouteBarrier.wait(
+            read: () async => last = await _readVpnRoute(),
+            accept: (state) => state.isDirect,
+            stillCurrent: current,
+            timeout: Duration(milliseconds: waitMs),
+            poll: const Duration(milliseconds: 250),
+            stableFor: const Duration(milliseconds: 250),
+          );
+        }
+      }
+      _logRoute(last, settle.elapsedMilliseconds, phase: 2,
+          evidence: recoveryRevision == null ? null : _evidenceVpnContext());
       if (stopped == null) {
         throw const VpnFailure('Tunnel noch aktiv oder Netzwerk unklar');
       }

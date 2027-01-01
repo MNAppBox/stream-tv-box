@@ -175,6 +175,14 @@ class VpnStandbyBudget {
           attempts >= 0 &&
           attempts < (_recovery ? 1 : maxSpeculativeAttempts));
 
+  /// Remaining time for observing a returning physical route, not for
+  /// connecting. Preserve the same recovery deadline and attempt reserve.
+  int recoveryRouteWaitMs(int elapsedMs) {
+    if (!_recovery || elapsedMs < 0) return 0;
+    final remaining = _recoveryDeadlineMs - elapsedMs - minimumRemainingMs;
+    return remaining > 0 ? remaining : 0;
+  }
+
   bool mayRetry({
     required int elapsedMs,
     required int attempts,
