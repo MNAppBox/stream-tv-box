@@ -1,6 +1,43 @@
 part of 'vpn_service.dart';
 
 extension _VpnConnection on VpnService {
+  List<String> _orderCandidateCooldowns(
+    List<String> labels, {
+    required bool rotate,
+    required String source,
+    required bool fallback,
+  }) {
+    if (rotate) return labels;
+    final monotonic = _clock.elapsedMilliseconds;
+    final legacy = _geoCooldown.order(labels, monotonic);
+    // Keep diagnostic, imported/custom, and retained-tunnel recovery
+    // ordering unchanged. This policy only ranks new public attempts.
+    if (_diagnosticActive || trialActive || _standbyBudget.recovering ||
+        source != 'VPNBook' ||
+        !labels.every(VpnStartupReliability.labels.contains)) {
+      return legacy;
+    }
+    final now = _now;
+    final ordered = _geoCooldown.orderRespectingFailures(
+      labels,
+      monotonic,
+      hardFailed: (id) => _memory.recentFailure(id, now) ||
+          _routeQuality.coolingDown(id, now),
+      softFailed: (id) => _routeQuality.geoCoolingDown(id, now),
+    );
+    if (ordered.isNotEmpty && ordered.first != legacy.first) {
+      DiagnosticLog.instance.add(
+        Event.vpnStartupDecision,
+        tag: DiagnosticLog.endpoint(ordered.first, source),
+        data: {
+          Metric.vpnCooldownOrder: fallback ? 2 : 1,
+          ..._evidenceVpnContext(),
+        },
+      );
+    }
+    return ordered;
+  }
+
   Future<void> _check() async {
     final generation = _connectionGeneration;
     final revision = _intent.revision;
@@ -594,9 +631,9 @@ extension _VpnConnection on VpnService {
                 (id) => _memory.recentFailure(id, _now),
                 weakPlayback: (id) => (_memory.live(id, _now) ?? 2) < 2,
               );
-        final cooled = rotate
-            ? labels
-            : _geoCooldown.order(labels, _clock.elapsedMilliseconds);
+        final cooled = _orderCandidateCooldowns(
+          labels, rotate: rotate, source: group.first.source, fallback: false,
+        );
         final speculative = !_standbyBudget.allowsFallback &&
             !_standbyBudget.recovering &&
             !rotate && !_diagnosticActive && !trialActive;
@@ -792,8 +829,8 @@ extension _VpnConnection on VpnService {
                 (id) => _memory.recentFailure(id, _now),
                 weakPlayback: (id) => (_memory.live(id, _now) ?? 2) < 2,
               );
-          final cooledFallbacks = rotate ? orderedFallbacks : _geoCooldown.order(
-            orderedFallbacks, _clock.elapsedMilliseconds,
+          final cooledFallbacks = _orderCandidateCooldowns(
+            orderedFallbacks, rotate: rotate, source: server.source, fallback: true,
           );
           final speculativeFallback = !_standbyBudget.allowsFallback &&
               !_standbyBudget.recovering && !rotate && !_diagnosticActive && !trialActive;

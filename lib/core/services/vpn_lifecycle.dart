@@ -307,6 +307,31 @@ class GeoCandidateCooldown {
     ];
   }
 
+  /// Keep the stronger attempt-failure preference ahead of geo demotion.
+  /// A stable partition retains every candidate and the ranking within each
+  /// tier, including when all candidates are cooled. No route is forbidden.
+  List<String> orderRespectingFailures(
+    List<String> labels,
+    int now, {
+    required bool Function(String) hardFailed,
+    required bool Function(String) softFailed,
+  }) {
+    _until.removeWhere((_, until) => until <= now);
+    final available = <String>[];
+    final geo = <String>[];
+    final failed = <String>[];
+    for (final label in labels) {
+      if (hardFailed(label)) {
+        failed.add(label);
+      } else if (_until.containsKey(label) || softFailed(label)) {
+        geo.add(label);
+      } else {
+        available.add(label);
+      }
+    }
+    return [...available, ...geo, ...failed];
+  }
+
   /// Prefer a different known VPNBook host before repeating its protocol.
   static List<String> alternate(List<String> labels, String previous) {
     String host(String label) => label.split(' / ').first;

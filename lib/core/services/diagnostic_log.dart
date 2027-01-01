@@ -279,6 +279,7 @@ enum Metric {
   idleLease,
   idleRecoveryBudgetMs,
   fastHandoffOutcome,
+  vpnCooldownOrder,
 }
 
 enum AppErrorKind {
@@ -857,6 +858,7 @@ class DiagnosticLog {
     'VPN-Startkarte V2: ${List.generate(5, (i) => "${i + 1}=${_vpnStartupCounts[i + 1] ?? 0}").join(", ")} · warmRetainedVpn=$_warmRetainedCount · warmRetainedPlaying=$_warmRetainedPlaying',
     'VPN-Startkarte V2: vpnStartupMap=1 kürzlich verifizierter Start bevorzugt, 2 nativer Bereitschaftsverlust innerhalb von 45 s (keine Ursachenbestimmung), 3 verifizierte öffentliche Route für die einmalige Standby-Vorbereitung bevorzugt; 4 verifizierter Start bei Standby priorisiert, 5 Standby-Kandidat ohne aktive Verbindungs-/Geo-Abklingzeit priorisiert (kein Bereitschaftsnachweis); höchstens 12 Versuche pro VPNBook-Route, 2 h Gültigkeit. warmRetainedVpn=1 Rückfall auf bereits bereite VPN-Route angefordert, 2 Bild + laufender Player bei gleicher sitzungsbezogener Tunnel- und Routenkennung; kein Nachweis des Internet-Ausgangs. Standby: höchstens zwei sequenzielle Tunnelversuche ohne Übergabe; Start nur mit mindestens 4 s Restbudget (12 s insgesamt), zweiter Versuch nur bei geeignetem Fehler und nach bestätigter Trennung.\n'
     'VPN-Routenlernen: vpnGeoBackoffMs=temporäre Präferenz nach unklarer Netzwerk-Länderprüfung; vpnGeoBackoffActive=1 bisher erster Kandidat temporär zurückgestellt, anderer Kandidat gewählt. vpnDnsPressureCount=Manifest-DNS-Samples ab 1500 ms des ursprünglichen Kandidaten. Keine Sperre, kein Nachweis einer defekten Route.',
+    'VPN-Kandidatenordnung: vpnCooldownOrder=1 korrigierter erster Kandidat, 2 korrigierter Folgekandidat (gegenüber rein sitzungsbezogener Geo-Abklingzeit). Verbindungsfehler-Präferenz bleibt stärker als Geo-Unsicherheit; keine Sperre oder Bereitschaftsgarantie.',
     _healthSummary(Tag.direct),
     _healthSummary(Tag.vpn),
     'Route Health A (nur Beobachtung): routeHealthKind=1 erfolgreicher Aufruf ohne gemessene langsame Phase, '
