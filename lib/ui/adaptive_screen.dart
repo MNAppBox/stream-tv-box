@@ -14,6 +14,7 @@ import '../core/services/neighbor_origins.dart';
 import '../core/services/playback_recovery.dart';
 import '../core/services/playback_route_pilot.dart';
 import '../core/services/warm_direct_session.dart';
+import '../core/services/verified_fast_handoff.dart';
 import '../core/services/request_guard.dart';
 import '../core/services/manifest_attempt.dart';
 import '../core/services/route_health_monitor.dart';
@@ -102,6 +103,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   final _smart = SmartVpn.instance;
   late SmartSelection _smartSelection;
   final _warmSession = WarmDirectSession();
+  ({SmartSelection selection, int revision, Object token})? _fastHandoffWaiting;
   int _warmAttempt = 0;
   bool get _warmDirect => _id != 0 && _warmAttempt == _id;
   final _vpnFocus = FocusNode();
@@ -237,6 +239,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     }
     if (state == AppLifecycleState.paused) {
       _background = true;
+      _fastHandoffWaiting = null;
       _start.stop();
       _sourceStart.stop();
       unawaited(_stop());
@@ -265,6 +268,8 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
         _owner != this ||
         _networkStopping ||
         _reconnect.pending ||
+        (_fastHandoffWaiting?.selection == _smartSelection &&
+            _fastHandoffWaiting?.revision == _selectionRevision) ||
         _comparisonBudget.expired)
       return;
     if (_comparisonBudget.active &&
@@ -272,6 +277,59 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
             _comparisonBudget.limit) {
       await _expireComparison(_smartSelection);
       return;
+    }
+    // Only the first selection may use the remaining geo grace. The ticket
+    // starts at handoff, not here, so widget construction cannot renew it.
+    final selection = _smartSelection;
+    final handoff = _smart.takeFastHandoff(selection);
+    if (handoff != null && !_vpn.ready.value &&
+        VerifiedFastHandoff.eligible(
+          mode: _smart.mode.value, preference: selection.preference,
+          wantsVpn: _smart.desired(selection),
+          optedIn: PlaybackRoutePilot.enabled.value &&
+              PlaybackRoutePilot.warmDirect.value &&
+              PlaybackRoutePilot.retainTunnel &&
+              !_vpn.diagnosticActive && !_vpn.trialActive &&
+              _smart.preference(_primary.url) == selection.preference,
+          nativeHls: LiveHealth.handles(_primary.url),
+          comparing: _comparisonBudget.active, blocked: _warmSession.blocked,
+        )) {
+      final revision = _selectionRevision;
+      final elapsed = Stopwatch()..start();
+      final token = Object();
+      _fastHandoffWaiting = (selection: selection, revision: revision, token: token);
+      void report(int outcome) => DiagnosticLog.instance.add(
+        Event.vpnFastHandoff, tag: Tag.direct,
+        data: {
+          Metric.fastHandoffOutcome: outcome,
+          Metric.selection: selection.diagnosticSelection,
+          Metric.evidenceRun: handoff.run,
+          Metric.durationMs: elapsed.elapsedMilliseconds,
+          if (outcome == 2) Metric.evidenceRouteEpoch: _vpn.evidenceRouteEpoch,
+        },
+      );
+      report(1);
+      FastHandoffResult result;
+      bool ownsWait = false;
+      try {
+        result = await _vpn.awaitFastHandoff(handoff);
+      } finally {
+        ownsWait = identical(_fastHandoffWaiting?.token, token);
+        if (ownsWait) _fastHandoffWaiting = null;
+      }
+      if (!ownsWait || !mounted || _owner != this || _legacy || _background || _moving ||
+          _networkStopping || _reconnect.pending || _comparisonBudget.expired ||
+          revision != _selectionRevision || !_smart.current(selection)) {
+        report(5);
+        return;
+      }
+      report(switch (result) {
+        FastHandoffResult.verified => _canWarmDirect ? 2 : 4,
+        FastHandoffResult.deadline => 3,
+        FastHandoffResult.invalid => 4,
+      });
+      // Re-read the current route policy even on success. The normal verify()
+      // and native path binding below remain mandatory.
     }
     final warm = _canWarmDirect;
     if (!warm && _smart.desired(_smartSelection) != _vpn.vpnRequested) {
@@ -565,6 +623,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
 
   @override
   void dispose() {
+    _fastHandoffWaiting = null;
     _resetComparisonBudget();
     _clock.stop();
     _vpn.ready.removeListener(_connection);

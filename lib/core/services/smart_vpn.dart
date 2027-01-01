@@ -14,6 +14,7 @@ import 'predictive_standby.dart';
 import 'smart_route.dart';
 import 'session_hints.dart';
 import 'vpn_service.dart';
+import 'verified_fast_handoff.dart';
 import 'vpn_lifecycle.dart' show VpnIdleLoss;
 
 export 'smart_route.dart' show SmartMode, SmartPreference, SmartSelection;
@@ -63,6 +64,17 @@ class SmartVpn with WidgetsBindingObserver {
     now: () => _idleClock.elapsedMilliseconds,
   );
   IdleVpnLease? _predictiveIdle;
+  ({int selection, VerifiedFastHandoff ticket})? _fastHandoff;
+
+  VerifiedFastHandoff? takeFastHandoff(SmartSelection selection) {
+    if (!current(selection)) return null;
+    final pending = _fastHandoff;
+    _fastHandoff = null;
+    if (pending == null ||
+        pending.selection != selection.diagnosticSelection ||
+        !_predictiveOptIn || !PlaybackRoutePilot.retainTunnel) return null;
+    return pending.ticket;
+  }
   bool get predictivePending => _predictive.current != null;
 
   bool get _predictiveOptIn =>
@@ -172,11 +184,20 @@ class SmartVpn with WidgetsBindingObserver {
   void handoffPredictive(int? selection) {
     final attempt = _predictive.current;
     if (attempt != null) {
+      _fastHandoff = null;
+      if (selection != null && _predictiveOptIn &&
+          PlaybackRoutePilot.retainTunnel && !catalogDirectOnly) {
+        final ticket = _vpn.captureFastHandoff(
+          PredictiveStandby.limit.inMilliseconds - _predictive.elapsed(attempt),
+        );
+        if (ticket != null) _fastHandoff = (selection: selection, ticket: ticket);
+      }
       _finishPredictive(attempt, 3, selection: selection, disconnect: false);
     }
   }
 
   void cancelPredictiveNavigation() {
+    _fastHandoff = null;
     _catalogEntered = false;
     final attempt = _predictive.current;
     if (attempt != null) _finishPredictive(attempt, 8);
@@ -187,6 +208,7 @@ class SmartVpn with WidgetsBindingObserver {
   }
 
   void _cancelPredictiveOptIn() {
+    _fastHandoff = null;
     final attempt = _predictive.current;
     if (attempt != null) _finishPredictive(attempt, 6);
   }
@@ -214,6 +236,7 @@ class SmartVpn with WidgetsBindingObserver {
       unawaited(start());
       return true;
     }
+    _fastHandoff = null;
     if (_catalog.region == region) {
       if (initialized.value && !_vpn.ready.value && !predictivePending) {
         _apply(mode.value == SmartMode.always);
@@ -268,6 +291,7 @@ class SmartVpn with WidgetsBindingObserver {
 
   SmartSelection select(String url, {int? diagnosticSelection}) {
     handoffPredictive(diagnosticSelection);
+    if (_fastHandoff?.selection != diagnosticSelection) _fastHandoff = null;
     final lease = _idle.current;
     final reuseIdle =
         lease != null &&
@@ -337,6 +361,7 @@ class SmartVpn with WidgetsBindingObserver {
     if (selection != null && !current(selection)) return;
     if (selection == null && _active != null) return;
     _idleRevision++;
+    _fastHandoff = null;
     final attempt = _predictive.current;
     if (attempt != null) {
       _finishPredictive(attempt, 6, disconnect: false);
@@ -523,6 +548,7 @@ class SmartVpn with WidgetsBindingObserver {
   }
 
   void _persistentChanged() {
+    _fastHandoff = null;
     _idleRevision++;
     final lease = _idle.current;
     if (lease != null && !PlaybackRoutePilot.retainTunnel &&
@@ -543,6 +569,7 @@ class SmartVpn with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) return;
+    _fastHandoff = null;
     _catalogEntered = false;
     final attempt = _predictive.current;
     if (attempt != null) _finishPredictive(attempt, 7);
@@ -557,6 +584,7 @@ class SmartVpn with WidgetsBindingObserver {
     required bool Function() stopConfirmed,
   }) async {
     if (!current(s)) return;
+    _fastHandoff = null;
     _leaving = s;
     final idleRevision = _idleRevision;
     final tunnel = _vpn.tunnelId;

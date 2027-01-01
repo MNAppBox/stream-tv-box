@@ -77,6 +77,7 @@ enum Event {
   predictiveStandby,
   vpnProviderTrial,
   vpnStartupDecision,
+  vpnFastHandoff,
 }
 
 enum Tag {
@@ -277,6 +278,7 @@ enum Metric {
   predictiveCold,
   idleLease,
   idleRecoveryBudgetMs,
+  fastHandoffOutcome,
 }
 
 enum AppErrorKind {
@@ -385,6 +387,7 @@ class DiagnosticLog {
   final _idleHoldCounts = <int, int>{};
   int _coldStandbyStarts = 0;
   final _predictiveCounts = <int, int>{};
+  final _fastHandoffCounts = <int, int>{};
   final _routeHealthCounts = <(Tag, int), int>{};
   final _routeHealthPeaks = <Tag, ({int transport, int header})>{};
   final _starts = <Event, List<int>>{};
@@ -604,6 +607,12 @@ class DiagnosticLog {
         _predictiveCounts.update(outcome, (n) => n + 1, ifAbsent: () => 1);
       }
     }
+    if (event == Event.vpnFastHandoff) {
+      final outcome = values[Metric.fastHandoffOutcome];
+      if (outcome is int && outcome >= 1 && outcome <= 5) {
+        _fastHandoffCounts.update(outcome, (n) => n + 1, ifAbsent: () => 1);
+      }
+    }
     if (event == Event.routeHealth && (tag == Tag.vpn || tag == Tag.direct)) {
       final kind = values[Metric.routeHealthKind];
       final transport = values[Metric.routeHealthTransportHosts];
@@ -674,6 +683,7 @@ class DiagnosticLog {
         event == Event.vpnFallbackOrder ||
         event == Event.vpnRouteTrial ||
         event == Event.vpnStartupDecision ||
+        event == Event.vpnFastHandoff ||
         (event == Event.networkLost && startupMap == 2)) {
       while (_critical.isNotEmpty &&
           (_critical.length >= 160 || _criticalChars + line.length > 24000)) {
@@ -838,6 +848,8 @@ class DiagnosticLog {
         '7 Hintergrund, 8 Navigation. Einmal pro App-Sitzung, maximal 12 s '
         'Wartebudget; native Trennung kann länger dauern. Bereite Route '
         'unterliegt der gewählten Haltezeit (45/300 s). Kein Bildstartnachweis.',
+    'VPN-Fast-Handoff: ${List.generate(5, (i) => "${i + 1}=${_fastHandoffCounts[i + 1] ?? 0}").join(", ")}',
+    'VPN-Fast-Handoff: fastHandoffOutcome=1 kurze Wartezeit auf laufende OpenVPN-Länderprüfung, 2 derselbe Versuch verifiziert und Warm-Direct zulässig, 3 Frist erreicht, 4 ungültig/nicht bereit, 5 Auswahl verworfen. Maximal 1000 ms ab Übergabe und nie über die ursprüngliche Standby-Frist; kein Bildstart- oder Internet-Ausgangsnachweis. Normale Pfadprüfung bleibt Pflicht.',
     'WireGuard-Test: vpnTrialCountry=0 aus, 1 DE, 2 NL, 3 PL, 4 CH, 5 BE. '
         'Nur importiertes Profil, kein OpenVPN-Fallback; tatsächliches Land '
         'muss der Auswahl entsprechen. Kein dauerhaftes Routenlernen. '

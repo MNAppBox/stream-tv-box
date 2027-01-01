@@ -162,6 +162,9 @@ extension _VpnConnection on VpnService {
     final startMs = _handshakes.elapsedMilliseconds;
     try {
       return await _startTunnel(server, lastCandidate, startMs, revision);
+    } catch (_) {
+      _settleGeoHandoff();
+      rethrow;
     } finally {
       _handshakes.stop();
     }
@@ -242,6 +245,12 @@ extension _VpnConnection on VpnService {
     final check = Stopwatch()..start();
     final generation = _connectionGeneration;
     final stamp = VpnConnectionStamp(revision, generation);
+    if (!_standbyBudget.allowsFallback && !_standbyBudget.recovering &&
+        !_diagnosticActive && !trialActive) {
+      _settleGeoHandoff();
+      _handoffGeoStamp = stamp;
+      _handoffGeoSettled = Completer<void>();
+    }
     try {
       await GeoRecheck.run(
         _check,
@@ -338,6 +347,7 @@ extension _VpnConnection on VpnService {
     _last = server.label;
     connectedVia = server.source;
     ready.value = true;
+    _settleGeoHandoff();
   }
 
   Future<void> _run({bool rotate = false}) async {
@@ -868,6 +878,7 @@ extension _VpnConnection on VpnService {
     } finally {
       // The next mode must never race a still-initializing plugin.
       await initializing;
+      _settleGeoHandoff();
       if (_intent.current(revision, vpn: true) && _enabled) {
         if (ready.value) {
           _retryWindow.clear();

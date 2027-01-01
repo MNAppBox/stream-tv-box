@@ -18,6 +18,7 @@ import 'vpn_network.dart';
 import 'vpn_route_quality.dart';
 import 'vpn_startup_reliability.dart';
 import 'vpn_lifecycle.dart';
+import 'verified_fast_handoff.dart';
 import 'wireguard_policy.dart';
 import 'vpn_provider_trial.dart';
 
@@ -211,6 +212,56 @@ class VpnService {
 
   bool get _hasVerifiedPublicStartup =>
       VpnStartupReliability.labels.any(_verifiedStartupRoute);
+
+  // Only an OpenVPN attempt already in country verification can qualify.
+  // The attempt is not ready yet: the normal native/geo checks still own it.
+  VpnConnectionStamp? _handoffGeoStamp;
+  Completer<void>? _handoffGeoSettled;
+
+  void _settleGeoHandoff() {
+    final settled = _handoffGeoSettled;
+    _handoffGeoStamp = null;
+    _handoffGeoSettled = null;
+    settled?.complete();
+  }
+
+  bool _handoffCurrent(VerifiedFastHandoff ticket) =>
+      _foreground && !_diagnosticActive && !trialActive && !_wgOwned &&
+      _enabled && _evidenceRun == ticket.run &&
+      ticket.stamp.matches(
+        revision: _intent.revision,
+        generation: _connectionGeneration,
+        connected: _isConnected,
+        vpnRequested: vpnRequested,
+      );
+
+  VerifiedFastHandoff? captureFastHandoff(int originalRemainingMs) {
+    final stamp = _handoffGeoStamp;
+    final settled = _handoffGeoSettled;
+    final grace = VerifiedFastHandoff.graceMs(originalRemainingMs);
+    if (stamp == null || settled == null || grace == 0 || !_busy ||
+        ready.value || _standbyBudget.allowsFallback ||
+        _standbyBudget.recovering) return null;
+    final ticket = VerifiedFastHandoff(
+      stamp: stamp, run: _evidenceRun, previousTunnel: _tunnelId,
+      previousEpoch: _evidenceRouteEpoch,
+      deadlineMs: _clock.elapsedMilliseconds + grace,
+      settled: settled.future,
+    );
+    return _handoffCurrent(ticket) ? ticket : null;
+  }
+
+  Future<FastHandoffResult> awaitFastHandoff(VerifiedFastHandoff ticket) =>
+      ticket.wait(
+        now: () => _clock.elapsedMilliseconds,
+        isCurrent: () => _handoffCurrent(ticket),
+        isVerified: () => ticket.verified(
+          revision: _intent.revision, generation: _connectionGeneration,
+          run: _evidenceRun, tunnel: _tunnelId, epoch: _evidenceRouteEpoch,
+          connected: _isConnected, vpnRequested: vpnRequested,
+          ready: ready.value, permitted: _handoffCurrent(ticket),
+        ),
+      );
 
   // Ownership transfer does not change mode or start another native operation.
   void promoteStandby() => _standbyBudget.promote();
