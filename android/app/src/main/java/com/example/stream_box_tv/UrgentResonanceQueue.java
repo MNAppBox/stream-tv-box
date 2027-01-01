@@ -1,0 +1,124 @@
+package com.example.stream_box_tv;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+
+/** Two geo workers, at most two waiting probes. Control methods run on the
+ * activity thread; workers publish completion back to that thread. */
+public final class UrgentResonanceQueue {
+    private static final int CAPACITY = 2;
+    private final ThreadPoolExecutor executor = new ThreadPoolExecutor(
+            CAPACITY, CAPACITY, 0, TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<>(CAPACITY));
+    private final Map<String, Job> jobs = new HashMap<>();
+    private String token;
+    private boolean closed;
+    private long lastSequence;
+
+    public enum Admission { ACCEPTED, STALE, BUSY }
+
+    public final class Job implements Runnable {
+        private final String group, provider;
+        private final Consumer<Job> operation;
+        private final Runnable cancellation;
+        private volatile boolean cancelled, started;
+
+        private Job(String group, String provider, Consumer<Job> operation,
+                    Runnable cancellation) {
+            this.group = group;
+            this.provider = provider;
+            this.operation = operation;
+            this.cancellation = cancellation;
+        }
+
+        @Override public void run() {
+            started = true;
+            if (!cancelled) operation.accept(this);
+        }
+
+        /** Activity thread only. Cancellation has already replied. */
+        public boolean finish() {
+            if (cancelled || !owns(group) || jobs.get(provider) != this)
+                return false;
+            jobs.remove(provider);
+            return true;
+        }
+
+        private void cancel() {
+            cancelled = true;
+            executor.remove(this);
+            try { cancellation.run(); } catch (RuntimeException ignored) {
+                // A detached Flutter result must not prevent other cancellations.
+            }
+        }
+    }
+
+    public boolean owns(String group) {
+        return !closed && group != null && group.equals(token);
+    }
+
+    public boolean begin(String group, long sequence) {
+        if (closed || group == null || group.isEmpty()) return false;
+        if (owns(group)) return sequence == lastSequence;
+        if (sequence <= lastSequence) return false;
+        lastSequence = sequence;
+        cancelAll();
+        token = group;
+        return true;
+    }
+
+    public Admission submit(String group, String provider,
+                            Consumer<Job> operation, Runnable cancellation) {
+        if (!owns(group)) return Admission.STALE;
+        if (jobs.containsKey(provider) || jobs.size() >= CAPACITY)
+            return Admission.BUSY;
+        Job job = new Job(group, provider, operation, cancellation);
+        jobs.put(provider, job);
+        try {
+            executor.execute(job);
+            return Admission.ACCEPTED;
+        } catch (RejectedExecutionException ignored) {
+            jobs.remove(provider, job);
+            return Admission.BUSY;
+        }
+    }
+
+    public void cancel(String group) {
+        if (owns(group)) cancelAll();
+    }
+
+    public void cancelAll() {
+        token = null;
+        ArrayList<Job> old = new ArrayList<>(jobs.values());
+        jobs.clear();
+        for (Job job : old) job.cancel();
+    }
+
+    /** Counts owned pending/running probes, never cancelled older workers. */
+    public int[] status(String group) {
+        if (!owns(group)) return new int[] {-1, -1};
+        int pending = 0, running = 0;
+        for (Job job : jobs.values()) {
+            if (job.started) running++;
+            else pending++;
+        }
+        return new int[] {pending, running};
+    }
+
+    public void resetEngine() {
+        cancelAll();
+        lastSequence = 0;
+    }
+
+    public void close() {
+        closed = true;
+        cancelAll();
+        executor.shutdownNow();
+    }
+}

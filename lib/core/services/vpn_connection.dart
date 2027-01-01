@@ -1,5 +1,8 @@
 part of 'vpn_service.dart';
 
+// Monotonic across service instances in the same Flutter engine.
+int _geoAdmissionSequence = 0;
+
 extension _VpnConnection on VpnService {
   List<String> _orderCandidateCooldowns(
     List<String> labels, {
@@ -41,16 +44,22 @@ extension _VpnConnection on VpnService {
   Future<void> _check() async {
     final generation = _connectionGeneration;
     final revision = _intent.revision;
+    final run = _evidenceRun;
+    final tunnel = _tunnelId;
+    final epoch = _evidenceRouteEpoch;
+    final group = ++_evidenceGeoGroup;
     final evidence = <Metric, num?>{
       ..._evidenceVpnContext(),
-      Metric.evidenceGeoGroup: ++_evidenceGeoGroup,
+      Metric.evidenceGeoGroup: group,
       Metric.evidenceRouteIntent: 1,
       if (ready.value) Metric.evidenceRouteEpoch: _evidenceRouteEpoch,
     };
     bool current() =>
         _intent.current(revision, vpn: true) &&
         _isConnected &&
-        generation == _connectionGeneration;
+        generation == _connectionGeneration &&
+        run == _evidenceRun && tunnel == _tunnelId &&
+        epoch == _evidenceRouteEpoch && group == _evidenceGeoGroup;
     if (_wgOwned) await _assertWireGuard();
     if (!current()) throw const VpnFailure('Tunnel getrennt');
 
@@ -71,10 +80,14 @@ extension _VpnConnection on VpnService {
       throw const VpnFailure('Android-VPN-Netzwerk nicht verfügbar');
     }
 
-    final token = '$generation:$revision:${_clock.elapsedMicroseconds}';
+    final sequence = ++_geoAdmissionSequence;
+    final token = '$generation:$revision:$sequence';
     final attempt = _attempts;
     final scope = _requestScope;
     var closed = false, busy = false;
+    var pulseInFlight = false, pendingAtLastPulse = false;
+    var routeInvalid = false;
+    final pulses = <Timer>[];
     Future<void>? cancellation;
     Future<void> cancelProbes() => cancellation ??= (() async {
       try {
@@ -87,17 +100,65 @@ extension _VpnConnection on VpnService {
     })();
     void abort() {
       closed = true;
+      for (final pulse in pulses) {
+        pulse.cancel();
+      }
       unawaited(cancelProbes());
     }
     scope.attach(abort);
     var provider = '';
     var outcome = 3; // no usable country reply
     final watch = Stopwatch()..start();
+    Future<void> pulse() async {
+      if (closed || !current() || pulseInFlight) return;
+      pulseInFlight = true;
+      try {
+        final reply = await VpnService._routeBridge
+            .invokeMapMethod<String, Object?>('vpnGeoResonance', {
+          'network': route.network,
+          'token': token,
+        }).timeout(const Duration(milliseconds: 250));
+        if (closed || !current()) return;
+        final status = reply?['geoResonanceOutcome'];
+        if (status is! int || status < 1 || status > 4) return;
+        pendingAtLastPulse = status == 2;
+        if (status == 4) routeInvalid = true;
+        DiagnosticLog.instance.add(Event.vpnGeoResonance, data: {
+          Metric.attempt: attempt,
+          ...evidence,
+          Metric.durationMs: watch.elapsedMilliseconds,
+          Metric.geoResonanceOutcome: status,
+          Metric.geoQueueDepth: reply?['geoQueueDepth'] as int?,
+          Metric.geoRunningCount: reply?['geoRunningCount'] as int?,
+        });
+      } catch (_) {
+        // Observational pulse: never start or extend any network request.
+      } finally {
+        pulseInFlight = false;
+      }
+    }
+
     try {
+      // Both providers share one admission; locate's deadline includes it.
+      final admission = VpnService._routeBridge.invokeMethod<bool>(
+        'vpnGeoBegin', {
+          'network': route.network,
+          'token': token,
+          'sequence': sequence,
+        },
+      ).timeout(const Duration(milliseconds: 750));
+      // Three bounded wake/status signals on the existing geo group.
+      // The executor itself drains queued probes as soon as a worker frees.
+      for (final ms in [3000, 3250, 3750]) {
+        pulses.add(Timer(Duration(milliseconds: ms), () => unawaited(pulse())));
+      }
       final code = await VpnNetwork.locate(
         preferBackup: !trialActive && _routeQuality.preferBackupGeo(_now),
         boundRequest: (uri) async {
           if (closed || !current()) throw const VpnFailure('Tunnel getrennt');
+          if (await admission != true || closed || !current()) {
+            throw const VpnFailure('Tunnel getrennt');
+          }
           final reply = await VpnService._routeBridge.invokeMapMethod<String, Object?>(
             'vpnGeoBound',
             {'network': route.network, 'backup': uri == VpnNetwork.backup, 'token': token},
@@ -130,6 +191,7 @@ extension _VpnConnection on VpnService {
                 Metric.geoDnsMs, Metric.geoConnectMs, Metric.geoTlsMs,
                 Metric.geoHeadersMs, Metric.geoBodyMs, Metric.geoBodyBytes,
                 Metric.geoConnectAttempts, Metric.geoConnectFailures,
+                Metric.geoQueueWaitMs,
               ])
                 if (reply?[m.name] is int) m: reply![m.name] as int,
             },
@@ -149,7 +211,7 @@ extension _VpnConnection on VpnService {
       if (!current()) throw const VpnFailure('Tunnel getrennt');
       if (_wgOwned) await _assertWireGuard();
       final after = await _readVpnRoute();
-      if (!current() || !route.sameVpn(after)) {
+      if (!current() || routeInvalid || !route.sameVpn(after)) {
         outcome = 4; // stale route; do not use the reply
         throw const VpnFailure('Tunnel getrennt');
       }
@@ -162,9 +224,10 @@ extension _VpnConnection on VpnService {
         unawaited(_saveQuality());
       }
     } catch (_) {
-      if (!current()) {
+      if (!current() || routeInvalid) {
         outcome = 4;
-      } else if (outcome == 3 && busy) {
+        throw const VpnFailure('Tunnel getrennt');
+      } else if (outcome == 3 && (busy || pendingAtLastPulse)) {
         outcome = 5; // local executor saturation, not server evidence
         throw const VpnFailure(GeoRecheck.localBusyDetail);
       }

@@ -26,11 +26,7 @@ class UpdateProvider : FileProvider()
 
 class MainActivity : FlutterActivity() {
     private val verifier = Executors.newSingleThreadExecutor()
-    private val geoExecutor = java.util.concurrent.ThreadPoolExecutor(
-        2, 2, 0L, java.util.concurrent.TimeUnit.MILLISECONDS,
-        java.util.concurrent.SynchronousQueue<Runnable>()
-    )
-    private val geoCalls = java.util.concurrent.ConcurrentHashMap<String, okhttp3.Call>()
+    private val geoResonance = UrgentResonanceQueue()
     private val geoClient = okhttp3.OkHttpClient.Builder()
         .connectionPool(okhttp3.ConnectionPool(0, 1, java.util.concurrent.TimeUnit.SECONDS))
         .connectTimeout(1800, java.util.concurrent.TimeUnit.MILLISECONDS)
@@ -90,22 +86,44 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                     "vpnRouteState" -> result.success(vpnRouteState())
+                    "vpnGeoBegin" -> {
+                        val token = requireNotNull(call.argument<String>("token"))
+                        val handle = requireNotNull(call.argument<String>("network"))
+                        val sequence = requireNotNull(call.argument<Number>("sequence")).toLong()
+                        result.success(geoNetwork(handle) != null && geoResonance.begin(token, sequence))
+                    }
                     "vpnGeoCancel" -> {
                         val token = requireNotNull(call.argument<String>("token"))
-                        geoCalls.entries.filter { it.key.startsWith("$token:") }.forEach {
-                            if (geoCalls.remove(it.key, it.value)) it.value.cancel()
-                        }
+                        geoResonance.cancel(token)
                         result.success(null)
+                    }
+                    "vpnGeoResonance" -> {
+                        val token = requireNotNull(call.argument<String>("token"))
+                        val handle = requireNotNull(call.argument<String>("network"))
+                        if (!geoResonance.owns(token) || geoNetwork(handle) == null) {
+                            geoResonance.cancel(token)
+                            result.success(mapOf("geoResonanceOutcome" to 4))
+                        } else {
+                            val counts = geoResonance.status(token)
+                            result.success(mapOf(
+                                "geoResonanceOutcome" to when {
+                                    counts[0] > 0 -> 2
+                                    counts[1] > 0 -> 1
+                                    else -> 3
+                                },
+                                "geoQueueDepth" to counts[0],
+                                "geoRunningCount" to counts[1]
+                            ))
+                        }
                     }
                     "vpnGeoBound" -> {
                         val handle = requireNotNull(call.argument<String>("network"))
                         val token = requireNotNull(call.argument<String>("token"))
                         val backup = call.argument<Boolean>("backup") == true
-                        val key = "$token:$backup"
-                        val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-                        val network = manager.activeNetwork
-                        if (network == null || network.networkHandle.toString() != handle ||
-                            manager.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) != true) {
+                        val network = geoNetwork(handle)
+                        if (!geoResonance.owns(token)) {
+                            result.success(mapOf("error" to "Geo-Prüfung abgebrochen"))
+                        } else if (network == null) {
                             result.success(mapOf("error" to "Tunnel getrennt"))
                         } else {
                             val request = okhttp3.Request.Builder()
@@ -187,36 +205,36 @@ class MainActivity : FlutterActivity() {
                                         network.getAllByName(hostname).toList()
                                 })
                                 .build().newCall(request)
-                            geoCalls.put(key, probe)?.cancel()
-                            try {
-                                geoExecutor.execute {
-                                    val reply = boundGeo(probe)
-                                    val timing = mapOf(
-                                        "geoHttpStage" to phase.get(),
-                                        "geoHttpStatus" to httpStatus.get(),
-                                        "geoProbeMs" to android.os.SystemClock.elapsedRealtime() - startedAt,
-                                        "geoConnectAttempts" to connects,
-                                        "geoConnectFailures" to connectFailures
-                                    ) + intervals.toMap()
-                                    runOnUiThread {
-                                        val owned = geoCalls.remove(key, probe)
-                                        val sameRoute = runCatching {
-                                            manager.activeNetwork == network &&
-                                                manager.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
-                                        }.getOrDefault(false)
-                                        // OkHttp's own deadline also cancels a Call.
-                                        val payload = when {
-                                            !owned -> mapOf("error" to "Geo-Prüfung abgebrochen")
-                                            !sameRoute -> mapOf("error" to "Tunnel getrennt")
-                                            else -> reply
-                                        }
+                            val enqueuedAt = android.os.SystemClock.elapsedRealtime()
+                            val admission = geoResonance.submit(token, backup.toString(), { job ->
+                                val queueMs = android.os.SystemClock.elapsedRealtime() - enqueuedAt
+                                // Revalidate the exact network before DNS/socket work.
+                                val reply = if (geoNetwork(handle) == network) boundGeo(probe)
+                                    else mapOf("error" to "Tunnel getrennt")
+                                val timing = mapOf(
+                                    "geoHttpStage" to phase.get(),
+                                    "geoHttpStatus" to httpStatus.get(),
+                                    "geoProbeMs" to android.os.SystemClock.elapsedRealtime() - startedAt,
+                                    "geoQueueWaitMs" to queueMs,
+                                    "geoConnectAttempts" to connects,
+                                    "geoConnectFailures" to connectFailures
+                                ) + intervals.toMap()
+                                runOnUiThread {
+                                    if (job.finish()) {
+                                        val payload = if (geoNetwork(handle) == network) reply
+                                            else mapOf("error" to "Tunnel getrennt")
                                         result.success(payload + timing)
                                     }
                                 }
-                            } catch (_: java.util.concurrent.RejectedExecutionException) {
-                                geoCalls.remove(key, probe)
+                            }, {
                                 probe.cancel()
-                                result.success(mapOf("error" to "Geo-Prüfung belegt"))
+                                result.success(mapOf("error" to "Geo-Prüfung abgebrochen"))
+                            })
+                            if (admission != UrgentResonanceQueue.Admission.ACCEPTED) {
+                                probe.cancel()
+                                result.success(mapOf("error" to
+                                    if (admission == UrgentResonanceQueue.Admission.STALE)
+                                        "Geo-Prüfung abgebrochen" else "Geo-Prüfung belegt"))
                             }
                         }
                     }
@@ -300,6 +318,15 @@ class MainActivity : FlutterActivity() {
             "dnsServerCount" to link?.dnsServers?.size
         )
     }
+
+    private fun geoNetwork(handle: String): android.net.Network? = runCatching {
+        val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val network = manager.activeNetwork
+        network?.takeIf {
+            it.networkHandle.toString() == handle &&
+                manager.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+        }
+    }.getOrNull()
 
     // Use Android's per-network DNS and sockets, not the process default
     // resolver. Only fixed HTTPS endpoints are allowed; never follow redirects.
@@ -434,9 +461,7 @@ class MainActivity : FlutterActivity() {
         updates = null
         diagnostics?.setMethodCallHandler(null)
         diagnostics = null
-        geoCalls.entries.forEach {
-            if (geoCalls.remove(it.key, it.value)) it.value.cancel()
-        }
+        geoResonance.resetEngine()
         super.cleanUpFlutterEngine(flutterEngine)
     }
 
@@ -451,9 +476,7 @@ class MainActivity : FlutterActivity() {
         activeDiagnostics?.close()
         activeDiagnostics = null
         verifier.shutdownNow()
-        geoCalls.values.forEach { it.cancel() }
-        geoCalls.clear()
-        geoExecutor.shutdownNow()
+        geoResonance.close()
         super.onDestroy()
     }
 }
