@@ -120,9 +120,12 @@ class UiPerformance with WidgetsBindingObserver {
 
   void _onFrames(List<FrameTiming> timings) {
     final tracker = UiScreenTelemetry.instance.attribution;
-    // Confirm boundaries before attributing any frame in this delayed batch.
+    // Validate clock probes before attributing any frame in this delayed batch.
     for (final timing in timings) {
-      tracker.confirm(timing.timestampInMicroseconds(FramePhase.buildStart));
+      tracker.confirm(
+        timing.timestampInMicroseconds(FramePhase.buildStart),
+        timing.timestampInMicroseconds(FramePhase.buildFinish),
+      );
     }
     for (final timing in timings) {
       final build = timing.buildDuration.inMicroseconds;
@@ -130,7 +133,8 @@ class UiPerformance with WidgetsBindingObserver {
       if (build < 0 || raster < 0) continue;
       frames.record(build, raster);
       final start = timing.timestampInMicroseconds(FramePhase.buildStart);
-      final area = tracker.areaAt(start);
+      final finish = timing.timestampInMicroseconds(FramePhase.buildFinish);
+      final area = tracker.areaAt(start, finish);
       _areas.putIfAbsent(area, UiFrameStats.new).record(build, raster);
       if (area != FrameArea.unknown && area != FrameArea.transition &&
           tracker.nearFocus(start)) {
@@ -167,13 +171,29 @@ class UiPerformance with WidgetsBindingObserver {
 
   String _areaReport() {
     final telemetry = UiScreenTelemetry.instance;
-    final out = StringBuffer('FRAME PERFORMANCE V2 · aktuelle Sitzung\n'
-        'Zuordnung per Engine-Buildstart, nicht Callback-Zeit. '
-        'Grenzframes und Routenanimationen separat; '
-        'unknown = keine bestätigte Zeitgrenze. '
+    final tracker = telemetry.attribution;
+    final out = StringBuffer('FRAME PERFORMANCE V2 · Phase 10B.1 · aktuelle Sitzung\n'
+        'Zuordnung per monotonem Build-Intervall, nicht VSync-Ziel oder Callback-Zeit. '
+        'Bereichswechsel bis stabiler Frame-Grenze separat; '
         'Raster gehört zum selben Frame, kein Ursachenbeweis.\n');
-    out.writeln('Bestätigte Zeitgrenzen: '
-        '${telemetry.attribution.confirmedBoundaries}');
+    out.writeln('Uhrprüfung: bestätigt=${tracker.clockVerified ? 1 : 0} · '
+        'Uhrfehler=${tracker.clockFault ? 1 : 0} · '
+        'Build-Proben bestätigt=${tracker.confirmedProbes}/${FrameAttribution.requiredProbes} · '
+        'erfasst=${tracker.observedProbes} · offen=${tracker.pendingProbes} · '
+        'verdrängt=${tracker.droppedProbes} · mehrdeutig=${tracker.ambiguousProbes}');
+    out.writeln('Zuordnung: stabil=${tracker.attributed} · '
+        'transition=${tracker.transitions} · Grenzüberlappung=${tracker.overlaps} '
+        '(Teilmenge transition)');
+    out.writeln('unknown-Gründe: Uhr unbestätigt=${tracker.unverifiedClock} · '
+        'vor Kalibrierung=${tracker.beforeCalibration} · '
+        'Historie fehlt=${tracker.missingHistory} · '
+        'Bereich unbekannt=${tracker.unknownArea} · '
+        'ohne Build=${tracker.noBuild} · ungültiges Intervall=${tracker.invalidInterval}');
+    out.writeln('Zeitmarken: gespeichert=${tracker.retainedChanges} · '
+        'verdrängt=${tracker.droppedChanges} · verworfen=${tracker.rejectedMarkers}');
+    out.writeln('Ohne Build: möglicher Wiedergebrauch alter Layer-Trees; '
+        'kein sicherer Herkunftsbereich. Bestätigung erfordert drei verschiedene '
+        'Build-Intervalle mit je einer Probe innerhalb des Intervalls.');
     for (final area in FrameArea.values) {
       final stats = _areas[area];
       final focus = _nearFocus[area];
@@ -187,7 +207,7 @@ class UiPerformance with WidgetsBindingObserver {
             '${stats.rasterOver30} (Überlappung möglich)');
       }
       if (focus != null) {
-        out.writeln('  Fokusnähe (≤200 ms ab markiertem Frame): '
+        out.writeln('  Fokusnähe (≤200 ms nach Fokusereignis): '
             'n=${focus.frames} · >16,67 ms=${focus.over60Budget} · '
             '>33,33 ms=${focus.over30Budget}');
       }

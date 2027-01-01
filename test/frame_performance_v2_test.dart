@@ -6,40 +6,55 @@ import 'package:stream_box_tv/core/services/ui_performance.dart';
 import 'package:stream_box_tv/core/services/diagnostic_history.dart';
 
 void main() {
+  // The original scenarios now use independent in-build probes instead
+  // of exact VSync matches. The other test cases are unchanged.
   test('late frames keep their historical area, not current route', () {
     final history = FrameAttribution();
     history.boundary(100, FrameArea.home);
     history.boundary(200, FrameArea.transition);
     history.boundary(300, FrameArea.player);
+    history.probe(120);
+    history.probe(220);
+    history.probe(320);
     // Delayed and out-of-order engine timings.
-    history.confirm(300);
-    history.confirm(100);
-    history.confirm(200);
-    expect(history.areaAt(99), FrameArea.unknown);
-    expect(history.areaAt(100), FrameArea.transition);
-    expect(history.areaAt(150), FrameArea.home);
-    expect(history.areaAt(250), FrameArea.transition);
-    expect(history.areaAt(301), FrameArea.player);
-    expect(history.confirmedBoundaries, 3);
-    history.confirm(200);
-    expect(history.confirmedBoundaries, 3);
+    history.confirm(310, 330);
+    history.confirm(110, 130);
+    history.confirm(210, 230);
+    expect(history.areaAt(99, 100), FrameArea.unknown);
+    expect(history.areaAt(150, 160), FrameArea.home);
+    expect(history.areaAt(199, 205), FrameArea.transition);
+    expect(history.areaAt(250, 260), FrameArea.transition);
+    expect(history.areaAt(300, 305), FrameArea.transition);
+    expect(history.areaAt(301, 305), FrameArea.player);
+    expect(history.confirmedProbes, 3);
+    history.confirm(210, 230);
+    expect(history.confirmedProbes, 3);
   });
 
   test('unmatched clock, lost history and stale boundaries are not guessed', () {
     final history = FrameAttribution(capacity: 3);
     history.boundary(100, FrameArea.home);
-    history.confirm(100);
+    history.probe(120);
+    history.probe(140);
+    history.probe(160);
+    history.confirm(110, 130);
     history.boundary(200, FrameArea.player);
-    expect(history.areaAt(250), FrameArea.unknown);
-    history.confirm(201);
-    expect(history.areaAt(250), FrameArea.unknown);
+    expect(history.areaAt(250, 260), FrameArea.unknown);
+    history.confirm(201, 202);
+    expect(history.areaAt(250, 260), FrameArea.unknown);
+    history.confirm(130, 150);
+    history.confirm(150, 170);
+    expect(history.clockVerified, isTrue);
     history.boundary(300, FrameArea.drawer);
     history.boundary(400, FrameArea.settings);
-    history.boundary(350, FrameArea.home);
     expect(history.retainedChanges, 3);
-    expect(history.areaAt(150), FrameArea.unknown);
-    history.confirm(400);
-    expect(history.areaAt(401), FrameArea.settings);
+    expect(history.areaAt(150, 160), FrameArea.unknown);
+    expect(history.missingHistory, 1);
+    expect(history.areaAt(401, 405), FrameArea.settings);
+    history.boundary(350, FrameArea.home); // invalid monotonic marker
+    expect(history.retainedChanges, 3);
+    expect(history.clockFault, isTrue);
+    expect(history.areaAt(401, 405), FrameArea.unknown);
   });
 
   test('focus correlation uses frame clock and is bounded', () {

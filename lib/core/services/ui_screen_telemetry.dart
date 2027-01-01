@@ -1,3 +1,5 @@
+import 'dart:developer' show Timeline;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
@@ -6,8 +8,8 @@ import 'memory_lifecycle.dart' show MemoryRange;
 
 enum UiMemoryPoint { ordinary, reportStart, reportComposed, previewLayout }
 
-/// No per-frame hooks, timers or widget notifications. A boundary callback
-/// is queued only when a route, visible area or focus changes.
+/// No continuous frame hooks, timers or widget notifications. Record actual
+/// area changes; a post-frame commit is queued only for a new stable area.
 class UiScreenTelemetry extends NavigatorObserver {
   UiScreenTelemetry();
   static final instance = UiScreenTelemetry();
@@ -21,7 +23,8 @@ class UiScreenTelemetry extends NavigatorObserver {
   final _routes = <Route<dynamic>>[];
   Animation<double>? _animation;
   int _outgoing = 0;
-  bool _enabled = false, _queued = false, _focusPending = false;
+  bool _enabled = false, _queued = false;
+  int _areaRevision = 0, _lastProbeTarget = 0, _lastCommitTarget = 0;
   bool _explorer = false, _drawer = false, _foreground = true;
   FrameArea _report = FrameArea.reportPreparing;
   bool _previewReady = false;
@@ -62,6 +65,14 @@ class UiScreenTelemetry extends NavigatorObserver {
   void built(FrameArea area) {
     if (!_enabled) return;
     builds.update(area, (n) => n + 1, ifAbsent: () => 1);
+    // Existing root-build hooks are sufficient for bounded runtime probes.
+    if (!attribution.needsProbe) return;
+    final scheduler = SchedulerBinding.instance;
+    if (scheduler.schedulerPhase != SchedulerPhase.persistentCallbacks) return;
+    final target = scheduler.currentSystemFrameTimeStamp.inMicroseconds;
+    if (target <= _lastProbeTarget) return; // startup/warm-up or same frame
+    _lastProbeTarget = target;
+    attribution.probe(Timeline.now);
   }
 
   void reportBuilt() => built(_report);
@@ -82,8 +93,7 @@ class UiScreenTelemetry extends NavigatorObserver {
 
   void focusActivity() {
     if (!_enabled) return;
-    _focusPending = true;
-    _queueBoundary();
+    attribution.focusBoundary(Timeline.now);
   }
 
   FrameArea _resolve() {
@@ -100,45 +110,47 @@ class UiScreenTelemetry extends NavigatorObserver {
     };
   }
 
-  FrameArea get _frameArea =>
+  FrameArea get _frameArea => !_foreground ? FrameArea.unknown :
       _outgoing > 0 || (_animation != null &&
           _animation!.status != AnimationStatus.completed)
       ? FrameArea.transition : _logical;
 
-  FrameArea? _committed;
+  FrameArea? _observed;
   void _changed() {
     final next = _resolve();
     if (next != _logical) {
       _logical = next;
       _generation++;
     }
-    if (_enabled && _committed != _frameArea) _queueBoundary();
+    if (!_enabled || _observed == _frameArea) return;
+    final area = _frameArea;
+    _observed = area;
+    _areaRevision++;
+    // Invalidate the previous stable scene at the actual state change.
+    attribution.boundary(Timeline.now, area == FrameArea.unknown
+        ? FrameArea.unknown : FrameArea.transition);
+    _queueBoundary();
   }
 
   void _queueBoundary() {
-    if (_queued) return;
+    final area = _observed;
+    if (_queued || area == null || area == FrameArea.unknown ||
+        area == FrameArea.transition) return;
     _queued = true;
+    final revision = _areaRevision;
     SchedulerBinding.instance.addPostFrameCallback((_) {
       _queued = false;
-      // Raw engine timestamp from handleBeginFrame, NOT the adjusted
-      // callback timestamp (which can be affected by timeDilation).
-      final us = SchedulerBinding.instance.currentSystemFrameTimeStamp
+      final target = SchedulerBinding.instance.currentSystemFrameTimeStamp
           .inMicroseconds;
-      if (us <= 0) {
-        // Warm-up frames may not have a real engine timestamp. Wait for
-        // the next naturally scheduled frame; do not request one here.
+      // Do not commit older queued states after rapid changes. No forced
+      // frames: wait for the next naturally scheduled frame, if necessary.
+      if (revision != _areaRevision || target <= _lastCommitTarget) {
         _queueBoundary();
         return;
       }
-      final area = _frameArea;
-      if (_committed != area) {
-        attribution.boundary(us, area);
-        _committed = area;
-      }
-      if (_focusPending) {
-        _focusPending = false;
-        attribution.focusBoundary(us);
-      }
+      _lastCommitTarget = target;
+      // VSync target is only an identity guard, not a build timestamp.
+      attribution.boundary(Timeline.now, area);
     });
   }
 
