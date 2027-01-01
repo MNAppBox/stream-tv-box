@@ -580,7 +580,7 @@ class DiagnosticLog {
     }
     _counts.update(event, (n) => n + 1, ifAbsent: () => 1);
     final startupMap = values[Metric.vpnStartupMap]?.toInt();
-    if (startupMap != null && startupMap >= 1 && startupMap <= 3) {
+    if (startupMap != null && startupMap >= 1 && startupMap <= 5) {
       _vpnStartupCounts.update(startupMap, (n) => n + 1, ifAbsent: () => 1);
     }
     if (event == Event.warmRoute) {
@@ -743,6 +743,7 @@ class DiagnosticLog {
     'Stream Box TV – Hilfe & Fehlerbericht',
     'Sitzung: ${(now / 1000).toStringAsFixed(1)} s',
     'Erste Senderliste: ${_appReady == null ? "–" : "$_appReady ms"}',
+    'Messung Senderliste: erste nichtleere Liste ab Öffnen des Deutschland-Katalogs, unabhängig von VPN-Bereitschaft; kein Frame-Nachweis.',
     'VPN-Route: ${_verifiedRoute?.name ?? "–"}',
     'VPN-Routentest: ${_trialRoute?.name ?? "–"}',
     _summary('VPN-Bereitschaft', _starts[Event.vpnReady]),
@@ -841,8 +842,8 @@ class DiagnosticLog {
         'Nur importiertes Profil, kein OpenVPN-Fallback; tatsächliches Land '
         'muss der Auswahl entsprechen. Kein dauerhaftes Routenlernen. '
         'Für einen Vergleich getrennte App-Sitzungen verwenden.',
-    'VPN-Startkarte V2: ${List.generate(3, (i) => "${i + 1}=${_vpnStartupCounts[i + 1] ?? 0}").join(", ")} · warmRetainedVpn=$_warmRetainedCount · warmRetainedPlaying=$_warmRetainedPlaying',
-    'VPN-Startkarte V2: vpnStartupMap=1 kürzlich verifizierter Start bevorzugt, 2 nativer Bereitschaftsverlust innerhalb von 45 s (keine Ursachenbestimmung), 3 verifizierte öffentliche Route für die einmalige Standby-Vorbereitung bevorzugt; höchstens 12 Versuche pro VPNBook-Route, 2 h Gültigkeit. warmRetainedVpn=1 Rückfall auf bereits bereite VPN-Route angefordert, 2 Bild + laufender Player bei gleicher sitzungsbezogener Tunnel- und Routenkennung; kein Nachweis des Internet-Ausgangs. Standby: höchstens zwei sequenzielle Tunnelversuche ohne Übergabe; Start nur mit mindestens 4 s Restbudget (12 s insgesamt), zweiter Versuch nur bei geeignetem Fehler und nach bestätigter Trennung.\n'
+    'VPN-Startkarte V2: ${List.generate(5, (i) => "${i + 1}=${_vpnStartupCounts[i + 1] ?? 0}").join(", ")} · warmRetainedVpn=$_warmRetainedCount · warmRetainedPlaying=$_warmRetainedPlaying',
+    'VPN-Startkarte V2: vpnStartupMap=1 kürzlich verifizierter Start bevorzugt, 2 nativer Bereitschaftsverlust innerhalb von 45 s (keine Ursachenbestimmung), 3 verifizierte öffentliche Route für die einmalige Standby-Vorbereitung bevorzugt; 4 verifizierter Start bei Standby priorisiert, 5 Standby-Kandidat ohne aktive Verbindungs-/Geo-Abklingzeit priorisiert (kein Bereitschaftsnachweis); höchstens 12 Versuche pro VPNBook-Route, 2 h Gültigkeit. warmRetainedVpn=1 Rückfall auf bereits bereite VPN-Route angefordert, 2 Bild + laufender Player bei gleicher sitzungsbezogener Tunnel- und Routenkennung; kein Nachweis des Internet-Ausgangs. Standby: höchstens zwei sequenzielle Tunnelversuche ohne Übergabe; Start nur mit mindestens 4 s Restbudget (12 s insgesamt), zweiter Versuch nur bei geeignetem Fehler und nach bestätigter Trennung.\n'
     'VPN-Routenlernen: vpnGeoBackoffMs=temporäre Präferenz nach unklarer Netzwerk-Länderprüfung; vpnGeoBackoffActive=1 bisher erster Kandidat temporär zurückgestellt, anderer Kandidat gewählt. vpnDnsPressureCount=Manifest-DNS-Samples ab 1500 ms des ursprünglichen Kandidaten. Keine Sperre, kein Nachweis einer defekten Route.',
     _healthSummary(Tag.direct),
     _healthSummary(Tag.vpn),
@@ -914,4 +915,5 @@ class TrafficDelta {
     };
   }
 }
+
 

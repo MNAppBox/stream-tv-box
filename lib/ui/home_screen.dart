@@ -216,10 +216,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Future<void> _preview() async {
     try {
       var cached = await _playlist.localPreview();
-      if (mounted && cached == null && !_vpn.ready.value) {
+      if (mounted && cached == null) {
         try {
           final bundled = await _playlist.loadAssetPlaylist('assets/playlists/germany.m3u8');
-          if (bundled.isNotEmpty && !_vpn.ready.value) {
+          if (bundled.isNotEmpty) {
             _bundledPreview = true;
             cached = (items: bundled, stale: true);
           }
@@ -228,7 +228,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         }
       }
       final preview = cached;
-      if (!mounted || preview == null) return;
+      if (!mounted || preview == null || preview.items.isEmpty) return;
       setState(() {
         _previewing = !_vpn.ready.value;
         DiagnosticLog.instance.add(
@@ -237,6 +237,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           data: {Metric.count: preview.items.length},
         );
         _channels = preview.items;
+        // Catalog availability is independent of VPN readiness. This is
+        // local data only: logos, refresh and playback retain their guards.
+        _markEntry();
         _refreshWanted = true;
         _loading = false;
       });
@@ -521,7 +524,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
       if (!mounted || id != _revision) return;
       _playlistEvent(Event.playlistReady, timer: timer, count: items.length);
-      _markEntry();
+      if (items.isNotEmpty) _markEntry();
       _channels = items;
       _bundledPreview = false;
       _refreshWanted = true;
@@ -633,3 +636,4 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return _buildView(context);
   }
 }
+

@@ -190,19 +190,24 @@ class VpnService {
       _wgVerifiedAt != null && _now >= _wgVerifiedAt! &&
       _now - _wgVerifiedAt! < VpnStartupReliability.ttlMs;
 
-  bool _eligibleStartupRoute(String id) =>
+  bool _eligibleStandbyRoute(String id) =>
       !_memory.recentFailure(id, _now) &&
       !_routeQuality.coolingDown(id, _now) &&
       !_routeQuality.geoCoolingDown(id, _now) &&
-      !_geoCooldown.coolingDown(id, _clock.elapsedMilliseconds) &&
+      !_geoCooldown.coolingDown(id, _clock.elapsedMilliseconds);
+
+  bool _eligibleStartupRoute(String id) =>
+      _eligibleStandbyRoute(id) &&
       !_routeQuality.dnsPressure(id, _now) &&
       (_memory.live(id, _now) ?? 2) >= 2;
 
+  int? _legacyVerifiedMs(String id) => _routeQuality.readyMs(id, _now);
+
   bool _verifiedStartupRoute(String id) =>
-      _eligibleStartupRoute(id) &&
-      (_startupReliability.isProven(id, _now) ||
-       (!_startupReliability.hasEvidence(id, _now) &&
-        (_routeQuality.readyMs(id, _now) ?? 120001) <= 6000));
+      _startupReliability.standbyVerified(id, _now,
+        eligible: _standbyBudget.recovering
+            ? _eligibleStartupRoute : _eligibleStandbyRoute,
+        legacyVerifiedMs: _legacyVerifiedMs);
 
   bool get _hasVerifiedPublicStartup =>
       VpnStartupReliability.labels.any(_verifiedStartupRoute);
@@ -640,3 +645,4 @@ class VpnService {
 
   String _provider = '';
 }
+

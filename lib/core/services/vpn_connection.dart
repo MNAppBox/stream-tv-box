@@ -587,19 +587,31 @@ extension _VpnConnection on VpnService {
         final cooled = rotate
             ? labels
             : _geoCooldown.order(labels, _clock.elapsedMilliseconds);
+        final speculative = !_standbyBudget.allowsFallback &&
+            !_standbyBudget.recovering &&
+            !rotate && !_diagnosticActive && !trialActive;
         final learnedOrder = rotate || _diagnosticActive ? cooled :
-            _startupReliability.order(cooled, _now, eligible: _eligibleStartupRoute);
-        // Existing verified setup history can guide the first standby after
-        // upgrading, without fabricating V2 readiness samples.
-        final known = publicStandby && !_standbyBudget.allowsFallback
+            speculative
+                ? _startupReliability.standbyOrder(cooled, _now,
+                    eligible: _eligibleStandbyRoute,
+                    legacyVerifiedMs: _legacyVerifiedMs)
+                : _startupReliability.order(cooled, _now,
+                    eligible: _eligibleStartupRoute);
+        // Keep Phase 1A.2's recovery ordering intact.
+        final knownRecovery = _standbyBudget.recovering && publicStandby
             ? learnedOrder.where(_verifiedStartupRoute).firstOrNull : null;
-        final ordered = known == null ? learnedOrder :
-            [known, ...learnedOrder.where((id) => id != known)];
+        final ordered = knownRecovery == null ? learnedOrder :
+            [knownRecovery, ...learnedOrder.where((id) => id != knownRecovery)];
         if (cooled.isNotEmpty && ordered.isNotEmpty &&
             cooled.first != ordered.first) {
           log.add(Event.vpnStartupDecision,
             tag: DiagnosticLog.endpoint(ordered.first, group.first.source),
-            data: {Metric.vpnStartupMap: 1, ..._evidenceVpnContext()});
+            data: {
+              Metric.vpnStartupMap: speculative
+                  ? (_verifiedStartupRoute(ordered.first) ? 4 : 5)
+                  : 1,
+              ..._evidenceVpnContext(),
+            });
         }
         if (ranked.isNotEmpty && cooled.isNotEmpty &&
             cooled.first != ranked.first) {
@@ -773,22 +785,35 @@ extension _VpnConnection on VpnService {
           final cooledFallbacks = rotate ? orderedFallbacks : _geoCooldown.order(
             orderedFallbacks, _clock.elapsedMilliseconds,
           );
+          final speculativeFallback = !_standbyBudget.allowsFallback &&
+              !_standbyBudget.recovering && !rotate && !_diagnosticActive && !trialActive;
           final rankedFallbacks = rotate || _diagnosticActive ? cooledFallbacks :
-              _startupReliability.order(cooledFallbacks, _now, eligible: _eligibleStartupRoute);
-          final fallbacks = !rotate &&
+              _startupReliability.order(cooledFallbacks, _now,
+                  eligible: _eligibleStartupRoute);
+          final standbyFallbacks = speculativeFallback
+              ? _startupReliability.standbyOrder(cooledFallbacks, _now,
+                  eligible: _eligibleStandbyRoute,
+                  legacyVerifiedMs: _legacyVerifiedMs)
+              : rankedFallbacks;
+          // Prioritize verified readiness in the last speculative slot.
+          // Otherwise preserve host/protocol diversity after a geo failure.
+          final verifiedFallback = speculativeFallback &&
+              standbyFallbacks.isNotEmpty &&
+              _verifiedStartupRoute(standbyFallbacks.first);
+          final fallbacks = !rotate && !verifiedFallback &&
                   server.source == 'VPNBook' && geoTransportFailed
               ? GeoCandidateCooldown.diversifyTransport(
-                  rankedFallbacks, server.label,
+                  standbyFallbacks, server.label,
                   eligible: (id) =>
                       !_memory.recentFailure(id, _now) &&
                       !_routeQuality.coolingDown(id, _now) &&
                       !_routeQuality.geoCoolingDown(id, _now) &&
                       !_geoCooldown.coolingDown(id, _clock.elapsedMilliseconds),
                 )
-              : rankedFallbacks;
+              : standbyFallbacks;
           final diversified = fallbacks.isNotEmpty &&
-              rankedFallbacks.isNotEmpty &&
-              fallbacks.first != rankedFallbacks.first;
+              standbyFallbacks.isNotEmpty &&
+              fallbacks.first != standbyFallbacks.first;
           if (fallbacks.isNotEmpty && alternatives.isNotEmpty &&
               (diversified || fallbacks.first != alternatives.first)) {
             log.add(Event.vpnFallbackOrder,
@@ -798,7 +823,9 @@ extension _VpnConnection on VpnService {
                 if (diversified) Metric.vpnFallbackReason: 1,
                 if (!diversified && cooledFallbacks.isNotEmpty &&
                     cooledFallbacks.first != fallbacks.first)
-                  Metric.vpnStartupMap: 1,
+                  Metric.vpnStartupMap: speculativeFallback
+                      ? (verifiedFallback ? 4 : 5)
+                      : 1,
                 ..._evidenceVpnContext(),
               });
           }
@@ -852,3 +879,4 @@ extension _VpnConnection on VpnService {
     }
   }
 }
+

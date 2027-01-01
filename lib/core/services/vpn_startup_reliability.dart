@@ -117,6 +117,61 @@ class VpnStartupReliability {
     return [best, ...original.where((id) => id != best)];
   }
 
+  /// Speculative preparation has only 12 seconds. Prefer a confirmed
+  /// successful startup to playback-driven exploration. Hard connection
+  /// and geographic cooldowns are supplied by the service; no route is
+  /// removed from the fallback list. Legacy verified timings are used
+  /// only when there is no newer readiness evidence for that route.
+  bool standbyVerified(
+    String id,
+    int now, {
+    required bool Function(String) eligible,
+    required int? Function(String) legacyVerifiedMs,
+  }) {
+    if (!labels.contains(id) || !eligible(id)) return false;
+    if (hasEvidence(id, now)) return isProven(id, now);
+    final ms = legacyVerifiedMs(id);
+    return ms != null && ms > 0 && ms <= 6000;
+  }
+
+  List<String> standbyOrder(
+    List<String> original,
+    int now, {
+    required bool Function(String) eligible,
+    required int? Function(String) legacyVerifiedMs,
+  }) {
+    if (original.length < 2 || original.any((id) => !labels.contains(id))) {
+      return List.of(original);
+    }
+    final proven = original
+        .where((id) => eligible(id) && isProven(id, now))
+        .toList();
+    String? best;
+    if (proven.isNotEmpty) {
+      // Retain order()'s evidence and hysteresis rules within the verified
+      // tier; older source performance cannot promote an unverified route.
+      best = order(proven, now, eligible: eligible).first;
+    } else {
+      int? bestMs;
+      for (final id in original) {
+        if (!eligible(id) || hasEvidence(id, now)) continue;
+        final ms = legacyVerifiedMs(id);
+        if (ms == null || ms <= 0 || ms > 6000) continue;
+        if (bestMs == null || ms < bestMs) {
+          best = id;
+          bestMs = ms;
+        }
+      }
+    }
+    // With no verified candidate avoid a cooled route where possible,
+    // preserving the existing baseline among available candidates.
+    best ??= original.where(eligible).firstOrNull;
+    final selected = best;
+    return selected == null
+        ? List.of(original)
+        : [selected, ...original.where((id) => id != selected)];
+  }
+
   String encode() => jsonEncode({
     for (final e in _samples.entries)
       e.key: [
@@ -152,3 +207,4 @@ class VpnStartupReliability {
     }
   }
 }
+

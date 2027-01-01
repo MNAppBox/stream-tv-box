@@ -218,6 +218,9 @@ int runPhase4FChecks() {
   log.add(Event.vpnStartupDecision, data: {Metric.vpnStartupMap: 1});
   log.add(Event.networkLost, data: {Metric.vpnStartupMap: 2});
   log.add(Event.vpnStartupDecision, data: {Metric.vpnStartupMap: 3});
+  log.add(Event.vpnStartupDecision, data: {Metric.vpnStartupMap: 4});
+  log.add(Event.vpnFallbackOrder, data: {Metric.vpnStartupMap: 5});
+  log.add(Event.vpnStartupDecision, data: {Metric.vpnStartupMap: 6});
   log.add(
     Event.warmRoute,
     data: {Metric.warmRouteOutcome: 3, Metric.warmRetainedVpn: 1},
@@ -232,7 +235,7 @@ int runPhase4FChecks() {
   }
   expect(
     log.report().contains(
-      'VPN-Startkarte V2: 1=1, 2=1, 3=1 · warmRetainedVpn=1 · warmRetainedPlaying=1',
+      'VPN-Startkarte V2: 1=1, 2=1, 3=1, 4=1, 5=1 · warmRetainedVpn=1 · warmRetainedPlaying=1',
     ),
     true,
     'Map and retained fallback counters survive detail truncation',
@@ -246,3 +249,4 @@ int runPhase4FChecks() {
 }
 
 void main() => print('Phase 4F: ${runPhase4FChecks()} checks PASS');
+

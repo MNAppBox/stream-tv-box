@@ -160,6 +160,7 @@ class VpnStandbyBudget {
   int _recoveryDeadlineMs = standbyLimitMs;
   // True only for foreground ownership. Speculative admission is separate.
   bool get allowsFallback => !_speculative;
+  bool get recovering => _recovery;
   static const standbyLimitMs = 12000;
   static const minimumRemainingMs = 4000;
   static const maxSpeculativeAttempts = 2;
@@ -333,3 +334,4 @@ class VpnRetryWindow {
   void failed(int now) => _failedAt = now;
   void clear() => _failedAt = null;
 }
+
