@@ -137,11 +137,35 @@ class VpnRouteBarrier {
   }
 }
 
-/// Speculative home ownership permits only one candidate. A foreground
-/// handoff restores the normal attempt budget without restarting the run.
+/// One speculative home run may admit a second candidate only after a clean
+/// stop and with sufficient remaining time. Foreground handoff restores the
+/// existing normal attempt policy without restarting the run.
 class VpnStandbyBudget {
   bool _speculative = false;
+  // True only for foreground ownership. Speculative admission is separate.
   bool get allowsFallback => !_speculative;
+  static const standbyLimitMs = 12000;
+  static const minimumRemainingMs = 4000;
+  static const maxSpeculativeAttempts = 2;
+
+  /// [attempts] includes WireGuard and OpenVPN, not discovery requests.
+  /// Only call at a clean admission point; this does not cancel native work.
+  bool mayAdmit({required int elapsedMs, required int attempts}) =>
+      !_speculative ||
+      (elapsedMs >= 0 &&
+          elapsedMs <= standbyLimitMs - minimumRemainingMs &&
+          attempts >= 0 &&
+          attempts < maxSpeculativeAttempts);
+
+  bool mayRetry({
+    required int elapsedMs,
+    required int attempts,
+    required bool retryable,
+    required bool cleanStop,
+  }) =>
+      !_speculative ||
+      (cleanStop && retryable && attempts == 1 &&
+          mayAdmit(elapsedMs: elapsedMs, attempts: attempts));
 
   void select({required bool enabled, required bool speculative}) {
     _speculative = enabled && speculative;
@@ -153,6 +177,20 @@ class VpnStandbyBudget {
   bool shouldBackoff({required bool cleanStop}) => !_speculative || !cleanStop;
 
   void promote() => _speculative = false;
+}
+
+/// A readiness listener may cancel an idle lease or change the mode. Allow
+/// those synchronous listeners and their queued microtasks to settle before
+/// dispatching automatic recovery. The caller rechecks its revision then.
+class VpnLossRecovery {
+  static void defer({
+    required bool Function() stillNeeded,
+    required void Function() start,
+  }) {
+    scheduleMicrotask(() {
+      if (stillNeeded()) start();
+    });
+  }
 }
 
 /// Separate attempt admission from the lifetime of an admitted tunnel.

@@ -373,6 +373,16 @@ extension _VpnConnection on VpnService {
     _provider = '';
     var step = 'V01 · VPN-Start';
     var standbyCleanStop = false;
+    bool mayAdmitStandby() => _standbyBudget.mayAdmit(
+      elapsedMs: _elapsed.elapsedMilliseconds,
+      attempts: _attempts,
+    );
+    bool mayRetryStandby(bool retryable) => _standbyBudget.mayRetry(
+      elapsedMs: _elapsed.elapsedMilliseconds,
+      attempts: _attempts,
+      retryable: retryable,
+      cleanStop: true, // only evaluated after _stop() and _guardVpn()
+    );
     final rotateFromWireGuard = rotate && _wgOwned;
     const again = 'Neuer Versuch in 2 Minuten.';
     try {
@@ -453,9 +463,15 @@ extension _VpnConnection on VpnService {
           await _stop();
           _guardVpn(revision);
         }
+        if (!mayAdmitStandby()) {
+          standbyCleanStop = true;
+          message.value = 'VPN-Standby · Zeitbudget erreicht';
+          return;
+        }
         step = 'WG01 · WireGuard';
         final profileRevision = _wgProfileRevision;
         var localGeoBusy = false;
+        var standbyWireGuardRetryable = false;
         try {
           if (await _tryWireGuard(revision)) {
             if (ready.value) _wgRetry.clear();
@@ -471,6 +487,15 @@ extension _VpnConnection on VpnService {
               ..._evidenceVpnContext()},
           );
           localGeoBusy = GeoRecheck.localBusy(e);
+          standbyWireGuardRetryable = !localGeoBusy &&
+              (GeoRecheck.temporary(e) ||
+               e is VpnFailure &&
+                   const {
+                     'WireGuard-Netzwerk fehlt',
+                     'WireGuard-Handshake fehlt',
+                     'WireGuard getrennt',
+                     'Android-VPN-Netzwerk nicht verfügbar',
+                   }.contains(e.detail));
           if (!trialActive && !localGeoBusy) _wgVerifiedAt = null;
           _previous = 'WireGuard · Verbindung fehlgeschlagen';
         }
@@ -490,7 +515,7 @@ extension _VpnConnection on VpnService {
         if (profileRevision == _wgProfileRevision) {
           _wgRetry.failed(_clock.elapsedMilliseconds);
         }
-        if (!_standbyBudget.allowsFallback) {
+        if (!mayRetryStandby(standbyWireGuardRetryable)) {
           standbyCleanStop = true;
           message.value = 'VPN-Standby · Vorbereitung beendet';
           return;
@@ -519,6 +544,11 @@ extension _VpnConnection on VpnService {
       final budget = VpnAttemptBudget();
       providers: for (final fetch in [sources.book, sources.gate]) {
         if (!budget.allows(_clock.elapsedMilliseconds)) break;
+        if (!mayAdmitStandby()) {
+          standbyCleanStop = true;
+          message.value = 'VPN-Standby · Zeitbudget erreicht';
+          return;
+        }
         final watch = Stopwatch()..start();
         final tag = providerIndex++ == 0 ? Tag.vpnBook : Tag.vpnGate;
         final group = await _intent.untilChanged(fetch());
@@ -593,6 +623,11 @@ extension _VpnConnection on VpnService {
         while (pending.isNotEmpty) {
           _guardVpn(revision);
           final server = pending.removeAt(0);
+          if (!mayAdmitStandby()) {
+            standbyCleanStop = true;
+            message.value = 'VPN-Standby · Zeitbudget erreicht';
+            return;
+          }
           if (!budget.start(_clock.elapsedMilliseconds)) {
             log.add(Event.vpnAttemptDeferred,
               tag: DiagnosticLog.endpoint(server.label, server.source),
@@ -605,6 +640,7 @@ extension _VpnConnection on VpnService {
           var badLogin = false;
           var geoTransportFailed = false;
           var localGeoBusy = false;
+          var standbyRetryable = false;
           final attemptClock = Stopwatch()..start();
           try {
             // Stop at the first connected tunnel with a verified German exit.
@@ -658,6 +694,13 @@ extension _VpnConnection on VpnService {
               _geoCooldown.failed(server.label, _clock.elapsedMilliseconds);
             }
             badLogin = server.user != null && why.contains('auth_failed');
+            // No speculative retry for permission/authentication or local
+            // contention. Only the existing recognized transport/geo faults.
+            standbyRetryable = !badLogin && !localGeoBusy &&
+                !why.contains('abgebrochen') &&
+                !why.contains('Tunnel getrennt') &&
+                !why.contains('denied') &&
+                (RouteMemory.rememberFailure(why) || geoTransportFailed);
             if (!_diagnosticActive && !badLogin && !localGeoBusy &&
                 !why.contains('abgebrochen') &&
                 !why.contains('Tunnel getrennt') &&
@@ -680,9 +723,9 @@ extension _VpnConnection on VpnService {
           await _stop();
           _guardVpn(revision);
           budget.stopped(_clock.elapsedMilliseconds);
-          // Home preparation may attempt only one candidate unless a
-          // foreground selection has taken ownership during the run.
-          if (!_standbyBudget.allowsFallback) {
+          // A second speculative candidate is admitted only after the
+          // verified stop, for a recognized fault and within the same budget.
+          if (!mayRetryStandby(standbyRetryable)) {
             standbyCleanStop = true;
             message.value = 'VPN-Standby · Vorbereitung beendet';
             return;

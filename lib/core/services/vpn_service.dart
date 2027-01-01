@@ -458,12 +458,18 @@ class VpnService {
     if (earlyLoss) unawaited(_saveStartupReliability());
     DiagnosticLog.instance.add(Event.networkLost, tag: Tag.vpn,
       data: {..._evidenceVpnContext(), if (earlyLoss) Metric.vpnStartupMap: 2});
+    final revision = _intent.revision;
     ready.value = false;
+    if (!_intent.current(revision, vpn: true)) return;
     message.value = 'VPN unterbrochen …';
     if (_busy) {
       _lostWhileBusy = true;
     } else {
-      unawaited(_run());
+      VpnLossRecovery.defer(
+        stillNeeded: () => _intent.current(revision, vpn: true) &&
+            _enabled && !ready.value && !_busy,
+        start: () => unawaited(_run()),
+      );
     }
   }
 
