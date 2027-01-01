@@ -201,7 +201,10 @@ class _QuickChannelDrawerState extends State<QuickChannelDrawer> {
                 child: ExcludeFocus(
                   child: RepaintBoundary(
                     child: Material(
-                      color: const Color(0xF510171C),
+                      key: const ValueKey('quick-channel-drawer-panel'),
+                      // Avoid blending the panel background with the changing
+                      // video. Keep the existing scrim and focus behavior.
+                      color: const Color(0xFF10171C),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
