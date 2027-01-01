@@ -112,7 +112,9 @@ class MainActivity : FlutterActivity() {
                                     else -> 3
                                 },
                                 "geoQueueDepth" to counts[0],
-                                "geoRunningCount" to counts[1]
+                                "geoRunningCount" to counts[1],
+                                "geoActiveWorkers" to counts[2],
+                                "geoRetiredWorkers" to counts[3]
                             ))
                         }
                     }
@@ -198,12 +200,10 @@ class MainActivity : FlutterActivity() {
                                     if (byteCount >= 0L) intervals["geoBodyBytes"] = byteCount
                                 }
                             }
+                            val dns = BoundGeoDns(network)
                             val probe = geoClient.newBuilder().eventListener(listener)
                                 .socketFactory(network.socketFactory)
-                                .dns(object : okhttp3.Dns {
-                                    override fun lookup(hostname: String): List<java.net.InetAddress> =
-                                        network.getAllByName(hostname).toList()
-                                })
+                                .dns(dns)
                                 .build().newCall(request)
                             val enqueuedAt = android.os.SystemClock.elapsedRealtime()
                             val admission = geoResonance.submit(token, backup.toString(), { job ->
@@ -216,6 +216,7 @@ class MainActivity : FlutterActivity() {
                                     "geoHttpStatus" to httpStatus.get(),
                                     "geoProbeMs" to android.os.SystemClock.elapsedRealtime() - startedAt,
                                     "geoQueueWaitMs" to queueMs,
+                                    "geoDnsMode" to dns.mode(),
                                     "geoConnectAttempts" to connects,
                                     "geoConnectFailures" to connectFailures
                                 ) + intervals.toMap()
@@ -227,10 +228,12 @@ class MainActivity : FlutterActivity() {
                                     }
                                 }
                             }, {
+                                dns.cancel()
                                 probe.cancel()
                                 result.success(mapOf("error" to "Geo-Prüfung abgebrochen"))
                             })
                             if (admission != UrgentResonanceQueue.Admission.ACCEPTED) {
+                                dns.cancel()
                                 probe.cancel()
                                 result.success(mapOf("error" to
                                     if (admission == UrgentResonanceQueue.Admission.STALE)

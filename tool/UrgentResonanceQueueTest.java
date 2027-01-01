@@ -48,6 +48,8 @@ public final class UrgentResonanceQueueTest {
             }
             check(q.status("new")[0] == 2, "two pending");
             check(q.status("new")[1] == 0, "old workers not attributed");
+            check(q.status("new")[2] == 2, "global workers visible");
+            check(q.status("new")[3] == 2, "retired workers visible");
             check(q.submit("new", "a", job -> {}, () -> {}) == UrgentResonanceQueue.Admission.BUSY, "duplicate");
             check(q.submit("new", "c", job -> {}, () -> {}) == UrgentResonanceQueue.Admission.BUSY, "capacity");
             check(!q.begin("old", 1), "old begin rejected");

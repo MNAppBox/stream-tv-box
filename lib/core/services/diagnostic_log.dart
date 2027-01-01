@@ -287,6 +287,9 @@ enum Metric {
   geoResonanceOutcome,
   geoQueueDepth,
   geoRunningCount,
+  geoActiveWorkers,
+  geoRetiredWorkers,
+  geoDnsMode,
 }
 
 enum AppErrorKind {
@@ -814,7 +817,7 @@ class DiagnosticLog {
     'VPN-Routenprüfung: vpnRoutePhase=1 vor Länderprüfung, 2 nach Trennen; '
         'vpnTransport=1 VPN, 0 direkt; privateDnsActive und privateDnsStrict basieren auf Android-LinkProperties. '
         'geoResult=1 DE, 2 nicht DE, 3 keine gültige Antwort, 4 Route gewechselt, 5 lokale Geo-Prüfung belegt, 6 erwartetes Nicht-DE-Testland bestätigt. vpnAttemptDeferred=Versuchslimit erreicht; vpnRetryDeferred=automatische Wiederholung verzögert; geoHttpStage wie httpStage; geoHttpStatus=HTTP-Code; geoProbeResult=9 HTTP-Fehler. Fehlende Werte sind unbekannt.',
-    'Urgent Resonance: vpnGeoResonance: 1 laufend, 2 wartend, 3 keine offene Anfrage, 4 Gruppe/Pfad ungültig; geoQueueDepth und geoRunningCount nur eigene Gruppe, geoQueueWaitMs Wartezeit bis Workerstart. Kein neuer Tunnel, kein Ländernachweis.',
+    'Urgent Resonance: vpnGeoResonance: 1 laufend, 2 wartend, 3 keine offene Anfrage, 4 Gruppe/Pfad ungültig; geoQueueDepth und geoRunningCount nur eigene Gruppe, geoQueueWaitMs Wartezeit bis Workerstart; geoActiveWorkers tatsächlich ausführende Worker aller Gruppen, geoRetiredWorkers davon bereits abgebrochen (Momentaufnahme); geoDnsMode=1 gebundener synchroner Resolver, 2 gebundener abbrechbarer Resolver (konfiguriert, kein DNS-Nachweis). Kein neuer Tunnel, kein Ländernachweis.',
     'Quellenaktualisierung (Anzahl je Ergebnis): ${_sourceRefreshCounts.isEmpty ? "–" : _sourceRefreshCounts.entries.map((e) => "${e.key}=${e.value}").join(", ")}',
     'Quellenaktualisierung: sourceRefreshOutcome=1 neuer Link, 2 unverändert, '
         '3 keine eindeutige Identität im Katalog, 4 mehrere URLs, 5 Link abgelehnt, '

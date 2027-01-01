@@ -3,6 +3,8 @@ package com.example.stream_box_tv;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -17,6 +19,7 @@ public final class UrgentResonanceQueue {
             CAPACITY, CAPACITY, 0, TimeUnit.MILLISECONDS,
             new ArrayBlockingQueue<>(CAPACITY));
     private final Map<String, Job> jobs = new HashMap<>();
+    private final Set<Job> executing = ConcurrentHashMap.newKeySet();
     private String token;
     private boolean closed;
     private long lastSequence;
@@ -38,8 +41,13 @@ public final class UrgentResonanceQueue {
         }
 
         @Override public void run() {
+            executing.add(this);
             started = true;
-            if (!cancelled) operation.accept(this);
+            try {
+                if (!cancelled) operation.accept(this);
+            } finally {
+                executing.remove(this);
+            }
         }
 
         /** Activity thread only. Cancellation has already replied. */
@@ -100,15 +108,21 @@ public final class UrgentResonanceQueue {
         for (Job job : old) job.cancel();
     }
 
-    /** Counts owned pending/running probes, never cancelled older workers. */
+    /** Owned pending/started probes, then global executing/retired workers.
+     * Global counts are a concurrent snapshot, not an atomic history. */
     public int[] status(String group) {
-        if (!owns(group)) return new int[] {-1, -1};
+        if (!owns(group)) return new int[] {-1, -1, -1, -1};
         int pending = 0, running = 0;
         for (Job job : jobs.values()) {
             if (job.started) running++;
             else pending++;
         }
-        return new int[] {pending, running};
+        int active = 0, retired = 0;
+        for (Job job : executing) {
+            active++;
+            if (job.cancelled) retired++;
+        }
+        return new int[] {pending, running, active, retired};
     }
 
     public void resetEngine() {

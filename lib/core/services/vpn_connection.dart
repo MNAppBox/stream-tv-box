@@ -130,6 +130,8 @@ extension _VpnConnection on VpnService {
           Metric.geoResonanceOutcome: status,
           Metric.geoQueueDepth: reply?['geoQueueDepth'] as int?,
           Metric.geoRunningCount: reply?['geoRunningCount'] as int?,
+          Metric.geoActiveWorkers: reply?['geoActiveWorkers'] as int?,
+          Metric.geoRetiredWorkers: reply?['geoRetiredWorkers'] as int?,
         });
       } catch (_) {
         // Observational pulse: never start or extend any network request.
@@ -191,7 +193,7 @@ extension _VpnConnection on VpnService {
                 Metric.geoDnsMs, Metric.geoConnectMs, Metric.geoTlsMs,
                 Metric.geoHeadersMs, Metric.geoBodyMs, Metric.geoBodyBytes,
                 Metric.geoConnectAttempts, Metric.geoConnectFailures,
-                Metric.geoQueueWaitMs,
+                Metric.geoQueueWaitMs, Metric.geoDnsMode,
               ])
                 if (reply?[m.name] is int) m: reply![m.name] as int,
             },
