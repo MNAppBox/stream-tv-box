@@ -94,8 +94,17 @@ class MainActivity : FlutterActivity() {
                     }
                     "vpnGeoCancel" -> {
                         val token = requireNotNull(call.argument<String>("token"))
-                        geoResonance.cancel(token)
-                        result.success(null)
+                        val counts = geoResonance.cancelObserved(token)
+                        result.success(if (counts[0] == 0) mapOf("geoCancelOwned" to 0)
+                            else mapOf(
+                                "geoCancelOwned" to 1,
+                                "geoCancelRequests" to counts[1],
+                                "geoCancelDnsWaits" to counts[2],
+                                "geoCancelActiveBefore" to counts[3],
+                                "geoCancelActiveAfter" to counts[4],
+                                "geoActiveWorkers" to counts[5],
+                                "geoRetiredWorkers" to counts[6]
+                            ))
                     }
                     "vpnGeoResonance" -> {
                         val token = requireNotNull(call.argument<String>("token"))
@@ -206,7 +215,7 @@ class MainActivity : FlutterActivity() {
                                 .dns(dns)
                                 .build().newCall(request)
                             val enqueuedAt = android.os.SystemClock.elapsedRealtime()
-                            val admission = geoResonance.submit(token, backup.toString(), { job ->
+                            val admission = geoResonance.submitObserved(token, backup.toString(), { job ->
                                 val queueMs = android.os.SystemClock.elapsedRealtime() - enqueuedAt
                                 // Revalidate the exact network before DNS/socket work.
                                 val reply = if (geoNetwork(handle) == network) boundGeo(probe)
@@ -228,9 +237,14 @@ class MainActivity : FlutterActivity() {
                                     }
                                 }
                             }, {
-                                dns.cancel()
-                                probe.cancel()
-                                result.success(mapOf("error" to "Geo-Prüfung abgebrochen"))
+                                val released = dns.cancel()
+                                try {
+                                    probe.cancel()
+                                    result.success(mapOf("error" to "Geo-Prüfung abgebrochen"))
+                                } catch (_: RuntimeException) {
+                                    // A detached result must not hide a closed DNS gate.
+                                }
+                                released
                             })
                             if (admission != UrgentResonanceQueue.Admission.ACCEPTED) {
                                 dns.cancel()

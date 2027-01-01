@@ -10,6 +10,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.function.BooleanSupplier;
 
 /** Two geo workers, at most two waiting probes. Control methods run on the
  * activity thread; workers publish completion back to that thread. */
@@ -29,11 +30,11 @@ public final class UrgentResonanceQueue {
     public final class Job implements Runnable {
         private final String group, provider;
         private final Consumer<Job> operation;
-        private final Runnable cancellation;
+        private final BooleanSupplier cancellation;
         private volatile boolean cancelled, started;
 
         private Job(String group, String provider, Consumer<Job> operation,
-                    Runnable cancellation) {
+                    BooleanSupplier cancellation) {
             this.group = group;
             this.provider = provider;
             this.operation = operation;
@@ -58,11 +59,12 @@ public final class UrgentResonanceQueue {
             return true;
         }
 
-        private void cancel() {
+        private boolean cancel() {
             cancelled = true;
             executor.remove(this);
-            try { cancellation.run(); } catch (RuntimeException ignored) {
+            try { return cancellation.getAsBoolean(); } catch (RuntimeException ignored) {
                 // A detached Flutter result must not prevent other cancellations.
+                return false;
             }
         }
     }
@@ -83,6 +85,15 @@ public final class UrgentResonanceQueue {
 
     public Admission submit(String group, String provider,
                             Consumer<Job> operation, Runnable cancellation) {
+        return submitObserved(group, provider, operation, () -> {
+            cancellation.run();
+            return false;
+        });
+    }
+
+    /** Cancellation callback returns whether it closed a pending DNS gate. */
+    public Admission submitObserved(String group, String provider,
+                            Consumer<Job> operation, BooleanSupplier cancellation) {
         if (!owns(group)) return Admission.STALE;
         if (jobs.containsKey(provider) || jobs.size() >= CAPACITY)
             return Admission.BUSY;
@@ -101,6 +112,28 @@ public final class UrgentResonanceQueue {
         if (owns(group)) cancelAll();
     }
 
+    /** No new wait: snapshots of this group's executing workers around
+     * existing cancellation, with number of pending DNS gates closed.
+     * A stale token never cancels or observes a successor. */
+    public int[] cancelObserved(String group) {
+        if (!owns(group)) return new int[] {0};
+        int before = executingCount(group);
+        token = null;
+        ArrayList<Job> old = new ArrayList<>(jobs.values());
+        jobs.clear();
+        int dns = 0;
+        for (Job job : old) if (job.cancel()) dns++;
+        int after = executingCount(group);
+        int[] global = executingStatus();
+        return new int[] {1, old.size(), dns, before, after, global[0], global[1]};
+    }
+
+    private int executingCount(String group) {
+        int count = 0;
+        for (Job job : executing) if (group.equals(job.group)) count++;
+        return count;
+    }
+
     public void cancelAll() {
         token = null;
         ArrayList<Job> old = new ArrayList<>(jobs.values());
@@ -117,12 +150,17 @@ public final class UrgentResonanceQueue {
             if (job.started) running++;
             else pending++;
         }
+        int[] global = executingStatus();
+        return new int[] {pending, running, global[0], global[1]};
+    }
+
+    private int[] executingStatus() {
         int active = 0, retired = 0;
         for (Job job : executing) {
             active++;
             if (job.cancelled) retired++;
         }
-        return new int[] {pending, running, active, retired};
+        return new int[] {active, retired};
     }
 
     public void resetEngine() {

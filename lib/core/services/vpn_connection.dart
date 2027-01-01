@@ -89,11 +89,29 @@ extension _VpnConnection on VpnService {
     var routeInvalid = false;
     final pulses = <Timer>[];
     Future<void>? cancellation;
+    final cancelEvidence = <Metric, int>{};
     Future<void> cancelProbes() => cancellation ??= (() async {
       try {
-        await VpnService._routeBridge.invokeMethod<void>(
+        final reply = await VpnService._routeBridge
+            .invokeMapMethod<String, Object?>(
           'vpnGeoCancel', {'token': token},
         ).timeout(const Duration(milliseconds: 750));
+        final owned = reply?['geoCancelOwned'];
+        if (owned is int && (owned == 0 || owned == 1)) {
+          cancelEvidence[Metric.geoCancelOwned] = owned;
+          if (owned == 1) {
+            for (final m in [
+              Metric.geoCancelRequests, Metric.geoCancelDnsWaits,
+              Metric.geoCancelActiveBefore, Metric.geoCancelActiveAfter,
+              Metric.geoActiveWorkers, Metric.geoRetiredWorkers,
+            ]) {
+              final value = reply?[m.name];
+              if (value is int && value >= 0 && value <= 2) {
+                cancelEvidence[m] = value;
+              }
+            }
+          }
+        }
       } catch (_) {
         // Native calls still have their own bounded request timeout.
       }
@@ -250,6 +268,7 @@ extension _VpnConnection on VpnService {
           Metric.durationMs: watch.elapsedMilliseconds,
           ...evidence,
           Metric.geoResult: outcome,
+          ...cancelEvidence,
         },
       );
     }

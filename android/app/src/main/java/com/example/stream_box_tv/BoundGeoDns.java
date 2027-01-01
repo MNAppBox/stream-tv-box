@@ -33,10 +33,12 @@ public final class BoundGeoDns implements Dns {
         return Build.VERSION.SDK_INT >= 29 ? 2 : 1;
     }
 
-    public void cancel() {
+    /** True if a pending application DNS gate was released; not a
+     * confirmation of platform resolver or worker termination. */
+    public boolean cancel() {
         cancelled.set(true);
         GeoDnsWait<List<InetAddress>> wait = active.get();
-        if (wait != null) wait.cancel();
+        return wait != null && wait.cancel();
     }
 
     @Override public List<InetAddress> lookup(String hostname) throws UnknownHostException {

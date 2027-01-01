@@ -27,10 +27,10 @@ public final class GeoDnsWaitTest {
         GeoDnsWait<String> ready = new GeoDnsWait<>(cancelled::incrementAndGet);
         ready.complete("answer");
         check("answer".equals(ready.await(300)), "success");
-        ready.cancel();
+        check(!ready.cancel(), "completed gate not counted");
         ready.complete("late");
         rejects(ready, 300);
-        ready.cancel();
+        check(!ready.cancel(), "duplicate gate not counted");
         check(cancelled.get() == 1, "idempotent cancellation");
         GeoDnsWait<String> expired = new GeoDnsWait<>(cancelled::incrementAndGet);
         rejects(expired, 10);
@@ -48,6 +48,7 @@ public final class GeoDnsWaitTest {
         check(true, "cancellation hook failure cannot reopen");
         UrgentResonanceQueue q = new UrgentResonanceQueue();
         CountDownLatch occupied = new CountDownLatch(2), successors = new CountDownLatch(2);
+        CountDownLatch oldDone = new CountDownLatch(2);
         AtomicInteger oldExited = new AtomicInteger();
         AtomicReference<Throwable> workerError = new AtomicReference<>();
         try {
@@ -55,20 +56,31 @@ public final class GeoDnsWaitTest {
             GeoDnsWait<String> a = new GeoDnsWait<>(() -> {});
             GeoDnsWait<String> b = new GeoDnsWait<>(() -> {});
             for (GeoDnsWait<String> gate : java.util.Arrays.asList(a, b)) {
-                check(q.submit("old", gate == a ? "a" : "b", job -> {
+                check(q.submitObserved("old", gate == a ? "a" : "b", job -> {
                     occupied.countDown();
                     try { rejects(gate, 30000); oldExited.incrementAndGet(); }
                     catch (Throwable error) { workerError.set(error); }
+                    finally { oldDone.countDown(); }
                 }, gate::cancel) == UrgentResonanceQueue.Admission.ACCEPTED, "old worker");
             }
             check(occupied.await(5, TimeUnit.SECONDS), "both occupied");
+            int[] cancelledGroup = q.cancelObserved("old");
+            check(cancelledGroup[0] == 1 && cancelledGroup[1] == 2, "owned cancellation snapshot");
+            check(cancelledGroup[2] == 2, "both pending gates counted");
+            check(cancelledGroup[3] == 2 && cancelledGroup[4] >= 0
+                    && cancelledGroup[4] <= 2, "worker snapshots");
+            check(cancelledGroup[5] >= 0 && cancelledGroup[5] <= 2 &&
+                    cancelledGroup[6] == cancelledGroup[5], "global retired snapshot");
             check(q.begin("new", 2), "supersede");
+            check(q.cancelObserved("old")[0] == 0 && q.owns("new"),
+                    "stale cancellation cannot observe or cancel successor");
             for (String provider : new String[]{"a", "b"}) {
                 check(q.submit("new", provider, job -> successors.countDown(), () -> {})
                         == UrgentResonanceQueue.Admission.ACCEPTED, "successor accepted");
             }
             check(successors.await(5, TimeUnit.SECONDS), "successors run without old DNS callbacks");
-            check(oldExited.get() == 2 && workerError.get() == null, "old workers exited");
+            check(oldDone.await(5, TimeUnit.SECONDS) && oldExited.get() == 2
+                    && workerError.get() == null, "both old workers exited");
             a.complete("late");
             b.complete("late");
             rejects(a, 300);

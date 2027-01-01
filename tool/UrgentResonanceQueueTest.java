@@ -25,6 +25,8 @@ public final class UrgentResonanceQueueTest {
         UrgentResonanceQueue q = new UrgentResonanceQueue();
         CountDownLatch occupied = new CountDownLatch(2), release = new CountDownLatch(1);
         CountDownLatch completed = new CountDownLatch(2);
+        CountDownLatch oldDone = new CountDownLatch(2);
+        AtomicReference<Throwable> workerError = new AtomicReference<>();
         AtomicInteger cancelled = new AtomicInteger(), ran = new AtomicInteger(), active = new AtomicInteger(), peak = new AtomicInteger();
         AtomicReference<UrgentResonanceQueue.Job> old = new AtomicReference<>();
         AtomicReference<UrgentResonanceQueue.Job> first = new AtomicReference<>(), second = new AtomicReference<>();
@@ -35,7 +37,9 @@ public final class UrgentResonanceQueueTest {
                     old.set(job);
                     peak.accumulateAndGet(active.incrementAndGet(), Math::max);
                     occupied.countDown();
-                    try { await(release); } finally { active.decrementAndGet(); }
+                    try { await(release); }
+                    catch (Throwable error) { workerError.compareAndSet(null, error); }
+                    finally { active.decrementAndGet(); oldDone.countDown(); }
                 }, cancelled::incrementAndGet) == UrgentResonanceQueue.Admission.ACCEPTED, "old accepted");
             }
             await(occupied);
@@ -70,6 +74,8 @@ public final class UrgentResonanceQueueTest {
             }
             release.countDown();
             await(completed);
+            await(oldDone);
+            check(workerError.get() == null, "old workers completed without teardown interruption");
             check(ran.get() == 0, "cancelled queued jobs never ran");
             check(peak.get() == 2, "at most two workers");
             check(!old.get().finish(), "old completion rejected");

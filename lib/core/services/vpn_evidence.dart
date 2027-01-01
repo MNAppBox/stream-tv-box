@@ -86,6 +86,11 @@ class VpnEvidence {
     Metric.geoActiveWorkers,
     Metric.geoRetiredWorkers,
     Metric.geoDnsMode,
+    Metric.geoCancelOwned,
+    Metric.geoCancelRequests,
+    Metric.geoCancelDnsWaits,
+    Metric.geoCancelActiveBefore,
+    Metric.geoCancelActiveAfter,
     Metric.geoHttpStage,
     Metric.geoHttpStatus,
     Metric.geoDnsMs,
@@ -168,6 +173,7 @@ class VpnEvidence {
         return value is int && value > 0 && value <= 65535;
       case Metric.dnsServerCount:
         return value is int && value <= 64;
+      case Metric.geoCancelOwned:
       case Metric.warmPlayback:
       case Metric.evidenceDiagnostic:
       case Metric.evidenceRouteIntent:
@@ -176,6 +182,11 @@ class VpnEvidence {
       case Metric.privateDnsStrict:
       case Metric.validated:
         return value is int && value <= 1;
+      case Metric.geoCancelRequests:
+      case Metric.geoCancelDnsWaits:
+      case Metric.geoCancelActiveBefore:
+      case Metric.geoCancelActiveAfter:
+        return value is int && value <= 2;
       case Metric.evidenceEngine:
         return value == 1 || value == 2;
       default:
