@@ -21,6 +21,9 @@ public final class UrgentResonanceQueue {
             new ArrayBlockingQueue<>(CAPACITY));
     private final Map<String, Job> jobs = new HashMap<>();
     private final Set<Job> executing = ConcurrentHashMap.newKeySet();
+    // Monotonic, activity-lifetime job drain observations. No additional
+    // worker, timer, DNS call or scheduler admission.
+    private final GeoWorkerDrain drain = new GeoWorkerDrain();
     private String token;
     private boolean closed;
     private long lastSequence;
@@ -32,6 +35,7 @@ public final class UrgentResonanceQueue {
         private final Consumer<Job> operation;
         private final BooleanSupplier cancellation;
         private volatile boolean cancelled, started;
+        private final GeoWorkerDrain.Ticket drainTicket = drain.ticket();
 
         private Job(String group, String provider, Consumer<Job> operation,
                     BooleanSupplier cancellation) {
@@ -42,12 +46,14 @@ public final class UrgentResonanceQueue {
         }
 
         @Override public void run() {
+            drainTicket.start();
             executing.add(this);
             started = true;
             try {
                 if (!cancelled) operation.accept(this);
             } finally {
                 executing.remove(this);
+                drainTicket.finish();
             }
         }
 
@@ -61,6 +67,7 @@ public final class UrgentResonanceQueue {
 
         private boolean cancel() {
             cancelled = true;
+            drainTicket.retire();
             executor.remove(this);
             try { return cancellation.getAsBoolean(); } catch (RuntimeException ignored) {
                 // A detached Flutter result must not prevent other cancellations.
@@ -161,6 +168,12 @@ public final class UrgentResonanceQueue {
             if (job.cancelled) retired++;
         }
         return new int[] {active, retired};
+    }
+
+    /** [retired while running, exited, outstanding, maximum ms, last ms].
+     * Activity-lifetime totals intentionally survive a Flutter engine reset. */
+    public long[] drainSnapshot() {
+        return drain.snapshot();
     }
 
     public void resetEngine() {

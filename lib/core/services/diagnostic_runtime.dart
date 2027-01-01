@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'active_vpn_diagnostics.dart';
 import 'diagnostic_history.dart';
 import 'diagnostic_log.dart';
+import 'geo_drain_observation.dart';
 import 'vpn_evidence_runtime.dart';
 import 'ui_performance.dart';
 import 'memory_lifecycle.dart';
@@ -21,6 +22,7 @@ class DiagnosticRuntime with WidgetsBindingObserver {
   static const _legacyKey = 'diagnostics.session.35';
   final log = DiagnosticLog.instance;
   final _traffic = TrafficDelta();
+  final _geoDrain = GeoDrainObservation();
   Timer? _timer;
   Timer? _scheduled;
   Future<void>? _pending, _historyRead;
@@ -267,6 +269,8 @@ class DiagnosticRuntime with WidgetsBindingObserver {
           Metric.ramAvailableMiB: n('ramAvailableMiB'),
         },
       );
+      final drain = _geoDrain.changed(map);
+      if (drain != null) log.add(Event.vpnGeoDrain, data: drain);
       final delta = _traffic.sample(log.now, n('rx'), n('tx'));
       if (delta != null) log.add(Event.traffic, tag: tag, data: delta);
     } catch (_) {

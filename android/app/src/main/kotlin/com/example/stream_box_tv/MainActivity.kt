@@ -391,7 +391,13 @@ class MainActivity : FlutterActivity() {
                 "nativeHeapAllocatedBytes" to android.os.Debug.getNativeHeapAllocatedSize().coerceAtLeast(0L)
             )
         }.getOrDefault(emptyMap<String, Any>())
+        val drain = geoResonance.drainSnapshot()
         return mapOf(
+            "geoDrainRetired" to drain[0],
+            "geoDrainCompleted" to drain[1],
+            "geoDrainPending" to drain[2],
+            "geoDrainMaxMs" to drain[3],
+            "geoDrainLastMs" to drain[4],
             "transport" to transport,
             "validated" to (if (caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true) 1 else 0),
             "rx" to TrafficStats.getUidRxBytes(Process.myUid()),

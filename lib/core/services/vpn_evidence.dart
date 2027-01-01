@@ -35,6 +35,7 @@ class VpnEvidence {
     Event.vpnGeo,
     Event.vpnGeoCheck,
     Event.vpnGeoResonance,
+    Event.vpnGeoDrain,
     Event.vpnRouteState,
     Event.vpnReady,
     Event.vpnFailure,
@@ -91,6 +92,11 @@ class VpnEvidence {
     Metric.geoCancelDnsWaits,
     Metric.geoCancelActiveBefore,
     Metric.geoCancelActiveAfter,
+    Metric.geoDrainRetired,
+    Metric.geoDrainCompleted,
+    Metric.geoDrainPending,
+    Metric.geoDrainMaxMs,
+    Metric.geoDrainLastMs,
     Metric.geoHttpStage,
     Metric.geoHttpStatus,
     Metric.geoDnsMs,
@@ -182,6 +188,12 @@ class VpnEvidence {
       case Metric.privateDnsStrict:
       case Metric.validated:
         return value is int && value <= 1;
+      case Metric.geoDrainRetired:
+      case Metric.geoDrainCompleted:
+      case Metric.geoDrainMaxMs:
+      case Metric.geoDrainLastMs:
+        return value is int;
+      case Metric.geoDrainPending:
       case Metric.geoCancelRequests:
       case Metric.geoCancelDnsWaits:
       case Metric.geoCancelActiveBefore:
