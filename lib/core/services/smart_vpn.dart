@@ -14,6 +14,7 @@ import 'predictive_standby.dart';
 import 'smart_route.dart';
 import 'session_hints.dart';
 import 'vpn_service.dart';
+import 'vpn_lifecycle.dart' show VpnIdleLoss;
 
 export 'smart_route.dart' show SmartMode, SmartPreference, SmartSelection;
 
@@ -56,6 +57,8 @@ class SmartVpn with WidgetsBindingObserver {
   final _idleStatus = ValueNotifier(false);
   ValueListenable<bool> get idleStatus => _idleStatus;
   int _idleRevision = 0;
+  Timer? _idleRecoveryTimer;
+  bool _catalogEntered = false;
   late final _predictive = PredictiveStandby(
     now: () => _idleClock.elapsedMilliseconds,
   );
@@ -80,15 +83,24 @@ class SmartVpn with WidgetsBindingObserver {
 
   /// Called after the home list has rendered. Exactly one optional normal
   /// connection run; the deadline governs ownership, not native shutdown.
-  Future<void> prepareStandby() async {
+  Future<void> prepareStandby({bool cold = false}) async {
     final attempt = _predictive.begin(
-      eligible: canPrepareStandby,
+      eligible: cold
+          ? _predictiveOptIn && _catalogEntered && !catalogDirectOnly &&
+            PlaybackRoutePilot.retainTunnel && _vpn.canColdStandby &&
+            _active == null && !idleHeld
+          : canPrepareStandby,
       onTimeout: (attempt) => _finishPredictive(attempt, 4),
+      cold: cold,
     );
     if (attempt == null) return;
     _logPredictive(attempt, 1);
     try {
-      await _vpn.setVpnEnabled(true, standby: true);
+      if (cold) {
+        await _vpn.prepareColdStandby();
+      } else {
+        await _vpn.setVpnEnabled(true, standby: true);
+      }
     } catch (_) {
       _finishPredictive(attempt, 5);
       return;
@@ -129,6 +141,7 @@ class SmartVpn with WidgetsBindingObserver {
       tag: Tag.vpn,
       data: {
         Metric.predictiveOutcome: outcome,
+        if (attempt.cold) Metric.predictiveCold: 1,
         Metric.durationMs: _predictive.elapsed(attempt),
         if (outcome == 2) Metric.evidenceRouteEpoch: _vpn.evidenceRouteEpoch,
         if (selection != null) Metric.selection: selection,
@@ -164,6 +177,7 @@ class SmartVpn with WidgetsBindingObserver {
   }
 
   void cancelPredictiveNavigation() {
+    _catalogEntered = false;
     final attempt = _predictive.current;
     if (attempt != null) _finishPredictive(attempt, 8);
     // Settings can start manual diagnostics. Do not retain our home lease
@@ -182,6 +196,8 @@ class SmartVpn with WidgetsBindingObserver {
     _cancelPredictiveOptIn();
     final lease = _predictiveIdle;
     if (lease != null) _finishIdle(lease, 5);
+    final held = _idle.current;
+    if (held != null && _idle.recovering(held)) _finishIdle(held, 5);
   }
 
   int _now() => DateTime.now().millisecondsSinceEpoch;
@@ -191,6 +207,13 @@ class SmartVpn with WidgetsBindingObserver {
   /// Called before a catalog route is pushed, never during playback.
   bool enterCatalog(ChannelRegion region) {
     if (_active != null || _vpn.diagnosticActive) return false;
+    _catalogEntered = true;
+    if (!initialized.value) {
+      _catalog.region = region;
+      mode.value = _catalog.mode;
+      unawaited(start());
+      return true;
+    }
     if (_catalog.region == region) {
       if (initialized.value && !_vpn.ready.value && !predictivePending) {
         _apply(mode.value == SmartMode.always);
@@ -228,8 +251,15 @@ class SmartVpn with WidgetsBindingObserver {
     } catch (_) {
       // Storage failure must not block playback.
     }
+    await PlaybackRoutePilot.restore();
     initialized.value = true;
-    _apply(mode.value == SmartMode.always);
+    if (_catalogEntered && !catalogDirectOnly &&
+        _predictiveOptIn && PlaybackRoutePilot.retainTunnel &&
+        _vpn.canColdStandby) {
+      unawaited(prepareStandby(cold: true));
+    } else {
+      _apply(mode.value == SmartMode.always);
+    }
   }
 
   SmartPreference preference(String url) => catalogDirectOnly
@@ -338,6 +368,16 @@ class SmartVpn with WidgetsBindingObserver {
           rendered: rendered,
           beforeMedia: beforeMedia,
           error: error,
+          preserveReadyVpn: PlaybackRoutePilot.retainTunnel &&
+              PlaybackRoutePilot.enabled.value && _vpn.hasReadyVpn &&
+              !_vpn.trialActive,
+          onPreservedVpn: () => DiagnosticLog.instance.add(
+            Event.recoveryGuard, tag: Tag.vpn, data: {
+              Metric.recoveryGuardReason: 4,
+              Metric.selection: s.diagnosticSelection,
+              Metric.evidenceRouteEpoch: _vpn.evidenceRouteEpoch,
+              Metric.evidenceRouteIntent: 1,
+            }),
         )) {
       return false;
     }
@@ -390,12 +430,14 @@ class SmartVpn with WidgetsBindingObserver {
     stopped: stopped,
   );
 
-  void _logIdle(IdleVpnLease lease, int outcome, {int? selection}) {
+  void _logIdle(IdleVpnLease lease, int outcome, {int? selection, int? recoveryBudgetMs}) {
     DiagnosticLog.instance.add(
       Event.idleVpnHold,
       tag: Tag.vpn,
       data: {
         Metric.idleHoldOutcome: outcome,
+        Metric.idleLease: lease.id,
+        if (recoveryBudgetMs != null) Metric.idleRecoveryBudgetMs: recoveryBudgetMs,
         Metric.durationMs: _idle.elapsed(lease),
         Metric.idleHoldLimitMs: lease.limit.inMilliseconds,
         Metric.evidenceRouteEpoch: lease.routeEpoch,
@@ -410,7 +452,11 @@ class SmartVpn with WidgetsBindingObserver {
     int? selection,
     bool disconnect = true,
   }) {
+    final recovering = _idle.recovering(lease);
     if (!_idle.end(lease)) return;
+    _idleRecoveryTimer?.cancel();
+    _idleRecoveryTimer = null;
+    if (recovering) _vpn.promoteStandby();
     if (identical(_predictiveIdle, lease)) _predictiveIdle = null;
     _logIdle(lease, outcome, selection: selection);
     _idleStatus.value = false;
@@ -425,9 +471,55 @@ class SmartVpn with WidgetsBindingObserver {
   void _idleReadinessChanged() {
     final lease = _idle.current;
     if (lease == null || _vpn.ready.value) return;
-    // Do not reenter VpnService's synchronous readiness notification.
-    // The old lease identity protects a newly selected channel.
-    scheduleMicrotask(() => _finishIdle(lease, 4));
+    final loss = _vpn.idleLoss;
+    final recovery = !_idle.recovering(lease) &&
+        PlaybackRoutePilot.retainTunnel && _predictiveOptIn &&
+        _active == null && !catalogDirectOnly &&
+        !_vpn.diagnosticActive && !_vpn.trialActive &&
+        loss != null
+        ? _idle.beginRecovery(lease, tunnel: loss.tunnel,
+            routeEpoch: loss.routeEpoch)
+        : null;
+    // Do not reenter the synchronous readiness notification. If this was
+    // mode change/rotation (no loss stamp), keep the ordinary cancellation.
+    if (recovery == null || loss == null) {
+      scheduleMicrotask(() => _finishIdle(lease, 4));
+      return;
+    }
+    _logIdle(lease, 8, recoveryBudgetMs: recovery.budgetMs);
+    _idleRecoveryTimer = Timer(Duration(milliseconds: recovery.budgetMs),
+      () {
+        if (_idle.ownsRecovery(lease, recovery)) _finishIdle(lease, 11);
+      });
+    scheduleMicrotask(() => unawaited(_recoverIdle(lease, recovery, loss)));
+  }
+
+  Future<void> _recoverIdle(IdleVpnLease lease, IdleVpnRecovery recovery,
+      VpnIdleLoss loss) async {
+    if (!_idle.ownsRecovery(lease, recovery)) return;
+    final remaining = recovery.budgetMs -
+        (_idleClock.elapsedMilliseconds - recovery.startedMs);
+    if (!_idle.recoveryValid(lease, recovery) || remaining < 4000) {
+      _finishIdle(lease, 11);
+      return;
+    }
+    var ready = false;
+    try {
+      ready = await _vpn.recoverIdleVpn(loss, Duration(milliseconds: remaining));
+    } catch (_) {
+      // No speculative retry outside this lease.
+    }
+    if (!_idle.ownsRecovery(lease, recovery)) return;
+    if (_idle.completeRecovery(lease, recovery, tunnel: _vpn.tunnelId,
+        routeEpoch: _vpn.evidenceRouteEpoch,
+        readyVpn: ready && _idleEligible(stopped: true))) {
+      _idleRecoveryTimer?.cancel();
+      _idleRecoveryTimer = null;
+      _vpn.promoteStandby();
+      _logIdle(lease, 9);
+    } else {
+      _finishIdle(lease, 10);
+    }
   }
 
   void _persistentChanged() {
@@ -451,6 +543,7 @@ class SmartVpn with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) return;
+    _catalogEntered = false;
     final attempt = _predictive.current;
     if (attempt != null) _finishPredictive(attempt, 7);
     _idleRevision++;

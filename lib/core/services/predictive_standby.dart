@@ -5,9 +5,10 @@ import 'vpn_lifecycle.dart' show VpnStandbyBudget;
 /// Ownership of one optional preparation per process. No network operations
 /// live here; the existing VPN service alone owns connection and cancellation.
 class PredictiveAttempt {
-  const PredictiveAttempt._(this.startedMs);
+  const PredictiveAttempt._(this.startedMs, this.cold);
 
   final int startedMs;
+  final bool cold;
 }
 
 class PredictiveStandby {
@@ -38,10 +39,11 @@ class PredictiveStandby {
   PredictiveAttempt? begin({
     required bool eligible,
     required void Function(PredictiveAttempt) onTimeout,
+    bool cold = false,
   }) {
     if (_used || !eligible) return null;
     _used = true;
-    final attempt = PredictiveAttempt._(_now());
+    final attempt = PredictiveAttempt._(_now(), cold);
     _current = attempt;
     _timer = _schedule(limit, () {
       if (owns(attempt)) onTimeout(attempt);

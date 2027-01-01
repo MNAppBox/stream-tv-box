@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 
 import 'ui/country_screen.dart';
 import 'ui/tv_design_tokens.dart';
 import 'core/services/diagnostic_runtime.dart';
+import 'core/services/playback_route_pilot.dart';
 import 'core/services/ui_performance.dart';
 import 'core/services/ui_screen_telemetry.dart';
 
@@ -13,6 +16,7 @@ void main() {
   DiagnosticRuntime.instance.start();
   MediaKit.ensureInitialized();
   runApp(const StreamBoxTvApp());
+  unawaited(PlaybackRoutePilot.restore());
 }
 
 class StreamBoxTvApp extends StatelessWidget {

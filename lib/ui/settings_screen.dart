@@ -42,7 +42,7 @@ class SettingsScreen extends StatelessWidget {
                           icon: Icons.alt_route,
                           title: 'VPN-Pfadbindung (experimentell)',
                           subtitle: 'Nativer HLS-Player · aktueller Netzwerkpfad. '
-                              'Kein VPN-Bypass. Nur bis App-Neustart.',
+                              'Kein VPN-Bypass. Einstellung bleibt gespeichert.',
                           toggle: enabled,
                           onTap: () => PlaybackRoutePilot.enabled.value = !PlaybackRoutePilot.enabled.value,
                         ),
@@ -55,9 +55,9 @@ class SettingsScreen extends StatelessWidget {
                           subtitle: 'Automatisch · bekannte Direkt-Sender über gebundenes '
                               'physisches Netz, VPN bleibt verbunden. In der Senderliste '
                               'bis zu 45 s bereit. Mit VPN-Pfadbindung einmalige Vorbereitung '
-                              'nach Anzeige der Senderliste (max. 12 s Wartebudget). '
+                              'nach Öffnen der deutschen Senderliste (max. 12 s Wartebudget). '
                               'Andere App-Anfragen können über VPN laufen. '
-                              'Bei Problemen zurück zum bisherigen Modus. Nur bis App-Neustart.',
+                              'Bei Problemen zurück zum bisherigen Modus. Einstellung bleibt gespeichert.',
                           toggle: enabled,
                           onTap: () => PlaybackRoutePilot.warmDirect.value = !PlaybackRoutePilot.warmDirect.value,
                         ),
@@ -71,7 +71,7 @@ class SettingsScreen extends StatelessWidget {
                               'Auch unbekannte native HLS-Sender zuerst über den physischen '
                               'Pfad testen, wenn VPN bereits bereit ist. Kein Lernen aus diesen '
                               'Versuchen. Legacy und Fehler verwenden den bisherigen Modus. '
-                              'Nur bis App-Neustart.',
+                              'Einstellung bleibt gespeichert.',
                           toggle: enabled,
                           onTap: () => PlaybackRoutePilot.persistent.value = !PlaybackRoutePilot.persistent.value,
                         ),

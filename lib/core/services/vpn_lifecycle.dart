@@ -137,11 +137,27 @@ class VpnRouteBarrier {
   }
 }
 
+/// Snapshot of a readiness loss. Only a confirmed native observation can
+/// authorize speculative idle recovery.
+class VpnIdleLoss {
+  const VpnIdleLoss(this.tunnel, this.routeEpoch, this.revision, this.generation,
+      {this.confirmed = false});
+  final bool confirmed;
+  final int tunnel, routeEpoch, revision, generation;
+
+  bool matches({required int tunnel, required int routeEpoch,
+    required int revision, required int generation}) =>
+      this.tunnel == tunnel && this.routeEpoch == routeEpoch &&
+      this.revision == revision && this.generation == generation;
+}
+
 /// One speculative home run may admit a second candidate only after a clean
 /// stop and with sufficient remaining time. Foreground handoff restores the
 /// existing normal attempt policy without restarting the run.
 class VpnStandbyBudget {
   bool _speculative = false;
+  bool _recovery = false;
+  int _recoveryDeadlineMs = standbyLimitMs;
   // True only for foreground ownership. Speculative admission is separate.
   bool get allowsFallback => !_speculative;
   static const standbyLimitMs = 12000;
@@ -153,9 +169,10 @@ class VpnStandbyBudget {
   bool mayAdmit({required int elapsedMs, required int attempts}) =>
       !_speculative ||
       (elapsedMs >= 0 &&
-          elapsedMs <= standbyLimitMs - minimumRemainingMs &&
+          elapsedMs <= (_recovery ? _recoveryDeadlineMs : standbyLimitMs) -
+              minimumRemainingMs &&
           attempts >= 0 &&
-          attempts < maxSpeculativeAttempts);
+          attempts < (_recovery ? 1 : maxSpeculativeAttempts));
 
   bool mayRetry({
     required int elapsedMs,
@@ -169,6 +186,7 @@ class VpnStandbyBudget {
 
   void select({required bool enabled, required bool speculative}) {
     _speculative = enabled && speculative;
+    _recovery = false;
   }
 
   // A fully stopped, failed background candidate must not impose the
@@ -176,7 +194,16 @@ class VpnStandbyBudget {
   // cleanup and handed-off runs keep the existing retry protection.
   bool shouldBackoff({required bool cleanStop}) => !_speculative || !cleanStop;
 
-  void promote() => _speculative = false;
+  void recover({int budgetMs = standbyLimitMs, int startedAtMs = 0}) {
+    _speculative = true;
+    _recovery = true;
+    _recoveryDeadlineMs = startedAtMs + budgetMs.clamp(0, standbyLimitMs);
+  }
+
+  void promote() {
+    _speculative = false;
+    _recovery = false;
+  }
 }
 
 /// A readiness listener may cancel an idle lease or change the mode. Allow

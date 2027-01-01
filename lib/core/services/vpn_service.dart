@@ -101,9 +101,64 @@ class VpnService {
   bool get diagnosticActive => _diagnosticActive;
   // The idle policy must not retain an unverified, changing, diagnostic
   // or background tunnel. Actual playback still calls verify().
-  bool get canHoldIdleVpn =>
+  bool get hasReadyVpn =>
       vpnRequested && ready.value && _isConnected &&
-      !_busy && !_diagnosticActive && _foreground;
+      !_diagnosticActive && _foreground;
+  bool get canHoldIdleVpn => hasReadyVpn && !_busy;
+
+  // Cold startup is permitted only by the explicit German catalog policy.
+  // The initial intent is VPN but no native operation has started yet.
+  bool get canColdStandby =>
+      !_initialized && !_busy && !_attempted && !_wgOwned &&
+      vpnRequested && !ready.value && !_diagnosticActive &&
+      !trialActive && _foreground;
+
+  Future<void> prepareColdStandby() async {
+    if (!canColdStandby) return;
+    _standbyBudget.select(enabled: true, speculative: true);
+    await _run();
+  }
+
+  VpnIdleLoss? _idleLoss;
+  Completer<void>? _modeSettledForIdle;
+  VpnIdleLoss? get idleLoss => !_isConnected && _idleLoss?.confirmed == true
+      ? _idleLoss : null;
+
+  /// Runs through the same serialization, confirmed stop, handshake and
+  /// bound country check as normal VPN. A caller must own the original lease.
+  Future<bool> recoverIdleVpn(VpnIdleLoss loss, Duration budget) async {
+    if (!identical(_idleLoss, loss)) return false;
+    // Consume this exact notification even on failed admission: otherwise
+    // the queued ordinary loss recovery could race the lease's cancellation.
+    _idleLoss = null;
+    if (!loss.confirmed || ready.value ||
+        budget < const Duration(seconds: 4) ||
+        !_enabled || !_foreground || _diagnosticActive || trialActive ||
+        !vpnRequested || !loss.matches(tunnel: _tunnelId,
+          routeEpoch: _evidenceRouteEpoch, revision: _intent.revision,
+          generation: _connectionGeneration) ||
+        _retryWindow.remaining(_clock.elapsedMilliseconds) != 0) return false;
+    final adopt = _busy;
+    final run = _evidenceRun + (adopt ? 0 : 1);
+    _standbyBudget.recover(budgetMs: budget.inMilliseconds,
+        startedAtMs: adopt ? _elapsed.elapsedMilliseconds : 0);
+    if (adopt) {
+      // A periodic verified-tunnel check may already own the service.
+      // Constrain it to the same recovery budget, and never start another
+      // run if this one does not restore verified readiness.
+      final settled = _modeSettledForIdle ??= Completer<void>();
+      try {
+        await settled.future.timeout(budget);
+      } on TimeoutException {
+        return false;
+      }
+    } else {
+      await _run();
+    }
+    return _intent.current(loss.revision, vpn: true) &&
+        _evidenceRun == run && canHoldIdleVpn &&
+        _tunnelId > loss.tunnel && _evidenceRouteEpoch == loss.routeEpoch + 1;
+  }
 
   // Admission only. setVpnEnabled remains the sole route transition.
   bool get canPrepareStandby =>
@@ -287,7 +342,9 @@ class VpnService {
       try {
         await _assertWireGuard(requireHandshake: true);
       } catch (_) {
-        if (epoch == _wgEpoch && _wgOwned && ready.value) _lost();
+        if (epoch == _wgEpoch && _wgOwned && ready.value) {
+          _lost(confirmed: !_isConnected);
+        }
         throw const VpnFailure('WireGuard nicht verfügbar');
       }
       if (epoch != _wgEpoch || !vpnRequested || !_wgOwned) {
@@ -301,7 +358,7 @@ class VpnService {
         // verify can be called from a widget's initState. Defer the
         // notification until the current synchronous build has finished.
         await Future<void>.value();
-        if (ready.value && !_isConnected) _lost();
+        if (ready.value && !_isConnected) _lost(confirmed: true);
       }
       throw 'VPN nicht verfügbar.';
     }
@@ -328,6 +385,7 @@ class VpnService {
 
   Future<void> setVpnEnabled(bool enabled, {bool standby = false}) async {
     if (!_intent.select(enabled)) return;
+    _idleLoss = null;
     _standbyBudget.select(enabled: enabled, speculative: standby);
     DiagnosticLog.instance.add(
       Event.vpnMode,
@@ -427,7 +485,25 @@ class VpnService {
           if (!s.isConnected) lastTraffic = -10000;
         }
         if (vpnRequested) {
-          if (!s.isConnected) _lost();
+          if (!s.isConnected) {
+            if (!_isConnected) {
+              _lost(confirmed: true);
+            } else {
+              // The plugin event can precede its stage field update. Only
+              // invalidate if the same operation really observes disconnect.
+              final revision = _intent.revision;
+              final generation = _connectionGeneration;
+              final tunnel = _tunnelId;
+              scheduleMicrotask(() {
+                if (!_wgOwned && !_isConnected &&
+                    _intent.current(revision, vpn: true) &&
+                    generation == _connectionGeneration &&
+                    tunnel == _tunnelId) {
+                  _lost(confirmed: true);
+                }
+              });
+            }
+          }
         } else if (ready.value && !s.isDisconnected) {
           _directLost();
         }
@@ -445,7 +521,7 @@ class VpnService {
   }
 
   int _connectionGeneration = 0;
-  void _lost() {
+  void _lost({bool confirmed = false}) {
     _connectionGeneration++;
     if (!vpnRequested || !ready.value) return;
     if (_wgOwned) _wgVerifiedAt = null;
@@ -459,6 +535,9 @@ class VpnService {
     DiagnosticLog.instance.add(Event.networkLost, tag: Tag.vpn,
       data: {..._evidenceVpnContext(), if (earlyLoss) Metric.vpnStartupMap: 2});
     final revision = _intent.revision;
+    final loss = VpnIdleLoss(_tunnelId, _evidenceRouteEpoch, revision,
+        _connectionGeneration, confirmed: confirmed);
+    _idleLoss = loss;
     ready.value = false;
     if (!_intent.current(revision, vpn: true)) return;
     message.value = 'VPN unterbrochen …';
@@ -467,7 +546,7 @@ class VpnService {
     } else {
       VpnLossRecovery.defer(
         stillNeeded: () => _intent.current(revision, vpn: true) &&
-            _enabled && !ready.value && !_busy,
+            _enabled && !ready.value && !_busy && identical(_idleLoss, loss),
         start: () => unawaited(_run()),
       );
     }

@@ -34,7 +34,7 @@ extension _VpnWireGuard on VpnService {
         requireHandshake: true,
       )) {
         _wgUp = false;
-        _lost();
+        _lost(confirmed: true);
         return;
       }
       // Reuse the already-read backend statistics: no additional probe,

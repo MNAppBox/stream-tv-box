@@ -274,6 +274,9 @@ enum Metric {
   idleHoldLimitMs,
   vpnStartupMap,
   warmRetainedVpn,
+  predictiveCold,
+  idleLease,
+  idleRecoveryBudgetMs,
 }
 
 enum AppErrorKind {
@@ -380,6 +383,7 @@ class DiagnosticLog {
   final _vpnStartupCounts = <int, int>{};
   int _warmRetainedCount = 0, _warmRetainedPlaying = 0;
   final _idleHoldCounts = <int, int>{};
+  int _coldStandbyStarts = 0;
   final _predictiveCounts = <int, int>{};
   final _routeHealthCounts = <(Tag, int), int>{};
   final _routeHealthPeaks = <Tag, ({int transport, int header})>{};
@@ -589,12 +593,13 @@ class DiagnosticLog {
     }
     if (event == Event.idleVpnHold) {
       final outcome = values[Metric.idleHoldOutcome];
-      if (outcome is int && outcome >= 1 && outcome <= 7) {
+      if (outcome is int && outcome >= 1 && outcome <= 11) {
         _idleHoldCounts.update(outcome, (n) => n + 1, ifAbsent: () => 1);
       }
     }
     if (event == Event.predictiveStandby) {
       final outcome = values[Metric.predictiveOutcome];
+      if (outcome == 1 && values[Metric.predictiveCold] == 1) _coldStandbyStarts++;
       if (outcome is int && outcome >= 1 && outcome <= 8) {
         _predictiveCounts.update(outcome, (n) => n + 1, ifAbsent: () => 1);
       }
@@ -797,7 +802,7 @@ class DiagnosticLog {
         'sourceTcpCorroborated=1 derselbe Link ohne HTTP-Antwort auf beiden Wegen '
         'und Katalog unverändert; nur zusätzliche Startwiederholung unterdrückt.',
     'Recovery V4: recoveryGuardReason=1 Vergleich unterdrückt, 2 Startwiederholung '
-        'unterdrückt, 3 Routenentscheidung; sourceFaultCode=1 TCP, sonst HTTP-Code. '
+        'unterdrückt, 3 Routenentscheidung, 4 bereites VPN bei einzelnem Start-Transportfehler beibehalten; sourceFaultCode=1 TCP, sonst HTTP-Code. '
         'routeRecoveryDecision=1 nur ein Host, 2 Quellenfehler auf beiden Wegen, '
         '3 unzureichende Evidenz, 4 zwei Hosts derselben VPN-Route. '
         'Beobachtungen sind keine endgültige Fehlerursache.',
@@ -817,15 +822,16 @@ class DiagnosticLog {
         'warmRouteOutcome=1 Versuch, 2 Bild + laufender Player, 3 Rückfall angefordert, '
         '4 VPN-Bereitschaft verloren. VPN-Intent bezeichnet weiterhin den Tunnel; '
         'kein Nachweis des Internet-Ausgangs. Keine Trainingsdaten für VPN-Qualität oder Routenlernen.',
-    'VPN-Schlafmodus Senderliste: ${List.generate(7, (i) => "${i + 1}=${_idleHoldCounts[i + 1] ?? 0}").join(", ")}',
+    'VPN-Schlafmodus Senderliste: ${List.generate(11, (i) => "${i + 1}=${_idleHoldCounts[i + 1] ?? 0}").join(", ")}',
     'VPN-Schlafmodus Senderliste: idleHoldOutcome=1 halten (45 s, bei Dauer-Pilot 300 s; idleHoldLimitMs), '
         '2 Übergabe an Auswahl bei gleicher bereiter Route, 3 Zeit abgelaufen, '
         '4 Bereitschaft verloren, 5 Modus/Option/Navigation geändert, 6 Hintergrund, '
-        '7 Übergabe ohne bestätigte Wiederverwendung. durationMs=Haltezeit; '
+        '7 Übergabe ohne bestätigte Wiederverwendung, 8 Wiederherstellung begonnen, 9 verifiziert wiederhergestellt (neuer Tunnel, ursprüngliche Haltefrist), 10 Wiederherstellung fehlgeschlagen, 11 Wiederherstellungsbudget abgelaufen. idleLease=sitzungsbezogene Haltekennung; idleRecoveryBudgetMs=einmaliges Wartebudget; durationMs=Haltezeit; '
         'kein Bildstartnachweis und keine Trainingsdaten. Trennung erfolgt '
         'über den normalen VPN-Dienst.',
-    'VPN-Standby v1: ${List.generate(8, (i) => "${i + 1}=${_predictiveCounts[i + 1] ?? 0}").join(", ")}',
-    'VPN-Standby v1: predictiveOutcome=1 Vorbereitung, 2 bereit + Haltezeit '
+    'VPN-Standby v1: ${List.generate(8, (i) => "${i + 1}=${_predictiveCounts[i + 1] ?? 0}").join(", ")} · coldStart=$_coldStandbyStarts',
+    'VPN-Standby v1: predictiveCold=1 früher Start nach Auswahl Deutschland, '
+        'predictiveOutcome=1 Vorbereitung, 2 bereit + Haltezeit '
         'gestartet, 3 laufende Vorbereitung an Auswahl übergeben, '
         '4 Wartebudget erreicht, 5 nicht bereit, 6 Modus/Option geändert, '
         '7 Hintergrund, 8 Navigation. Einmal pro App-Sitzung, maximal 12 s '

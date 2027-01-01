@@ -151,6 +151,8 @@ class SmartSelection {
     required bool rendered,
     required bool beforeMedia,
     required String error,
+    bool preserveReadyVpn = false,
+    void Function()? onPreservedVpn,
   }) {
     if (mode != SmartMode.automatic ||
         source != url ||
@@ -164,6 +166,12 @@ class SmartSelection {
     if (!vpn && preference != SmartPreference.vpn) {
       _trial = true;
       return true;
+    }
+    // A single transport failure is not grounds to tear down a retained,
+    // verified VPN. Explicit access denial (403) still permits comparison.
+    if (vpn && preserveReadyVpn && RequestGuard.status(error) != 403) {
+      if (_reuseReadyVpn || preference == SmartPreference.vpn) onPreservedVpn?.call();
+      return false;
     }
     // A cached preference is not a permanent VPN requirement.
     if (vpn && (_reuseReadyVpn || preference == SmartPreference.vpn)) {

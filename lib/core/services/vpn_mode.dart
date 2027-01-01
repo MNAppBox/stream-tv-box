@@ -20,6 +20,9 @@ extension _VpnMode on VpnService {
   /// obsolete operation may finish, but cannot publish readiness or retry.
   void _finishMode(int revision) {
     _busy = false;
+    final idleWaiter = _modeSettledForIdle;
+    _modeSettledForIdle = null;
+    idleWaiter?.complete();
     _timer?.cancel();
     final lost = _lostWhileBusy;
     _lostWhileBusy = false;

@@ -356,6 +356,7 @@ extension _VpnConnection on VpnService {
       });
       return;
     }
+    _idleLoss = null;
     final sources = _sources;
     _timer?.cancel();
     _busy = true;
