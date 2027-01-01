@@ -177,8 +177,21 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
     // Refresh only the original trusted catalog, once per selection.
     final access = SourceRefresh.accessFailure(problem);
     if (access) action = LiveAction.stop;
+    bool currentRoute() => _current(id) && _healthRoute != null;
+    final tcpEvidence = _manifestFollowups.tcpRecoveryEvidence(_manifestAttempt);
+    final beforeMedia = _manifest < 0 && _media < 0;
+    bool tcp() => _manifest < 0 && _media < 0 &&
+        _manifestFollowups.tcpRecoveryEvidence(_manifestAttempt).eligible;
+    bool eligibleTcp() => tcp() && (problem.isEmpty || problem == 'Netzwerk');
+    if (beforeMedia && tcpEvidence != ManifestTcpEvidence.none) {
+      _diag(Event.recoveryGuard, data: {
+        Metric.manifestTcpEvidence: tcpEvidence.code,
+        Metric.recoveryRouteIdentity: currentRoute() ? 1 : 0,
+      });
+    }
     Future<bool> compareRoute() async {
       if (!_paused &&
+          currentRoute() &&
           !_runtime.rendered &&
           _smart.compare(
             _smartSelection,
@@ -189,8 +202,7 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
           )) {
         if (!_vpn.vpnRequested) {
           _smartSelection.noteDirectTcpComparison(
-            _manifestAttempt.tcpFailureWithoutResponse &&
-                _manifest < 0 && _media < 0,
+            eligibleTcp() && currentRoute(),
           );
         }
         _startComparison();
@@ -199,30 +211,26 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
       }
       return false;
     }
-    final tcp = _manifestAttempt.tcpFailureWithoutResponse &&
-        _manifest < 0 && _media < 0;
     final sourceMemory = _AdaptiveScreenState._sourceRecovery;
     final routeGuard = _AdaptiveScreenState._routeRecovery;
     int age() => _AdaptiveScreenState._age.elapsedMilliseconds;
-    final eligibleTcp = tcp && (problem.isEmpty || problem == 'Netzwerk');
-    bool currentRoute() => _vpn.ready.value &&
-        _diagEvidenceEpoch == _vpn.evidenceRouteEpoch &&
-        _diagEvidenceIntent == (_vpn.vpnRequested ? 1 : 0);
     final status = RequestGuard.status(problem);
     final accessAtManifest = access && _manifest < 0 && _media < 0 &&
         status == _manifestAttempt.terminalHttpStatus;
     final fault = !_paused && !_frame && !_runtime.rendered && currentRoute()
         ? (accessAtManifest
             ? SourceFault.access(status)
-            : eligibleTcp ? SourceFault.tcp : null)
+            : eligibleTcp() ? SourceFault.tcp : null)
         : null;
     if (fault != null) {
       sourceMemory.observe(_channel.url, fault,
           vpn: _vpn.vpnRequested, now: age());
     }
-    bool paired() => fault != null &&
+    bool faultCurrent() => currentRoute() &&
+        (fault != SourceFault.tcp || eligibleTcp());
+    bool paired() => fault != null && faultCurrent() &&
         sourceMemory.paired(_channel.url, fault, age());
-    bool unchangedPair() => fault != null &&
+    bool unchangedPair() => fault != null && faultCurrent() &&
         sourceMemory.unchangedPair(_channel.url, fault, age());
     if (paired()) routeGuard.forget(_channel.url);
     void logGuard(int reason, {RotationDecision? rotation}) {
@@ -241,7 +249,7 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
     }
     if (!_current(id) || _background || _moving) return;
     if (!_paused &&
-        _vpn.ready.value && (access || (tcp && !_frame && !_runtime.rendered)) &&
+        currentRoute() && (access || (tcp() && !_frame && !_runtime.rendered)) &&
         _refreshSelection != _diagSelection) {
       _refreshSelection = _diagSelection;
       final revision = _selectionRevision;
@@ -253,7 +261,7 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
       bool valid() => _current(id) && !_background && !_paused &&
           !_moving && _frame == hadFrame &&
           _runtime.rendered == hadRendered && _vpn.ready.value &&
-          (!tcp || access || (_manifest < 0 && _media < 0)) &&
+          (access || tcp()) &&
           _channel.url == selected.url &&
           _selectionRevision == revision && _vpn.tunnelId == tunnel &&
           _vpn.evidenceRouteEpoch == epoch;
@@ -362,9 +370,7 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
       mode: _smart.mode.value,
       source: _channel.url,
       vpn: _vpn.vpnRequested,
-      tcpFailure: _manifestAttempt.tcpFailureWithoutResponse &&
-          _manifest < 0 && _media < 0 &&
-          (problem.isEmpty || problem == 'Netzwerk'),
+      tcpFailure: eligibleTcp() && currentRoute(),
     );
     if (!_paused &&
         !_runtime.rendered &&
@@ -457,7 +463,7 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
         tunnel: _vpn.tunnelId,
         epoch: _vpn.evidenceRouteEpoch,
         now: age(),
-        eligible: eligibleTcp || postTransient,
+        eligible: eligibleTcp() || postTransient,
         isolated: paired(),
       );
       corroborated = decision == RotationDecision.corroborated;
@@ -490,7 +496,8 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
         unawaited(_vpn.noteDirect(_channel.url, started: false));
       }
       final transportMessage = !_frame && _manifest < 0 && _media < 0 &&
-          (problem.isEmpty || problem == 'Netzwerk')
+          (problem.isEmpty || problem == 'Netzwerk') &&
+          (_manifestAttempt.startupTransportCode != 1 || tcp())
           ? _manifestAttempt.startupTransportMessage : null;
       final transportCode = transportMessage == null
           ? null : _manifestAttempt.startupTransportCode;
@@ -539,4 +546,5 @@ extension _AdaptiveRecovery on _AdaptiveScreenState {
     }
   }
 }
+
 

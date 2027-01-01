@@ -74,11 +74,13 @@ class ManifestAttempt {
   /// Failed connection attempt with explicit zero response headers.
   /// This is not a terminal Media3 error; the existing watchdog still owns
   /// its full startup window, including subsequent address/load attempts.
-  bool get tcpFailureWithoutResponse =>
-      _values['httpStage'] == 3 &&
-      _values['httpResult'] == 2 &&
-      _values['httpResponses'] == 0 &&
-      (_values['httpStatus'] ?? 0) == 0;
+  bool get tcpFailureWithoutResponse => _tcpFailureWithoutResponse(_values);
+
+  static bool _tcpFailureWithoutResponse(Map<String, int> values) =>
+      values['httpStage'] == 3 &&
+      values['httpResult'] == 2 &&
+      values['httpResponses'] == 0 &&
+      (values['httpStatus'] ?? 0) == 0;
 
   /// A pending TLS handshake is not a terminal TLS error, and neither
   /// is proof that a source is invalid. No evidence is inferred from DNS.
@@ -142,6 +144,15 @@ class ManifestAttempt {
   }
 }
 
+/// Evidence about sampled calls, never proof that Media3 has exhausted retries.
+enum ManifestTcpEvidence {
+  none(0), firstOnly(1), sampledFailures(2), inconclusive(3);
+
+  const ManifestTcpEvidence(this.code);
+  final int code;
+  bool get eligible => this == firstOnly || this == sampledFailures;
+}
+
 /// Additional initial HLS playlists (e.g. a master followed by a variant).
 /// No extra requests: the native player samples at most four existing calls.
 /// The ordinary manifest-only watchdog stays unchanged unless a fresh call
@@ -152,22 +163,31 @@ class ManifestFollowups {
   final _reported = <int>{};
   final _current = <int>{};
   final _observedAt = <int, int>{};
-  bool _graceNoted = false;
+  bool _graceNoted = false, _incompleteEvidence = false;
 
   void reset() {
     _last.clear();
     _reported.clear();
     _current.clear();
     _observedAt.clear();
-    _graceNoted = false;
+    _graceNoted = _incompleteEvidence = false;
   }
 
   void observe(Map data, int now) {
     _current.clear();
     final samples = data['followupManifests'];
-    if (now < 0 || samples is! List) return;
+    if (now < 0 || samples == null) return;
+    if (samples is! List) {
+      _incompleteEvidence = true;
+      return;
+    }
+    if (samples.length > capacity) _incompleteEvidence = true;
+    final seen = <int>{};
     for (final sample in samples.take(capacity)) {
-      if (sample is! Map) continue;
+      if (sample is! Map) {
+        _incompleteEvidence = true;
+        continue;
+      }
       final index = sample['followupIndex'];
       final stage = sample['httpStage'];
       final result = sample['httpResult'];
@@ -184,8 +204,10 @@ class ManifestFollowups {
           elapsed is! int ||
           elapsed < 0 ||
           elapsed > 3600000) {
+        _incompleteEvidence = true;
         continue;
       }
+      if (!seen.add(index)) _incompleteEvidence = true;
       final values = <String, int>{'followupIndex': index};
       for (final key in ManifestAttempt._keys) {
         final value = sample[key];
@@ -196,6 +218,14 @@ class ManifestFollowups {
       final previous = _last[index];
       if (previous != null) {
         if (previous['httpResult'] != 0) {
+          // A conflicting terminal result is not reliable retry evidence.
+          if (result != 0 &&
+              (result != previous['httpResult'] ||
+               stage != previous['httpStage'] ||
+               values['httpResponses'] != previous['httpResponses'] ||
+               values['httpStatus'] != previous['httpStatus'])) {
+            _incompleteEvidence = true;
+          }
           _current.add(index);
           continue;
         }
@@ -207,6 +237,9 @@ class ManifestFollowups {
             stage == previous['httpStage'] &&
             result == previous['httpResult'] &&
             values['httpStatus'] == previous['httpStatus']) {
+          if (values['httpResponses'] != previous['httpResponses']) {
+            _incompleteEvidence = true;
+          }
           _current.add(index);
           continue;
         }
@@ -215,6 +248,22 @@ class ManifestFollowups {
       _observedAt[index] = now;
       _current.add(index);
     }
+  }
+
+  /// Do not learn a paired TCP failure from the first HTTP call when a
+  /// sampled retry contradicts it or is still pending. No new requests,
+  /// no timeout change. Missing followups alone retain the legacy policy.
+  ManifestTcpEvidence tcpRecoveryEvidence(ManifestAttempt first) {
+    if (!first.tcpFailureWithoutResponse) return ManifestTcpEvidence.none;
+    if (_incompleteEvidence) return ManifestTcpEvidence.inconclusive;
+    if (_last.isEmpty) return ManifestTcpEvidence.firstOnly;
+    for (var index = 1; index <= _last.length; index++) {
+      final sample = _last[index];
+      if (sample == null || !ManifestAttempt._tcpFailureWithoutResponse(sample)) {
+        return ManifestTcpEvidence.inconclusive;
+      }
+    }
+    return ManifestTcpEvidence.sampledFailures;
   }
 
   /// Bound each real request and the entire native open independently.
@@ -282,3 +331,4 @@ class LegacyStartupBudget {
     return 0;
   }
 }
+

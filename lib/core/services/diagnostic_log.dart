@@ -280,6 +280,8 @@ enum Metric {
   idleRecoveryBudgetMs,
   fastHandoffOutcome,
   vpnCooldownOrder,
+  manifestTcpEvidence,
+  recoveryRouteIdentity,
 }
 
 enum AppErrorKind {
@@ -822,6 +824,11 @@ class DiagnosticLog {
         '3 Bildstart, 4 Übergabe an alternativen Player, 5 beendet. '
         'startupTransportCode=1 TCP fehlgeschlagen, 2 TLS noch offen, 3 TLS fehlgeschlagen. '
         'Keine Aussage über die Gültigkeit des Links.',
+    'Recovery TCP-Evidenz: manifestTcpEvidence=1 nur erster gemeldeter TCP-Fehler, '
+        '2 alle erfassten Folgeaufrufe ebenfalls TCP-Fehler ohne HTTP-Antwort, '
+        '3 widersprüchliche/unvollständige oder offene Folgeaufrufe, keine TCP-Lernentscheidung. '
+        'recoveryRouteIdentity=1 Tunnel, Epoche und Absicht stimmen überein, 0 nicht bestätigt. '
+        'Maximal vier Folgeaufrufe; kein Nachweis ausgeschöpfter Player-Retries.',
     'VPN-Fallback: vpnFallbackReason=1 anderer VPNBook-Host und anderes Protokoll nach nicht schlüssiger Netzwerk-Länderprüfung; keine endgültige Fehlerursache.',
     'VPN-Pfadbindung: boundPlaybackRequested=0 aus, 1 angefordert (Flutter); '
         'boundPlaybackOutcome=1 neuer gebundener Client, '
@@ -929,5 +936,6 @@ class TrafficDelta {
     };
   }
 }
+
 
 
