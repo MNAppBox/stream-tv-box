@@ -22,6 +22,7 @@ class _MdreStatistics {
     Event.vpnFastHandoff,
   };
   final raw = <Event, int>{};
+  final calibration = _MdreCalibration();
   final _cohorts = <(String, int), _MdreCohort>{};
   final _dns = <(Tag, int), _MdreDns>{};
   final _stop = List<int>.filled(7, 0);
@@ -80,6 +81,7 @@ class _MdreStatistics {
   }
 
   void finish(_MdreRun r) {
+    calibration.finish(r);
     if (_ready?.run == r.id &&
         (r.outcome != 1 ||
             r.endRevision != r.revision ||
@@ -101,6 +103,7 @@ class _MdreStatistics {
       dnsExcluded++;
       return;
     }
+    calibration.probe(d);
     final mode = _v(d, Metric.geoDnsMode);
     final result = _v(d, Metric.geoDnsOutcome);
     final lane = _dns.putIfAbsent((
@@ -166,10 +169,12 @@ class _MdreStatistics {
     c.eligible++;
     if (c.pairs.length == 64) c.pairs.removeFirst();
     c.pairs.addLast((h, g));
+    calibration.pair(key, a, r, h, g, total);
   }
 
   void observe(Event e, Tag? tag, Map<Metric, num> d) {
     int? v(Metric m) => _v(d, m);
+    calibration.observe(e, d);
     if (_rawEvents.contains(e) &&
         (e != Event.vpnGeo || d.containsKey(Metric.geoProbeResult)))
       raw.update(e, (n) => n + 1, ifAbsent: () => 1);

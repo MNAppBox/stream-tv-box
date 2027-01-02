@@ -3,6 +3,7 @@ import 'dart:collection';
 part 'diagnostic_vpn_coverage.dart';
 part 'diagnostic_mdre.dart';
 part 'diagnostic_mdre_statistics.dart';
+part 'diagnostic_mdre_calibration.dart';
 
 enum Event {
   appStart,
@@ -972,6 +973,7 @@ class DiagnosticLog {
         'count=Eindeutige Kandidaten bei Erfolg; supplementalCacheCount=Rückfallanzahl. '
         'supplementalMerge: count=Gesamtliste, supplementalCandidates=Zusatzkandidaten, '
         'supplementalAdded=neu eingefügt. Keine Aussage über die Wiedergabefähigkeit.',
+    ..._mdre.statistics.calibration.report(),
     ..._mdre.statistics.report(_vpnCoverage),
     ..._mdre.report(),
     ..._vpnCoverage.report(),

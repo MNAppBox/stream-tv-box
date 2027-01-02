@@ -163,6 +163,7 @@ class _Mdre {
       r.lastAttempt = number;
       r.lastGeneration = gen;
       attempts++;
+      r.observedAttempts++;
       _attempt = _MdreAttempt(run, rev, number, gen, at, tag);
       _attempt!.diagnostic = v(Metric.evidenceDiagnostic) == 1 || v(Metric.vpnTrialCountry) != null;
       return;
@@ -179,6 +180,7 @@ class _Mdre {
       }
       r.stop = code;
       statistics.stopOwned(code, data);
+      statistics.calibration.stop(r, code, data);
       if (code != 1 && code != 4) stopUnconfirmed++;
       _sample('Stop native', v(Metric.vpnStopNativeMs));
       _sample('Stop route', v(Metric.vpnStopRouteMs));
@@ -215,6 +217,7 @@ class _Mdre {
       a.readyMs = v(Metric.totalMs);
       a.readyGeoMs = v(Metric.geoMs);
       a.readyTunnelMs = v(Metric.tunnelMs);
+      a.readyStopMs = v(Metric.disconnectMs);
       a.readyGeneration = gen;
       a.diagnostic = a.diagnostic || v(Metric.evidenceDiagnostic) == 1 || v(Metric.vpnTrialCountry) != null;
       a.verifiedReady = true; // producer reports verified Ready, not our proof
@@ -385,9 +388,9 @@ class _MdreRun {
   ) : lastGeneration = generation;
   final int id, revision, generation, epoch, at;
   final int? origin;
-  int lastAttempt = 0, lastGeneration;
+  int lastAttempt = 0, observedAttempts = 0, lastGeneration;
   int? outcome, endGeneration, endEpoch, endRevision, elapsed, readyEpoch, stop;
-  int? endAttempts;
+  int? endAttempts, calibrationStop;
   bool ready = false;
   Fault? fault;
 }
@@ -406,7 +409,7 @@ class _MdreAttempt {
   int group = 0;
   int? handshakeGeneration, geoGeneration, geoEpoch, readyEpoch;
   int? handshakeMs, geoMs, geoResult, readyMs, failureMs;
-  int? readyGeoMs, readyTunnelMs, readyGeneration;
+  int? readyGeoMs, readyTunnelMs, readyStopMs, readyGeneration;
   bool diagnostic = false;
   bool verifiedReady = false,
       complete = false,
