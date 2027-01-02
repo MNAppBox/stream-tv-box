@@ -830,7 +830,8 @@ class DiagnosticLog {
         '· maxHeaderHosts=${peak.header}';
   }
 
-  String report() => [
+  String report() {
+    final header = [
     'Stream Box TV – Hilfe & Fehlerbericht',
     'Sitzung: ${(now / 1000).toStringAsFixed(1)} s',
     'Erste Senderliste: ${_appReady == null ? "–" : "$_appReady ms"}',
@@ -974,6 +975,8 @@ class DiagnosticLog {
     ..._mdre.statistics.report(_vpnCoverage),
     ..._mdre.report(),
     ..._vpnCoverage.report(),
+    ];
+    final footer = [
     'Ältere Detailzeilen verworfen: $_dropped',
     'Zähler: ${_counts.entries.map((e) => "${e.key.name}=${e.value}").join(", ")}',
     'Player: playerState=3 bereit, playIntent=1 Wiedergabe angefordert, '
@@ -984,11 +987,62 @@ class DiagnosticLog {
         'VPN-Zähler sind Plugin-Werte; fehlende Werte sind unbekannt.',
     'Sender und Versuche sind nur sitzungsbezogen nummeriert. Keine URLs, IPs, Zugangsdaten oder Geräte-IDs.',
     '',
-    'ZEITVERLAUF (ms, Bytes, Mbit/s, sofern verfügbar)',
-    ..._lines,
-    'Kritische Ereignisse (separates Archiv, verworfen: $_criticalDropped):',
-    ..._critical,
-  ].join('\n');
+    ];
+    const timeline = 'ZEITVERLAUF (ms, Bytes, Mbit/s, sofern verfügbar)';
+    final criticalTitle =
+        'Kritische Ereignisse (separates Archiv, verworfen: $_criticalDropped):';
+    final full = [
+      ...header, ...footer, timeline, ..._lines, criticalTitle, ..._critical,
+    ];
+    // Existing phase_35 contract is strictly less than 110000 UTF-16 units.
+    // Count newlines too. Do not change retention or lifetime counters.
+    const limit = 109999;
+    int units(Iterable<String> lines) =>
+        lines.fold(0, (n, line) => n + line.length + 1);
+    if (units(full) - 1 <= limit) return full.join('\n');
+
+    String omitted(int h, int ordinary, int critical) =>
+        '[Berichtslimit: Kopfzeilen ausgelassen=$h · Detailzeilen '
+        'ausgelassen=$ordinary · kritische Zeilen ausgelassen=$critical; '
+        'Ringzähler unverändert]';
+    final reserved = units([
+      ...footer, timeline, criticalTitle,
+      omitted(header.length, _lines.length, _critical.length),
+    ]);
+    // Keep headings/counters, then the complete diagnostic header wherever
+    // possible, then newest critical lines before ordinary detail.
+    var remaining = limit + 1 - reserved;
+    final keptHeader = <String>[];
+    for (final line in header) {
+      final cost = line.length + 1;
+      if (cost > remaining) break;
+      keptHeader.add(line);
+      remaining -= cost;
+    }
+    List<String> newest(Iterable<String> lines) {
+      final kept = <String>[];
+      for (final line in lines.toList().reversed) {
+        final cost = line.length + 1;
+        if (cost > remaining) break;
+        kept.add(line);
+        remaining -= cost;
+      }
+      return kept.reversed.toList();
+    }
+
+    final critical = newest(_critical);
+    final ordinary = newest(_lines);
+    return [
+      ...keptHeader,
+      ...footer,
+      timeline,
+      omitted(header.length - keptHeader.length,
+          _lines.length - ordinary.length, _critical.length - critical.length),
+      ...ordinary,
+      criticalTitle,
+      ...critical,
+    ].join('\n');
+  }
 }
 
 class TrafficDelta {
@@ -1025,4 +1079,5 @@ class TrafficDelta {
     };
   }
 }
+
 
