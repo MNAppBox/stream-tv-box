@@ -95,6 +95,25 @@ class VpnRouteState {
       isVpn && other.isVpn && network == other.network;
 }
 
+/// A completed native stop is not proof of a withdrawn Android route.
+/// Only allow a single later observation for the same tunnel identity.
+class VpnStopReceipt {
+  const VpnStopReceipt(this.revision, this.generation, this.tunnel, this.epoch);
+  final int revision, generation, tunnel, epoch;
+
+  bool owns({
+    required int revision,
+    required int generation,
+    required int tunnel,
+    required int epoch,
+    required bool disconnected,
+    required bool pending,
+  }) =>
+      disconnected && !pending &&
+      this.revision == revision && this.generation == generation &&
+      this.tunnel == tunnel && this.epoch == epoch;
+}
+
 /// Wait for independently observed Android routing and plugin state to
 /// agree. A missing/late snapshot never counts as success. No native
 /// start/stop operation is initiated by this barrier.
@@ -367,4 +386,5 @@ class VpnRetryWindow {
   void failed(int now) => _failedAt = now;
   void clear() => _failedAt = null;
 }
+
 

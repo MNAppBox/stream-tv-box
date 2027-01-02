@@ -165,6 +165,7 @@ class DiagnosticRuntime with WidgetsBindingObserver {
     Event.vpnReady,
     Event.vpnFailure,
     Event.vpnDisconnect,
+    Event.vpnStopBarrier,
     Event.directReady,
     Event.channelSelect,
     Event.channelZap,
@@ -429,3 +430,4 @@ class DiagnosticRuntime with WidgetsBindingObserver {
   Future<void> share(String report) =>
       channel.invokeMethod<void>('share', {'report': report});
 }
+

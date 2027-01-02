@@ -48,6 +48,7 @@ class VpnEvidence {
     Event.vpnRunOwnership,
     Event.playbackResume,
     Event.vpnSmartDemand,
+    Event.vpnStopBarrier,
     Event.channelSelect,
     Event.channelZap,
     Event.playerOpen,
@@ -115,6 +116,14 @@ class VpnEvidence {
     Metric.resumeStopConfirmed,
     Metric.smartDemand,
     Metric.smartDemandPlayer,
+    Metric.vpnStopOutcome,
+    Metric.vpnStopNativeMs,
+    Metric.vpnStopRouteMs,
+    Metric.vpnStopStageDisconnected,
+    Metric.vpnStopNativePending,
+    Metric.vpnStopRouteKind,
+    Metric.vpnStopReceiptSaved,
+    Metric.vpnStopRevisionChanged,
     Metric.uiPaused,
     Metric.geoHttpStage,
     Metric.geoHttpStatus,
@@ -416,3 +425,4 @@ class VpnEvidenceStore {
     }
   }
 }
+

@@ -481,6 +481,7 @@ class VpnService {
 
   Future<void> setVpnEnabled(bool enabled, {bool standby = false}) async {
     if (!_intent.select(enabled)) return;
+    _stopReceipt = null;
     if (!enabled || standby) setSmartConnectionDemand(false);
     _smartRetry.clear(keepGuard: true);
     _idleLoss = null;
@@ -574,6 +575,10 @@ class VpnService {
     _vpn.stageStream.listen(
       (s) {
         if (_wgOwned) return;
+        if (!s.isDisconnected) {
+          _stopReceipt = null;
+          _stopStageEpoch++;
+        }
         final stage = DiagnosticLog.stage(s.name);
         if (stage != last) {
           last = stage;
@@ -682,36 +687,88 @@ class VpnService {
     );
   }
 
-  Future<void> _disconnectNative() => _disconnection.run(() async {
-    await _vpn.disconnect();
-  }, timeout: const Duration(seconds: 20));
+  VpnStopReceipt? _stopReceipt;
+  int _stopStageEpoch = 0;
+
+  Future<void> _disconnectNative() {
+    _stopReceipt = null;
+    return _disconnection.run(() async {
+      await _vpn.disconnect();
+    }, timeout: const Duration(seconds: 20));
+  }
 
   Future<void> _stop({int? recoveryRevision}) async {
     await _stopWireGuard();
-    if (!_initialized) return;
-    if (!_disconnection.pending &&
+    final receipt = _stopReceipt;
+    if (!_initialized) {
+      _stopReceipt = null;
+      return;
+    }
+    if (receipt == null && !_disconnection.pending &&
         !_attempted &&
         _vpn.currentStage.isDisconnected) {
       // The plugin's disconnected flag alone is insufficient after an
       // activity restart or late service callback.
       final state = await _readVpnRoute();
-      if (state.isDirect && _vpn.currentStage.isDisconnected) return;
+      if (state.isDirect && !_disconnection.pending &&
+          _vpn.currentStage.isDisconnected) {
+        _stopReceipt = null;
+        return;
+      }
     }
     _disconnects.start();
     final before = _disconnects.elapsedMilliseconds;
+    final revision = _intent.revision;
+    final run = _evidenceRun;
+    final stageEpoch = _stopStageEpoch;
+    final evidence = {
+      ..._evidenceVpnContext(),
+      Metric.evidenceRouteEpoch: _evidenceRouteEpoch,
+    };
+    final allowReceipt = recoveryRevision == null &&
+        !_diagnosticActive && !trialActive;
+    bool owns(VpnStopReceipt stamp) => stamp.owns(
+      revision: _intent.revision, generation: _connectionGeneration,
+      tunnel: _tunnelId, epoch: _evidenceRouteEpoch,
+      disconnected: _isDisconnected, pending: _disconnection.pending,
+    );
+    var reused = false, acknowledged = false, saved = false;
+    var nativeMs = 0, outcome = 3;
+    Stopwatch? settle;
+    var last = const VpnRouteState();
     try {
-      await _disconnectNative();
+      if (allowReceipt && receipt != null && owns(receipt)) {
+        final state = await _readVpnRoute();
+        reused = identical(_stopReceipt, receipt) && state.isDirect &&
+            owns(receipt) && run == _evidenceRun &&
+            stageEpoch == _stopStageEpoch && revision == _intent.revision;
+      }
+      _stopReceipt = null; // consume even if another observation fails
+      if (!reused) {
+        final native = Stopwatch()..start();
+        try {
+          await _disconnectNative();
+          acknowledged = true;
+        } on TimeoutException {
+          outcome = 6;
+          rethrow;
+        } finally {
+          nativeMs = native.elapsedMilliseconds;
+        }
+      }
+      outcome = reused ? 5 : 2;
       // The plugin can return just before its disconnected callback, and
       // Android can withdraw the VPN default network slightly later still.
       // Keep the entire sequence serialized under _busy; never connect
       // another server while either observation is missing.
-      var last = const VpnRouteState();
-      final settle = Stopwatch()..start();
+      final routeWatch = Stopwatch()..start();
+      settle = routeWatch;
       var stopped = await VpnRouteBarrier.wait(
         read: () async => last = await _readVpnRoute(),
         accept: (state) =>
             !_disconnection.pending && _isDisconnected && state.isDirect,
-        stillCurrent: () => true,
+        stillCurrent: () => !reused || (owns(receipt!) &&
+            stageEpoch == _stopStageEpoch && run == _evidenceRun),
         stableFor: const Duration(milliseconds: 250),
       );
       // A genuine outage can outlast the ordinary 2.5 s route barrier.
@@ -748,12 +805,33 @@ class VpnService {
           );
         }
       }
-      _logRoute(last, settle.elapsedMilliseconds, phase: 2,
-          evidence: recoveryRevision == null ? null : _evidenceVpnContext());
+      _logRoute(last, routeWatch.elapsedMilliseconds, phase: 2,
+          evidence: evidence);
       if (stopped == null) {
+        // A successful command may precede the return of Android's route.
+        // Never save on a native timeout, active VPN, or changed intent.
+        if (allowReceipt && acknowledged && revision == _intent.revision &&
+            run == _evidenceRun && !_disconnection.pending &&
+            _isDisconnected && (last.isDirect || last.network == null)) {
+          _stopReceipt = VpnStopReceipt(revision, _connectionGeneration,
+              _tunnelId, _evidenceRouteEpoch);
+          saved = true;
+        }
         throw const VpnFailure('Tunnel noch aktiv oder Netzwerk unklar');
       }
+      outcome = reused ? 4 : 1;
     } finally {
+      DiagnosticLog.instance.add(Event.vpnStopBarrier, data: {
+        ...evidence,
+        Metric.vpnStopOutcome: outcome,
+        Metric.vpnStopNativeMs: nativeMs,
+        Metric.vpnStopRouteMs: settle?.elapsedMilliseconds,
+        Metric.vpnStopStageDisconnected: _isDisconnected ? 1 : 0,
+        Metric.vpnStopNativePending: _disconnection.pending ? 1 : 0,
+        Metric.vpnStopRouteKind: last.isDirect ? 1 : (last.isVpn ? 2 : 0),
+        Metric.vpnStopReceiptSaved: saved ? 1 : 0,
+        Metric.vpnStopRevisionChanged: revision != _intent.revision ? 1 : 0,
+      });
       _disconnects.stop();
       DiagnosticLog.instance.add(
         Event.vpnDisconnect,
@@ -768,3 +846,4 @@ class VpnService {
 
   String _provider = '';
 }
+

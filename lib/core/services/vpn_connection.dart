@@ -305,6 +305,7 @@ extension _VpnConnection on VpnService {
       Metric.attempt: _attempts,
       ..._evidenceVpnContext(),
     });
+    _stopReceipt = null;
     _attempted = true;
     final started = await _vpn.connect(
       server.profile,
@@ -1060,3 +1061,4 @@ extension _VpnConnection on VpnService {
     }
   }
 }
+
