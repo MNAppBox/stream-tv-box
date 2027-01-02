@@ -1,6 +1,7 @@
 import 'dart:collection';
 
 part 'diagnostic_vpn_coverage.dart';
+part 'diagnostic_mdre.dart';
 
 enum Event {
   appStart,
@@ -437,6 +438,7 @@ class DiagnosticLog {
   int _criticalChars = 0, _criticalDropped = 0;
   final _counts = <Event, int>{};
   final _vpnCoverage = _VpnCoverage();
+  final _mdre = _Mdre();
   final _sourceRefreshCounts = <int, int>{};
   final _warmRouteCounts = <int, int>{};
   final _vpnStartupCounts = <int, int>{};
@@ -775,6 +777,11 @@ class DiagnosticLog {
     _chars += line.length;
     _revision++;
     try {
+      _mdre.record(time, event, tag, failure?.kind, values);
+    } catch (_) {
+      _mdre.errors++;
+    }
+    try {
       onEvidence?.call(_revision, time, event, tag, failure?.kind, values);
     } catch (_) {
       // The independent collector must not alter the journal or playback.
@@ -963,6 +970,7 @@ class DiagnosticLog {
         'count=Eindeutige Kandidaten bei Erfolg; supplementalCacheCount=Rückfallanzahl. '
         'supplementalMerge: count=Gesamtliste, supplementalCandidates=Zusatzkandidaten, '
         'supplementalAdded=neu eingefügt. Keine Aussage über die Wiedergabefähigkeit.',
+    ..._mdre.report(),
     ..._vpnCoverage.report(),
     'Ältere Detailzeilen verworfen: $_dropped',
     'Zähler: ${_counts.entries.map((e) => "${e.key.name}=${e.value}").join(", ")}',
@@ -1015,5 +1023,4 @@ class TrafficDelta {
     };
   }
 }
-
 
