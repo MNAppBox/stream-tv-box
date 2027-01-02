@@ -73,7 +73,7 @@ extension _AdaptiveOverlay on _AdaptiveScreenState {
                 (
                   _paused ? Icons.play_arrow : Icons.pause,
                   'Play / Pause',
-                  _select,
+                  _togglePendingPlayback,
                 ),
                 (Icons.skip_next, 'Weiter', () => _zap(1)),
                 (Icons.list, 'Senderliste', _openList),

@@ -318,7 +318,7 @@ class SmartVpn with WidgetsBindingObserver {
     );
     _temporary = hinted ? s : null;
     _active = s;
-    _vpn.setSmartConnectionDemand(s.wantsVpn(mode.value) ||
+    _setDemand(s.wantsVpn(mode.value) ||
         (_vpn.vpnRequested && mode.value == SmartMode.automatic &&
           (_vpn.ready.value || PlaybackRoutePilot.retainTunnel)));
     _leaving = null;
@@ -350,8 +350,29 @@ class SmartVpn with WidgetsBindingObserver {
     if (current(s)) _apply(desired(s));
   }
 
+  (SmartMode, bool, bool)? _lastDemandEvidence;
+  void _setDemand(bool demanded) {
+    final context = (mode.value, _active != null, demanded);
+    if (_lastDemandEvidence != context) {
+      _lastDemandEvidence = context;
+      DiagnosticLog.instance.add(Event.vpnSmartDemand, data: {
+        Metric.resumeMode: switch (mode.value) {
+          SmartMode.automatic => 1,
+          SmartMode.always => 2,
+          SmartMode.direct => 3,
+        },
+        Metric.smartDemand: demanded ? 1 : 0,
+        Metric.smartDemandPlayer: _active != null ? 1 : 0,
+        if (_active?.diagnosticSelection != null)
+          Metric.selection: _active!.diagnosticSelection,
+        Metric.evidenceRouteEpoch: _vpn.evidenceRouteEpoch,
+      });
+    }
+    _vpn.setSmartConnectionDemand(demanded);
+  }
+
   void _apply(bool vpn) {
-    _vpn.setSmartConnectionDemand(vpn);
+    _setDemand(vpn);
     if (_vpn.vpnRequested != vpn) {
       unawaited(_vpn.setVpnEnabled(vpn));
     } else if (!_vpn.ready.value) {
@@ -608,7 +629,7 @@ class SmartVpn with WidgetsBindingObserver {
       // confirmed. Release the selection so a later user action can recover.
       if (current(s)) {
         _active = null;
-        _vpn.setSmartConnectionDemand(mode.value == SmartMode.always);
+        _setDemand(mode.value == SmartMode.always);
         _leaving = null;
         _legacyStopped = null;
       }
@@ -616,7 +637,7 @@ class SmartVpn with WidgetsBindingObserver {
     }
     if (!current(s)) return;
     _active = null;
-    _vpn.setSmartConnectionDemand(mode.value == SmartMode.always);
+    _setDemand(mode.value == SmartMode.always);
     _leaving = null;
     _legacyStopped = null;
     if (idleRevision == _idleRevision &&

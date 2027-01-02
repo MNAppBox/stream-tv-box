@@ -131,6 +131,7 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   final _runtime = PlaybackRecovery();
   final _reconnect = TunnelResume();
   bool _networkStopping = false;
+  int? _resumeAwaitingRevision, _resumeAwaitingAttempt;
   final _start = Stopwatch(), _stall = Stopwatch();
   final _attempt = Stopwatch(), _sourceStart = Stopwatch();
   int _nativeSetup = -1, _nativeFrame = -1;
@@ -392,6 +393,12 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
     }
     final stopped = _stop(keepParked: true);
     final id = _id = ++_next;
+    if (resume && _resumeAwaitingRevision == _selectionRevision &&
+        _resumeAwaitingAttempt == null) {
+      _resumeAwaitingAttempt = id;
+    } else {
+      _resumeAwaitingRevision = _resumeAwaitingAttempt = null;
+    }
     _warmAttempt = warm ? id : 0;
     if (!_start.isRunning || _frame) {
       _start

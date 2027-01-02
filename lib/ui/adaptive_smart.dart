@@ -44,13 +44,19 @@ extension _AdaptiveSmart on _AdaptiveScreenState {
     _sourceStart.stop();
     final stopped = _stop();
     _redraw(() {
-      _paused = _frame = false;
+      _frame = false;
       _waiting = _overlay = true;
       _error = '';
     });
     try {
-      await stopped;
+      try {
+        await stopped;
+      } catch (_) {
+        _stopUnconfirmed = true;
+        return;
+      }
       if (!mounted ||
+          _stopUnconfirmed ||
           !_smart.current(selection) ||
           _comparisonBudget.expired ||
           _AdaptiveScreenState._owner != this)
@@ -74,10 +80,17 @@ extension _AdaptiveSmart on _AdaptiveScreenState {
           _AdaptiveScreenState._owner == this) {
         if (!_vpn.ready.value) _connection();
         if (_reconnect.pending) {
-          _reconnect.requestPlay();
           _resumeConnection();
         } else if (!_background && _vpn.ready.value) {
-          unawaited(_open(resume: true));
+          if (_paused || _stopUnconfirmed) {
+            _redraw(() {
+              _paused = true;
+              _waiting = false;
+              _overlay = true;
+            });
+          } else {
+            unawaited(_open(resume: true));
+          }
         }
       }
     }

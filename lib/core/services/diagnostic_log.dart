@@ -82,6 +82,8 @@ enum Event {
   vpnGeoDrain,
   vpnRetryWake,
   vpnRunOwnership,
+  playbackResume,
+  vpnSmartDemand,
 }
 
 enum Tag {
@@ -310,6 +312,13 @@ enum Metric {
   vpnRunEndRevision,
   vpnRunEndGeneration,
   vpnRunEndEpoch,
+  playbackResumeOutcome,
+  resumeRevision,
+  resumeMode,
+  resumeHadPlayer,
+  resumeStopConfirmed,
+  smartDemand,
+  smartDemandPlayer,
 }
 
 enum AppErrorKind {
@@ -704,6 +713,8 @@ class DiagnosticLog {
         event == Event.vpnRetryDeferred ||
         event == Event.vpnRetryWake ||
         event == Event.vpnRunOwnership ||
+        event == Event.playbackResume ||
+        event == Event.vpnSmartDemand ||
         event == Event.vpnAttempt ||
         event == Event.startupRetrySuppressed ||
         event == Event.recoveryGuard ||
@@ -848,6 +859,8 @@ class DiagnosticLog {
     'VPN-Routenprüfung: vpnRoutePhase=1 vor Länderprüfung, 2 nach Trennen; '
         'vpnTransport=1 VPN, 0 direkt; privateDnsActive und privateDnsStrict basieren auf Android-LinkProperties. '
         'geoResult=1 DE, 2 nicht DE, 3 keine gültige Antwort, 4 Route gewechselt, 5 lokale Geo-Prüfung belegt, 6 erwartetes Nicht-DE-Testland bestätigt. vpnAttemptDeferred=Versuchslimit erreicht; vpnRetryDeferred=automatische Wiederholung verzögert; geoHttpStage wie httpStage; geoHttpStatus=HTTP-Code; geoProbeResult=9 HTTP-Fehler. Fehlende Werte sind unbekannt.',
+    'VPN-Demand: vpnSmartDemand protokolliert geänderte Kombination aus resumeMode (1 Auto, 2 Always VPN, 3 Direkt), smartDemand (1 angefordert), smartDemandPlayer (1 Auswahl vorhanden, 0 keine Auswahl), vor Übergabe an VPN-Dienst; kein Nachweis nativer Zulassung.',
+    'Playback-Reconnect: playbackResumeOutcome=1 Wartebeginn, 2 automatische/angeforderte Öffnung freigegeben (kein Bildnachweis), 3 gehalten, 4 Pause angefordert, 5 firstPlaying des ersten freigegebenen nativen Öffnungsversuchs derselben Auswahlrevision, 6 Wiedergabe angefordert. resumeMode=1 Auto, 2 Always VPN, 3 Direkt; resumeHadPlayer=1 bestehende Versuchskennung (kein Bildnachweis), 0 noch keine. resumeStopConfirmed=1 kein bekannter Fehler im nativen Stop-Aufruf; 0 unbestätigt. resumeRevision ist lokale Auswahlrevision, nicht VPN-Revision.',
     'VPN-Ownership: vpnRunOwnership: vpnRunOutcome=0 Beginn, 1 bereit/beibehalten, 2 nicht bereit, 3 Modusrevision geändert, 4 deaktiviert. vpnRunOrigin=1 normal, 2 Smart-Retry, 3 Standby, 4 Idle-Recovery, 5 Rotation, 6 Prüfung einer bereiten Route. evidenceRun/Revision/Generation/RouteEpoch am Beginn; vpnRunEndRevision/Generation/Epoch am Ende. Epoch ist eine lokale Routenkennung, keine Android-Netzwerk-ID. count am Ende=Versuche. vpnRetryWake: vpnRetryWakeOutcome=1 Zulassung zur nächsten Run-Kennung, 2 ungültig, 3 native Operation/Beobachtung offen, 4 Android-Pfad fehlt/unklar, 5 Beobachtung veraltet, 6 Anforderung aufgehoben (aktueller Kontext). vpnRetryTicket=prozesslokale Weckkennung, kein Verbindungsnachweis. Wartezustände werden nicht je Poll wiederholt. Archiv begrenzt; fehlende Ereignisse sind unbekannt.',
     'Geo-Worker-Drain: vpnGeoDrain enthält kumulative Zähler seit Erstellung der Android-Activity (auch bei neuer Flutter-Sitzung); geoDrainRetired=bei Abbruch laufende Jobs, geoDrainCompleted=danach aus Worker zurückgekehrt, geoDrainPending=Differenz, geoDrainMaxMs/LastMs=gemessene Zeit vom Abbruchmarker bis Worker-Ende, nur bei mindestens einem beendeten Job. Kein Nachweis über den Android-Systemresolver. Kein neuer Netzwerkaufruf.',
     'Geo-Abbruch: geoCancelOwned=1 aktuelle Gruppe, 0 nicht mehr aktuell; geoCancelRequests=offene Aufträge beim Abbruch, geoCancelDnsWaits=dabei geschlossene noch offene App-DNS-Wartegatter; geoCancelActiveBefore/After=ausführende Worker dieser Gruppe unmittelbar vor/nach Abbruch; geoActiveWorkers/geoRetiredWorkers beim Geo-Abbruch = globale Momentaufnahme nach Abbruch (kein Warten). Kein Nachweis der Beendigung des Systemresolvers. Fehlend=unbekannt.',

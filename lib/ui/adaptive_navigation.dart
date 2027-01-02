@@ -236,6 +236,8 @@ extension _AdaptiveNavigation on _AdaptiveScreenState {
         k == LogicalKeyboardKey.mediaPlayPause) {
       if (_alternateFocus.hasPrimaryFocus) {
         unawaited(_compatibility());
+      } else if (k == LogicalKeyboardKey.mediaPlayPause) {
+        _togglePendingPlayback();
       } else {
         _select();
       }

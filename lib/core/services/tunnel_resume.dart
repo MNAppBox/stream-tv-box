@@ -6,6 +6,7 @@ enum TunnelResumeAction { wait, play, hold }
 class TunnelResume {
   bool _pending = false, _automatic = false;
   bool get pending => _pending;
+  bool get wantsPlay => _pending && _automatic;
 
   bool begin({required bool automatic}) {
     if (_pending) return false;
@@ -31,11 +32,14 @@ class TunnelResume {
     required bool foreground,
     required bool stopped,
     required bool busy,
+    bool stopConfirmed = true,
   }) {
     if (!_pending || !verified || !foreground || !stopped || busy) {
       return TunnelResumeAction.wait;
     }
     _pending = false;
-    return _automatic ? TunnelResumeAction.play : TunnelResumeAction.hold;
+    return _automatic && stopConfirmed
+        ? TunnelResumeAction.play
+        : TunnelResumeAction.hold;
   }
 }

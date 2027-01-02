@@ -247,6 +247,11 @@ extension _AdaptiveDiagnostics on _AdaptiveScreenState {
       _learnEarlyStall(stall);
     if (firstPlaying) {
       _diagPlaying = playing;
+      if (_resumeAwaitingRevision == _selectionRevision &&
+          _resumeAwaitingAttempt == _id) {
+        _resumeAwaitingRevision = _resumeAwaitingAttempt = null;
+        _diagResume(5);
+      }
       _diag(
         Event.firstPlaying,
         tag: Tag.native,
