@@ -1,5 +1,7 @@
 import 'dart:collection';
 
+part 'diagnostic_vpn_coverage.dart';
+
 enum Event {
   appStart,
   appReady,
@@ -434,6 +436,7 @@ class DiagnosticLog {
   final _critical = ListQueue<String>();
   int _criticalChars = 0, _criticalDropped = 0;
   final _counts = <Event, int>{};
+  final _vpnCoverage = _VpnCoverage();
   final _sourceRefreshCounts = <int, int>{};
   final _warmRouteCounts = <int, int>{};
   final _vpnStartupCounts = <int, int>{};
@@ -705,6 +708,7 @@ class DiagnosticLog {
       for (final e in values.entries)
         '${e.key.name}=${e.value is int ? e.value : e.value.toStringAsFixed(2)}',
     ].join(' | ');
+    _vpnCoverage.record(event, time, values, failure?.kind);
     if ((event == Event.boundPlayback &&
             values[Metric.boundPlaybackOutcome] != 5) ||
         (event == Event.routeHealth &&
@@ -959,6 +963,7 @@ class DiagnosticLog {
         'count=Eindeutige Kandidaten bei Erfolg; supplementalCacheCount=Rückfallanzahl. '
         'supplementalMerge: count=Gesamtliste, supplementalCandidates=Zusatzkandidaten, '
         'supplementalAdded=neu eingefügt. Keine Aussage über die Wiedergabefähigkeit.',
+    ..._vpnCoverage.report(),
     'Ältere Detailzeilen verworfen: $_dropped',
     'Zähler: ${_counts.entries.map((e) => "${e.key.name}=${e.value}").join(", ")}',
     'Player: playerState=3 bereit, playIntent=1 Wiedergabe angefordert, '
@@ -1010,4 +1015,5 @@ class TrafficDelta {
     };
   }
 }
+
 

@@ -121,6 +121,12 @@ class GeoVerificationEngine {
           abort();
           return;
         }
+        // A late exception must not replace the deadline outcome merely
+        // because its microtask ran before the timer callback.
+        if (watch.elapsed >= timeout) {
+          expire();
+          return;
+        }
         final fault = classify(error);
         fail(fault);
         failed++;
