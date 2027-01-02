@@ -17,6 +17,7 @@ import 'tunnel_wait.dart';
 import 'vpn_network.dart';
 import 'vpn_route_quality.dart';
 import 'vpn_startup_reliability.dart';
+import 'smart_connection_retry.dart';
 import 'vpn_lifecycle.dart';
 import 'verified_fast_handoff.dart';
 import 'wireguard_policy.dart';
@@ -55,7 +56,7 @@ class VpnService {
     if (!canConfigureTrial) return false;
     _providerTrial = VpnProviderTrial(country);
     _wgRetry.clear();
-    _retryWindow.clear();
+    _smartRetry.clearProtection();
     DiagnosticLog.instance.add(Event.vpnProviderTrial, data: {
       Metric.vpnTrialCountry: country?.metric ?? 0,
     });
@@ -138,7 +139,8 @@ class VpnService {
         !vpnRequested || !loss.matches(tunnel: _tunnelId,
           routeEpoch: _evidenceRouteEpoch, revision: _intent.revision,
           generation: _connectionGeneration) ||
-        _retryWindow.remaining(_clock.elapsedMilliseconds) != 0) return false;
+        _smartRetry.guardRemaining(_clock.elapsedMilliseconds) != 0) return false;
+    _smartRetry.dropDemand();
     final adopt = _busy;
     final run = _evidenceRun + (adopt ? 0 : 1);
     _standbyBudget.recover(budgetMs: budget.inMilliseconds,
@@ -165,20 +167,40 @@ class VpnService {
   bool get canPrepareStandby =>
       directMode && _isDisconnected && !_busy &&
       !_diagnosticActive && !trialActive && _foreground &&
-      _retryWindow.remaining(_clock.elapsedMilliseconds) == 0;
+      _smartRetry.guardRemaining(_clock.elapsedMilliseconds) == 0;
 
   bool get canTestDiagnosticRoute =>
       vpnRequested && !_busy && !_diagnosticActive && !trialActive;
   bool _busy = false, _enabled = true, _initialized = false;
-  Timer? _timer;
+  final _smartRetry = SmartConnectionRetry();
+  bool _smartDemand = false, _smartObservationBusy = false;
+
+  bool get _smartRetryPermitted => SmartConnectionRetry.eligible(
+    demanded: _smartDemand, enabled: _enabled, vpn: vpnRequested,
+    speculative: !_standbyBudget.allowsFallback,
+    recovering: _standbyBudget.recovering,
+    diagnostic: _diagnosticActive, trial: trialActive,
+    allowSlowTrial: true,
+  );
+
+  // Routing policy calls this on an actual selection or Always VPN.
+  // Idle leases remain owned by SmartVpn and are never renewed here.
+  void setSmartConnectionDemand(bool demanded) {
+    if (_smartDemand == demanded) return;
+    _smartDemand = demanded;
+    if (!demanded) {
+      _smartRetry.dropDemand();
+    } else {
+      _ensureSmartDemandRetry();
+    }
+  }
+
   final _geoCooldown = GeoCandidateCooldown();
   bool get _foreground =>
       WidgetsBinding.instance.lifecycleState == null ||
       WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
-  final _retryWindow = VpnRetryWindow();
   final _initialization = VpnNativeOperation();
   final _disconnection = VpnNativeOperation();
-  bool _lostWhileBusy = false;
   String? _last;
   final _memory = RouteMemory();
   final _routeQuality = VpnRouteQuality();
@@ -264,7 +286,10 @@ class VpnService {
       );
 
   // Ownership transfer does not change mode or start another native operation.
-  void promoteStandby() => _standbyBudget.promote();
+  void promoteStandby() {
+    _standbyBudget.promote();
+    _ensureSmartDemandRetry();
+  }
 
   Future<void> _startupWrites = Future.value();
   Future<void> _saveStartupReliability() =>
@@ -421,9 +446,13 @@ class VpnService {
   }
 
   void resumeMonitoring() {
-    if (_busy || _timer?.isActive == true) return;
+    if (_busy || _smartRetry.active || !_foreground) return;
     if (!ready.value) {
-      unawaited(retry(manual: false));
+      if (vpnRequested) {
+        _ensureSmartDemandRetry();
+      } else {
+        unawaited(retry(manual: false));
+      }
     } else {
       _finishMode(_intent.revision);
     }
@@ -431,16 +460,25 @@ class VpnService {
 
   Future<void> retry({bool manual = true}) async {
     if (_busy) return;
-    if (vpnRequested && manual) {
-      promoteStandby();
-      _enabled = true;
-      _retryWindow.clear();
+    if (vpnRequested) {
+      if (manual) {
+        _enabled = true;
+        _smartDemand = true;
+        promoteStandby();
+      }
+      if (!ready.value) {
+        // A tap or repeated selection never bypasses the scheduler deadline.
+        _ensureSmartDemandRetry();
+        return;
+      }
     }
     await _driveMode();
   }
 
   Future<void> setVpnEnabled(bool enabled, {bool standby = false}) async {
     if (!_intent.select(enabled)) return;
+    if (!enabled || standby) setSmartConnectionDemand(false);
+    _smartRetry.clear(keepGuard: true);
     _idleLoss = null;
     _standbyBudget.select(enabled: enabled, speculative: standby);
     DiagnosticLog.instance.add(
@@ -451,8 +489,6 @@ class VpnService {
     _requestScope.cancel();
     _requestScope = VpnRequestScope();
     _sources = _newSources(_requestScope);
-    _lostWhileBusy = false;
-    _timer?.cancel();
     _enabled = enabled;
     _connectionGeneration++;
     _failures.clear();
@@ -597,14 +633,11 @@ class VpnService {
     ready.value = false;
     if (!_intent.current(revision, vpn: true)) return;
     message.value = 'VPN unterbrochen …';
-    if (_busy) {
-      _lostWhileBusy = true;
-    } else {
-      VpnLossRecovery.defer(
-        stillNeeded: () => _intent.current(revision, vpn: true) &&
-            _enabled && !ready.value && !_busy && identical(_idleLoss, loss),
-        start: () => unawaited(_run()),
-      );
+    // A zero-delay wake runs after the idle listener's microtask. That
+    // listener may consume the exact loss or cancel/change the VPN mode.
+    if (!_busy && _smartRetryPermitted && identical(_idleLoss, loss)) {
+      _smartRetry.request(_clock.elapsedMilliseconds);
+      _armSmartRetry();
     }
   }
 
@@ -731,4 +764,3 @@ class VpnService {
 
   String _provider = '';
 }
-

@@ -446,7 +446,6 @@ extension _VpnConnection on VpnService {
         'Tunnel ${_seconds(open)} s · Geo ${_seconds(_checkMs)} s ($_provider)\n'
         'Trennen ${_seconds(stop)} s · Rest ${_seconds(other)} s'
         '${_previous.isEmpty ? "" : "\nZuletzt: $_previous"}';
-    _lostWhileBusy = false;
     DiagnosticLog.instance.add(
       Event.vpnReady,
       tag: DiagnosticLog.endpoint(server.label, server.source),
@@ -461,7 +460,7 @@ extension _VpnConnection on VpnService {
         Metric.evidenceRouteIntent: 1,
       },
     );
-    _retryWindow.clear();
+    _smartRetry.clear();
     _geoCooldown.verified(server.label);
     _memory.verified(server.label, _now);
     unawaited(_save());
@@ -471,27 +470,22 @@ extension _VpnConnection on VpnService {
     _settleGeoHandoff();
   }
 
-  Future<void> _run({bool rotate = false}) async {
+  Future<void> _run({bool rotate = false, bool smartAdmitted = false}) async {
     if (_busy || !_enabled || !vpnRequested) return;
     final revision = _intent.revision;
-    final remaining = _retryWindow.remaining(_clock.elapsedMilliseconds);
-    if (!ready.value && !rotate && remaining > 0) {
-      _timer?.cancel();
-      DiagnosticLog.instance.add(Event.vpnRetryDeferred,
-        data: {Metric.durationMs: remaining});
-      message.value = 'VPN · Nächster Versuch in ${(remaining / 1000).ceil()} s …';
-      _timer = Timer(Duration(milliseconds: remaining), () {
-        if (_foreground && _intent.current(revision, vpn: true)) {
-          unawaited(_run());
-        }
-      });
+    final remaining = _smartRetry.remaining(_clock.elapsedMilliseconds);
+    if (!ready.value && !rotate &&
+        (remaining > 0 || (_smartRetry.pending && !smartAdmitted))) {
+      if (_smartRetryPermitted) {
+        _smartRetry.request(_clock.elapsedMilliseconds);
+        if (!_smartRetry.retryActive) _armSmartRetry();
+      }
       return;
     }
+    _smartRetry.admitted();
     _idleLoss = null;
     final sources = _sources;
-    _timer?.cancel();
     _busy = true;
-    _lostWhileBusy = false;
     final log = DiagnosticLog.instance;
     Future<Object?>? initializing;
     _elapsed
@@ -505,6 +499,15 @@ extension _VpnConnection on VpnService {
     _provider = '';
     var step = 'V01 · VPN-Start';
     var standbyCleanStop = false;
+    var slowSmartRetry = false;
+    void classifySmartFailure(Object error) {
+      final kind = Failure.classify(_reason(error)).kind;
+      if (GeoRecheck.localBusy(error) ||
+          const {Fault.authentication, Fault.permission, Fault.access,
+            Fault.tls, Fault.geo, Fault.format}.contains(kind)) {
+        slowSmartRetry = true;
+      }
+    }
     bool mayAdmitStandby() => _standbyBudget.mayAdmit(
       elapsedMs: _elapsed.elapsedMilliseconds,
       attempts: _attempts,
@@ -516,7 +519,7 @@ extension _VpnConnection on VpnService {
       cleanStop: true, // only evaluated after _stop() and _guardVpn()
     );
     final rotateFromWireGuard = rotate && _wgOwned;
-    const again = 'Neuer Versuch in 2 Minuten.';
+    const again = 'Automatische Wiederholung wird geplant.';
     try {
       if (rotate) {
         ready.value = false;
@@ -538,6 +541,7 @@ extension _VpnConnection on VpnService {
           if (ready.value) return;
         } catch (error) {
           _guardVpn(revision);
+          classifySmartFailure(error);
           ready.value = false;
           message.value = 'L01 · ${_reason(error)}';
           if (GeoRecheck.localBusy(error)) {
@@ -550,8 +554,6 @@ extension _VpnConnection on VpnService {
         }
       }
       _guardVpn(revision);
-      // A full connection cycle already addresses any previous loss.
-      _lostWhileBusy = false;
       log.add(Event.vpnRun, tag: rotate ? Tag.rotation : Tag.automatic,
         data: _evidenceVpnContext());
       step = 'V02 · Trennen';
@@ -612,6 +614,7 @@ extension _VpnConnection on VpnService {
           }
         } catch (e) {
           _guardVpn(revision);
+          classifySmartFailure(e);
           log.add(
             Event.vpnFailure,
             tag: Tag.wireGuard,
@@ -811,6 +814,7 @@ extension _VpnConnection on VpnService {
             return;
           } catch (e) {
             _guardVpn(revision);
+            classifySmartFailure(e);
             final why = e is VpnFailure ? e.detail : 'V03 · ${_reason(e)}';
             localGeoBusy = GeoRecheck.localBusy(e);
             geoTransportFailed = GeoCandidateCooldown.transportGeoFailure(why);
@@ -979,6 +983,7 @@ extension _VpnConnection on VpnService {
       message.value = '$first\n$second\n$again';
     } catch (e) {
       if (!_intent.current(revision, vpn: true)) return;
+      classifySmartFailure(e);
       log.add(
         Event.vpnFailure,
         failure: Failure.classify(_reason(e)),
@@ -1003,13 +1008,12 @@ extension _VpnConnection on VpnService {
       _settleGeoHandoff();
       if (_intent.current(revision, vpn: true) && _enabled) {
         if (ready.value) {
-          _retryWindow.clear();
+          _smartRetry.clear();
         } else if (_standbyBudget.shouldBackoff(cleanStop: standbyCleanStop)) {
-          _retryWindow.failed(_clock.elapsedMilliseconds);
+          _smartRetry.protect(_clock.elapsedMilliseconds);
         }
       }
-      _finishMode(revision);
+      _finishMode(revision, slowSmartRetry: slowSmartRetry);
     }
   }
 }
-

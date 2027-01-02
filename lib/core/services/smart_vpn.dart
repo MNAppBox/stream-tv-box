@@ -318,6 +318,9 @@ class SmartVpn with WidgetsBindingObserver {
     );
     _temporary = hinted ? s : null;
     _active = s;
+    _vpn.setSmartConnectionDemand(s.wantsVpn(mode.value) ||
+        (_vpn.vpnRequested && mode.value == SmartMode.automatic &&
+          (_vpn.ready.value || PlaybackRoutePilot.retainTunnel)));
     _leaving = null;
     _legacyStopped = null;
     if (lease != null) {
@@ -348,6 +351,7 @@ class SmartVpn with WidgetsBindingObserver {
   }
 
   void _apply(bool vpn) {
+    _vpn.setSmartConnectionDemand(vpn);
     if (_vpn.vpnRequested != vpn) {
       unawaited(_vpn.setVpnEnabled(vpn));
     } else if (!_vpn.ready.value) {
@@ -568,7 +572,12 @@ class SmartVpn with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) return;
+    if (state == AppLifecycleState.resumed) {
+      if (_active != null || mode.value == SmartMode.always) {
+        _vpn.resumeMonitoring();
+      }
+      return;
+    }
     _fastHandoff = null;
     _catalogEntered = false;
     final attempt = _predictive.current;
@@ -599,6 +608,7 @@ class SmartVpn with WidgetsBindingObserver {
       // confirmed. Release the selection so a later user action can recover.
       if (current(s)) {
         _active = null;
+        _vpn.setSmartConnectionDemand(mode.value == SmartMode.always);
         _leaving = null;
         _legacyStopped = null;
       }
@@ -606,6 +616,7 @@ class SmartVpn with WidgetsBindingObserver {
     }
     if (!current(s)) return;
     _active = null;
+    _vpn.setSmartConnectionDemand(mode.value == SmartMode.always);
     _leaving = null;
     _legacyStopped = null;
     if (idleRevision == _idleRevision &&
@@ -627,4 +638,3 @@ class SmartVpn with WidgetsBindingObserver {
     _apply(mode.value == SmartMode.always);
   }
 }
-

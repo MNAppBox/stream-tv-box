@@ -15,11 +15,11 @@ extension _VpnDiagnosticRoute on VpnService {
     var setupMs = 0;
     var status = 'error';
     var restoreReady = false;
-    _timer?.cancel();
+    _smartRetry.cancelWake();
     _diagnosticActive = true;
     _diagnosticCancelled = false;
     _busy = true;
-    _lostWhileBusy = false;
+
     canChange = false;
     // Dedicated discovery cache: test credentials and outcomes cannot
     // influence the automatic provider selection.
@@ -122,7 +122,7 @@ extension _VpnDiagnosticRoute on VpnService {
         if (_intent.revision == revision) _enabled = previousEnabled;
         _diagnosticActive = _diagnosticCancelled = false;
         _busy = false;
-        _lostWhileBusy = false;
+
         // Respect an intervening user mode change, never persist a test mode.
         // In the background, normal resumeMonitoring owns reconnection.
         if (_foreground) {

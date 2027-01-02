@@ -177,7 +177,7 @@ extension _VpnWireGuard on VpnService {
     timings =
         'WireGuard $vpnTime · ×$_attempts\n'
         'Handshake ${_seconds(tunnel)} s · Geo ${_seconds(geo)} s';
-    _lostWhileBusy = false;
+
     log.add(
       Event.vpnReady,
       tag: Tag.wireGuard,

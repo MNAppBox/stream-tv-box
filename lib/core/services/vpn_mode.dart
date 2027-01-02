@@ -18,33 +18,121 @@ extension _VpnMode on VpnService {
 
   /// All plugin operations are serialized by the existing busy flag. An
   /// obsolete operation may finish, but cannot publish readiness or retry.
-  void _finishMode(int revision) {
+  void _finishMode(int revision, {bool slowSmartRetry = false}) {
     _busy = false;
     final idleWaiter = _modeSettledForIdle;
     _modeSettledForIdle = null;
     idleWaiter?.complete();
-    _timer?.cancel();
-    final lost = _lostWhileBusy;
-    _lostWhileBusy = false;
+    _smartRetry.cancelWake();
     if (revision != _intent.revision) {
       unawaited(_driveMode());
     } else if (vpnRequested) {
-      if (_enabled) {
-        _timer = Timer(
-          ready.value
-              ? const Duration(minutes: 5)
-              : lost
-              ? const Duration(milliseconds: 250)
-              : const Duration(minutes: 2),
-          () {
-            if (_foreground) unawaited(_run());
-          },
-        );
+      if (ready.value) {
+        _smartRetry.clear();
+        if (_enabled) _armMaintenance(SmartConnectionWake.verified, 300000);
+      } else if (_smartRetryPermitted) {
+        final delay = _smartRetry.failed(_clock.elapsedMilliseconds,
+          slow: slowSmartRetry || trialActive);
+        DiagnosticLog.instance.add(Event.vpnRetryDeferred, tag: Tag.reconnect,
+          data: {Metric.durationMs: delay, Metric.count: _smartRetry.failures,
+            Metric.evidenceRouteEpoch: _evidenceRouteEpoch,
+            ..._evidenceVpnContext()});
+        _armSmartRetry();
+      } else {
+        _smartRetry.dropDemand();
       }
     } else {
-      _timer = Timer(const Duration(seconds: 15), () {
-        if (_foreground) unawaited(_runDirect());
-      });
+      _armMaintenance(SmartConnectionWake.direct, 15000);
+    }
+  }
+
+  void _armMaintenance(SmartConnectionWake kind, int delay) {
+    final revision = _intent.revision;
+    final run = _evidenceRun;
+    final vpn = kind == SmartConnectionWake.verified;
+    _smartRetry.schedule(kind, delay, (ticket) {
+      if (!_smartRetry.owns(ticket)) return;
+      _smartRetry.cancelWake();
+      if (!_foreground || _busy || run != _evidenceRun ||
+          !_intent.current(revision, vpn: vpn)) return;
+      if (vpn) {
+        if (ready.value && _enabled) unawaited(_run());
+      } else {
+        unawaited(_runDirect());
+      }
+    });
+  }
+
+  void _ensureSmartDemandRetry() {
+    if (!_smartRetryPermitted || ready.value || _busy || !_foreground) return;
+    _smartRetry.request(_clock.elapsedMilliseconds);
+    if (!_smartRetry.retryActive) _armSmartRetry();
+  }
+
+  void _armSmartRetry({int? pollMs}) {
+    if (!_smartRetryPermitted || !_smartRetry.pending || ready.value) return;
+    final remaining = _smartRetry.remaining(_clock.elapsedMilliseconds);
+    final delay = remaining > (pollMs ?? 0) ? remaining : (pollMs ?? 0);
+    final revision = _intent.revision;
+    final run = _evidenceRun;
+    _smartRetry.schedule(SmartConnectionWake.retry, delay, (ticket) {
+      unawaited(_wakeSmartRetry(ticket, revision, run));
+    });
+  }
+
+  Future<void> _wakeSmartRetry(
+      SmartConnectionWakeTicket ticket, int revision, int run) async {
+    bool current() => _smartRetry.owns(ticket) &&
+        _intent.current(revision, vpn: true) && run == _evidenceRun &&
+        _smartRetryPermitted && _smartRetry.pending && !ready.value &&
+        !_busy && _foreground;
+
+    try {
+      if (!current()) return;
+      if (_smartRetry.remaining(_clock.elapsedMilliseconds) > 0) {
+        _armSmartRetry();
+        return;
+      }
+      if (_initialization.pending || _disconnection.pending ||
+          _smartObservationBusy) {
+        _armSmartRetry(pollMs: SmartConnectionRetry.routePollMs);
+        return;
+      }
+      // A local route snapshot, not an Internet or country probe.
+      if (_initialized && _isDisconnected) {
+        final generation = _connectionGeneration;
+        final tunnel = _tunnelId;
+        final epoch = _evidenceRouteEpoch;
+        _smartObservationBusy = true;
+        late VpnRouteState route;
+        try {
+          route = await _readVpnRoute();
+        } finally {
+          _smartObservationBusy = false;
+        }
+        if (!current()) return;
+        if (generation != _connectionGeneration || tunnel != _tunnelId ||
+            epoch != _evidenceRouteEpoch) {
+          _armSmartRetry(pollMs: SmartConnectionRetry.stalePollMs);
+          return;
+        }
+        if (_isDisconnected && !route.isDirect && !route.isVpn) {
+          if (_smartRetry.waitingForRoute()) {
+            DiagnosticLog.instance.add(Event.vpnRetryDeferred, tag: Tag.unknown,
+              data: {Metric.durationMs: SmartConnectionRetry.routePollMs,
+                Metric.count: _smartRetry.failures,
+                Metric.evidenceRouteEpoch: _evidenceRouteEpoch,
+                ..._evidenceVpnContext()});
+          }
+          _armSmartRetry(pollMs: SmartConnectionRetry.routePollMs);
+          return;
+        }
+      }
+      if (!current()) return;
+      await _run(smartAdmitted: true);
+    } finally {
+      // Only clear our own ticket; a replacement may already be scheduled.
+      if (_smartRetry.owns(ticket)) _smartRetry.cancelWake();
     }
   }
 
@@ -85,7 +173,7 @@ extension _VpnMode on VpnService {
   Future<void> _runDirect() async {
     if (_busy || vpnRequested) return;
     final revision = _intent.revision;
-    _timer?.cancel();
+    _smartRetry.cancelWake();
     _busy = true;
     final timer = Stopwatch()..start();
     bool current() => _intent.current(revision, vpn: false);
