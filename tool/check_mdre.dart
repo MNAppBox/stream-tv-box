@@ -11,7 +11,7 @@ void main() {
   var time = 0;
   var delivered = 0;
   final log = DiagnosticLog(clock: () => time, capacity: 1);
-  log.onEvidence = (_, _, _, _, _, _) => delivered++;
+  log.onEvidence = (_sequence, _at, _event, _tag, _fault, _data) => delivered++;
   int sent = 0;
   void event(
     Event e, {
@@ -300,7 +300,7 @@ void main() {
   end(100, 1, gen: 200, epoch: 100);
   has('state=ready chain=0');
   // Other observers remain isolated from one another.
-  log.onEvidence = (_, _, _, _, _, _) => throw StateError('test');
+  log.onEvidence = (_sequence, _at, _event, _tag, _fault, _data) => throw StateError('test');
   var recorded = false;
   log.onRecorded = (_) => recorded = true;
   log.add(Event.appReady);
