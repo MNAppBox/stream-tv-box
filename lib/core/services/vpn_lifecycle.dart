@@ -98,8 +98,9 @@ class VpnRouteState {
 /// A completed native stop is not proof of a withdrawn Android route.
 /// Only allow a single later observation for the same tunnel identity.
 class VpnStopReceipt {
-  const VpnStopReceipt(this.revision, this.generation, this.tunnel, this.epoch);
+  const VpnStopReceipt(this.revision, this.generation, this.tunnel, this.epoch, {this.evidenceId = 0});
   final int revision, generation, tunnel, epoch;
+  final int evidenceId;
 
   bool owns({
     required int revision,
@@ -125,6 +126,7 @@ class VpnRouteBarrier {
     Duration timeout = const Duration(milliseconds: 2500),
     Duration poll = const Duration(milliseconds: 100),
     Duration stableFor = Duration.zero,
+    void Function(VpnRouteState, bool, int)? observe,
   }) async {
     final elapsed = Stopwatch()..start();
     Duration? acceptedAt;
@@ -137,7 +139,9 @@ class VpnRouteBarrier {
         return null;
       }
       if (!stillCurrent() || elapsed.elapsed >= timeout) return null;
-      if (accept(state)) {
+      final accepted = accept(state);
+      observe?.call(state, accepted, elapsed.elapsedMilliseconds);
+      if (accepted) {
         final since = acceptedNetwork == state.network
             ? acceptedAt ?? elapsed.elapsed
             : elapsed.elapsed;
@@ -387,4 +391,38 @@ class VpnRetryWindow {
   void clear() => _failedAt = null;
 }
 
+
+
+/// Diagnostic-only observation. No policy state and no exported handles.
+class VpnStopObservation {
+  int polls = 0, direct = 0, vpn = 0, accepted = 0, resets = 0, maxSpan = 0;
+  int? firstDirect, firstAccepted, _start;
+  String? _network;
+
+  void resetWindow() {
+    _start = null;
+    _network = null;
+  }
+
+  void record(VpnRouteState state, bool acceptedNow, int at) {
+    polls++;
+    if (state.isDirect) {
+      direct++;
+      firstDirect ??= at;
+    } else if (state.isVpn) {
+      vpn++;
+    }
+    if (!acceptedNow || (_start != null && _network != state.network)) {
+      if (_start != null) resets++;
+      resetWindow();
+    }
+    if (!acceptedNow) return;
+    accepted++;
+    firstAccepted ??= at;
+    _start ??= at;
+    _network = state.network;
+    final span = at - _start!;
+    if (span > maxSpan) maxSpan = span;
+  }
+}
 

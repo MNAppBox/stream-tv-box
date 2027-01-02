@@ -20,7 +20,7 @@ int runPhase4GChecks() {
   const pl = ChannelRegion.poland;
   const ar = ChannelRegion.arabic;
   expect(ChannelRegion.values.length, 3, 'Exactly three folders');
-  expect(de.cacheKey, 'public.de.nexonic.list.1', 'Keep German cache');
+  expect(de.cacheKey, 'public.de.iptv-org.list.1', 'Isolate replaced German source');
   expect(pl.playlistUrl.endsWith('/countries/pl.m3u'), true, 'Polish catalog');
   expect(ar.playlistUrl.endsWith('/languages/ar.m3u'), true, 'Arabic language');
   expect(
@@ -164,3 +164,4 @@ http://localhost/live.m3u8
 }
 
 void main() => print('Phase 4G: ${runPhase4GChecks()} checks passed');
+

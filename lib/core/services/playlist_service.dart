@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import '../models/channel.dart';
 import '../models/channel_region.dart';
 import 'regional_playlist.dart';
+import 'public_catalog.dart';
 import 'catalog_expansion.dart';
 import 'diagnostic_log.dart';
 import 'playlist_cache.dart';
@@ -38,7 +39,7 @@ class PlaylistService {
 
   String get _cacheKey => region.cacheKey;
   static const publicUrl =
-      'https://nexonic-technologies.github.io/nexonic-iptv/playlists/countries/de.m3u';
+      'https://iptv-org.github.io/iptv/countries/de.m3u';
   int _request = 0;
 
   void close() {
@@ -66,7 +67,10 @@ class PlaylistService {
         preview: true,
       );
       if (cached == null) return _expansionPreview();
-      final primary = parseM3u8(cached.body);
+      var primary = _parsePrimary(cached.body);
+      if (region == ChannelRegion.poland) {
+        primary = PublicCatalog.merge(primary, _cachedPolish(prefs, preview: true), region);
+      }
       if (primary.isEmpty) return _expansionPreview();
       if (!region.germanVpn) {
         return (items: CatalogExpansion.merge(primary, region), stale: cached.stale);
@@ -90,7 +94,7 @@ class PlaylistService {
       prefs.getString(_cacheKey),
       DateTime.now().millisecondsSinceEpoch,
     );
-    return cached == null ? const [] : parseM3u8(cached.body);
+    return cached == null ? const [] : _parsePrimary(cached.body);
   }
 
   Future<List<Channel>> loadRemotePlaylist(
@@ -104,7 +108,9 @@ class PlaylistService {
         prefs = await SharedPreferences.getInstance();
         if (!refresh) {
           final cached = _cached(prefs);
-          if (id == _request && cached.isNotEmpty) return cached;
+          if (id == _request && cached.isNotEmpty) {
+            return await _withPolish(cached, prefs, id, refresh: false);
+          }
         }
       } catch (_) {}
     }
@@ -113,7 +119,7 @@ class PlaylistService {
       throw const FormatException('Falscher Senderkatalog');
     }
     final String body;
-    if (region.germanVpn) {
+    if (region.germanVpn && url != region.playlistUrl) {
       final response = await _client.get(Uri.parse(url));
       if (id != _request) throw StateError('Abgebrochen');
       if (response.statusCode != 200) {
@@ -127,12 +133,12 @@ class PlaylistService {
     if (url == region.playlistUrl && !body.trimLeft().startsWith('#EXTM3U')) {
       throw const FormatException('Keine Senderliste');
     }
-    final items = parseM3u8(body);
+    final items = url == region.playlistUrl ? _parsePrimary(body) : parseM3u8(body);
     if (items.isEmpty) throw const FormatException('Leere Liste');
     if (prefs != null && id == _request && body.length <= 1500000) {
       unawaited(_save(prefs, body));
     }
-    return items;
+    return _withPolish(items, prefs, id, refresh: refresh);
   }
 
   Future<String> _downloadRegional(String url, int id) async {
@@ -150,6 +156,56 @@ class PlaylistService {
       bytes.add(chunk);
     }
     return utf8.decode(bytes.takeBytes(), allowMalformed: true);
+  }
+
+  List<Channel> _parsePrimary(String body) => region.germanVpn
+      ? PublicCatalog.parse(body, region)
+      : parseM3u8(body);
+
+  List<Channel> _cachedPolish(SharedPreferences prefs, {bool preview = false}) {
+    final items = <Channel>[];
+    for (final source in PublicCatalog.polishSources) {
+      final cached = PlaylistCache.read(prefs.getString(source.$2),
+          DateTime.now().millisecondsSinceEpoch, preview: preview);
+      if (cached == null) continue;
+      try {
+        items.addAll(PublicCatalog.parse(cached.body, region));
+      } on FormatException {
+        // One malformed optional cache must not invalidate the primary.
+      }
+    }
+    return items;
+  }
+
+  Future<List<Channel>> _withPolish(List<Channel> primary,
+      SharedPreferences? prefs, int id, {required bool refresh}) async {
+    if (region != ChannelRegion.poland) return primary;
+    final extras = await Future.wait(PublicCatalog.polishSources.map((source) async {
+      try {
+        final cached = !refresh ? PlaylistCache.read(prefs?.getString(source.$2),
+            DateTime.now().millisecondsSinceEpoch) : null;
+        if (cached != null) {
+          final items = PublicCatalog.parse(cached.body, region);
+          if (items.isNotEmpty) return items;
+        }
+        // Independent, optional bounded source. No playback probes.
+        final body = await _downloadRegional(source.$1, id)
+            .timeout(const Duration(seconds: 4));
+        if (id != _request) return <Channel>[];
+        final items = PublicCatalog.parse(body, region);
+        if (items.isNotEmpty && prefs != null && id == _request) {
+          try {
+            await prefs.setString(source.$2,
+                '${DateTime.now().millisecondsSinceEpoch}\n$body');
+          } catch (_) {}
+        }
+        return items;
+      } catch (_) {
+        return <Channel>[];
+      }
+    }));
+    if (id != _request) throw StateError('Abgebrochen');
+    return PublicCatalog.merge(primary, extras.expand((c) => c), region);
   }
 
   /// Startup uses the local supplement only. The optional online update
@@ -243,4 +299,5 @@ class PlaylistService {
     return match?.group(1);
   }
 }
+
 

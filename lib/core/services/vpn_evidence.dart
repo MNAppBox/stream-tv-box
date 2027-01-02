@@ -128,6 +128,19 @@ class VpnEvidence {
     Metric.vpnStopNativePending,
     Metric.vpnStopRouteKind,
     Metric.vpnStopReceiptSaved,
+    Metric.vpnStopNativeAck,
+    Metric.vpnStopReceiptReused,
+    Metric.vpnStopReceiptId,
+    Metric.vpnStopStable,
+    Metric.vpnStopPolls,
+    Metric.vpnStopDirectPolls,
+    Metric.vpnStopVpnPolls,
+    Metric.vpnStopAcceptedPolls,
+    Metric.vpnStopResetCount,
+    Metric.vpnStopFirstDirectMs,
+    Metric.vpnStopFirstAcceptedMs,
+    Metric.vpnStopAcceptedSpanMs,
+
     Metric.vpnStopRevisionChanged,
     Metric.uiPaused,
     Metric.geoHttpStage,
@@ -430,4 +443,5 @@ class VpnEvidenceStore {
     }
   }
 }
+
 

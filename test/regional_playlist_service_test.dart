@@ -6,6 +6,7 @@ import 'package:stream_box_tv/core/models/channel_region.dart';
 import 'package:stream_box_tv/core/services/library.dart';
 import 'package:stream_box_tv/core/services/catalog_expansion.dart';
 import 'package:stream_box_tv/core/services/playlist_service.dart';
+import 'package:stream_box_tv/core/services/public_catalog.dart';
 import 'package:stream_box_tv/core/services/supplemental_playlist.dart';
 
 String fixture(String name) =>
@@ -54,7 +55,7 @@ void main() {
       (await arabic.loadHomePlaylist(supplementOnline: true)).map((c) => c.region),
       everyElement(ar),
     );
-    expect(urls, [pl.playlistUrl, ar.playlistUrl]);
+    expect(urls, [pl.playlistUrl, ...PublicCatalog.polishSources.map((s) => s.$1), ar.playlistUrl]);
     expect(supplements, 0);
     expect((await polish.localPreview())?.items.first.name, 'pl');
     expect((await arabic.localPreview())?.items.first.name, 'ar');
@@ -64,7 +65,34 @@ void main() {
       throwsFormatException,
     );
     expect(await arabic.loadSupplementalCatalog(), isEmpty);
-    expect(urls, [pl.playlistUrl, ar.playlistUrl]);
+    expect(urls, [pl.playlistUrl, ...PublicCatalog.polishSources.map((s) => s.$1), ar.playlistUrl]);
+  });
+
+  test('Polish extras add unique stations and tolerate one failed source', () async {
+    const pl = ChannelRegion.poland;
+    SharedPreferences.setMockInitialValues({});
+    final service = PlaylistService(
+      region: pl,
+      client: MockClient((r) async {
+        if (r.url.toString() == PublicCatalog.polishSources.last.$1) {
+          return http.Response('offline', 503);
+        }
+        if (r.url.toString() == PublicCatalog.polishSources.first.$1) {
+          return http.Response(
+            '#EXTM3U\n#EXTINF:-1 tvg-id="New.pl",New Poland\nhttps://example.test/new.m3u8\n',
+            200,
+          );
+        }
+        return http.Response(fixture('Original'), 200);
+      }),
+    );
+    addTearDown(service.close);
+    final items = await service.loadHomePlaylist(refresh: true);
+    expect(items.first.name, 'Original');
+    expect(items.where((c) => c.name == 'New Poland').length, 1);
+    expect(items.every((c) => c.region == pl), isTrue);
+    final preview = await service.localPreview();
+    expect(preview?.items.any((c) => c.name == 'New Poland'), isTrue);
   });
 
   test(
@@ -120,4 +148,5 @@ void main() {
     },
   );
 }
+
 

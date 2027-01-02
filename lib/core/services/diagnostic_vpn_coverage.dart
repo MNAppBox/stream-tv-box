@@ -24,6 +24,9 @@ class _VpnCoverage {
       Metric.vpnStopStageDisconnected: 1,
       Metric.vpnStopNativePending: 1,
       Metric.vpnStopReceiptSaved: 1,
+      Metric.vpnStopNativeAck: 1,
+      Metric.vpnStopReceiptReused: 1,
+      Metric.vpnStopStable: 1,
       Metric.vpnStopRevisionChanged: 1,
     },
     Event.vpnRunOwnership: {Metric.vpnRunOutcome: 4, Metric.vpnRunOrigin: 6},
@@ -40,7 +43,7 @@ class _VpnCoverage {
       Metric.geoDnsMs,
       Metric.geoQueueWaitMs,
     ],
-    Event.vpnStopBarrier: [Metric.vpnStopNativeMs, Metric.vpnStopRouteMs],
+    Event.vpnStopBarrier: [Metric.vpnStopNativeMs, Metric.vpnStopRouteMs, Metric.vpnStopFirstDirectMs, Metric.vpnStopFirstAcceptedMs, Metric.vpnStopAcceptedSpanMs],
     Event.vpnHandshake: [Metric.tunnelMs],
     Event.vpnReady: [Metric.totalMs, Metric.geoMs],
     Event.predictiveStandby: [Metric.durationMs],
@@ -138,6 +141,14 @@ class _VpnCoverage {
       ...?codes?.keys,
       ...?times,
       if (event == Event.vpnGeo) Metric.geoDnsAnswers,
+      if (event == Event.vpnStopBarrier) ...[
+        Metric.vpnStopReceiptId,
+        Metric.vpnStopPolls,
+        Metric.vpnStopDirectPolls,
+        Metric.vpnStopVpnPolls,
+        Metric.vpnStopAcceptedPolls,
+        Metric.vpnStopResetCount,
+      ],
       if (event == Event.vpnGeoDrain) ...[
         Metric.geoDrainRetired,
         Metric.geoDrainCompleted,
@@ -216,4 +227,5 @@ class _VpnCoverage {
     }
   }
 }
+
 
