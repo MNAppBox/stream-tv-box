@@ -15,6 +15,7 @@ class _Mdre {
     Event.vpnStopBarrier,
   };
   final statistics = _MdreStatistics();
+  final recovery = _MdreRecovery();
   final _runs = ListQueue<_MdreRun>();
   final _attempts = ListQueue<_MdreAttempt>();
   final _outcomes = List<int>.filled(5, 0);
@@ -62,6 +63,7 @@ class _Mdre {
     Map<Metric, num> data,
   ) {
     statistics.observe(event, tag, data);
+    recovery.observe(at, event, tag, data);
     if (!_events.contains(event)) return;
     int? v(Metric m) => _int(data, m);
     // Aggregate legacy Geo and direct-stop route events lack ownership by
@@ -100,6 +102,7 @@ class _Mdre {
       starts++;
       statistics.newRun();
       _run = _MdreRun(run, rev, gen, epoch, at, v(Metric.vpnRunOrigin));
+      recovery.start(_run!, v(Metric.vpnRetryTicket));
       return;
     }
     final r = _run;
@@ -135,6 +138,7 @@ class _Mdre {
         );
       }
       statistics.finish(r);
+      recovery.finish(r, at);
       _outcomes[result]++;
       _sample('Run outcome $result', r.elapsed);
       if (_runs.length == 10) {
@@ -165,6 +169,7 @@ class _Mdre {
       attempts++;
       r.observedAttempts++;
       _attempt = _MdreAttempt(run, rev, number, gen, at, tag);
+      recovery.attempt(r, _attempt!);
       _attempt!.diagnostic = v(Metric.evidenceDiagnostic) == 1 || v(Metric.vpnTrialCountry) != null;
       return;
     }
@@ -181,6 +186,7 @@ class _Mdre {
       r.stop = code;
       statistics.stopOwned(code, data);
       statistics.calibration.stop(r, code, data);
+      recovery.stop(r, at, code, data);
       if (code != 1 && code != 4) stopUnconfirmed++;
       _sample('Stop native', v(Metric.vpnStopNativeMs));
       _sample('Stop route', v(Metric.vpnStopRouteMs));
@@ -233,6 +239,7 @@ class _Mdre {
         a.complete = true;
       }
       statistics.ready(a);
+      recovery.ready(r, a, at);
       _sample('Ready total (producer)', a.readyMs);
       _sample('Ready Geo (producer)', v(Metric.geoMs));
       _sample('Run to Ready (journal)', at - r.at);
@@ -271,6 +278,7 @@ class _Mdre {
       r.lastGeneration = gen;
       a.handshakeMs = v(Metric.tunnelMs);
       _sample('Handshake (attempt)', a.handshakeMs);
+      recovery.handshake(a, at);
       return;
     }
     final group = v(Metric.evidenceGeoGroup);
@@ -324,6 +332,7 @@ class _Mdre {
       a.geoMs = v(Metric.durationMs);
       _geo[code]++;
       _sample('Geo group outcome $code', a.geoMs);
+      recovery.geo(a, at);
     } else if (event == Event.vpnRouteState) {
       if (a.routeSeen || a.geoResult != null) {
         duplicates++;
