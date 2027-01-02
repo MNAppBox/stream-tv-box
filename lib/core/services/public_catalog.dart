@@ -43,6 +43,21 @@ class PublicCatalog {
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
 
+  /// Count only; does not change primary order or selection policy.
+  static ({int identities, int urls}) counts(
+    Iterable<Channel> channels,
+    ChannelRegion region,
+  ) {
+    final ids = <String>{}, urls = <String>{};
+    for (final c in channels) {
+      if (c.region != region) continue;
+      final id = _id(c);
+      ids.add(id.isNotEmpty ? 'id:$id' : 'name:${_name(c)}');
+      urls.add(c.url);
+    }
+    return (identities: ids.length, urls: urls.length);
+  }
+
   static List<Channel> merge(
     List<Channel> primary,
     Iterable<Channel> extras,
@@ -73,4 +88,3 @@ class PublicCatalog {
     return result;
   }
 }
-

@@ -44,18 +44,30 @@ void main() {
     }
 
     final polish = service(pl), arabic = service(ar);
-    expect((await polish.localPreview())?.items.length, CatalogExpansion.candidates(pl).length);
-    expect((await arabic.localPreview())?.items.length, CatalogExpansion.candidates(ar).length);
+    expect(
+      (await polish.localPreview())?.items.length,
+      CatalogExpansion.candidates(pl).length,
+    );
+    expect(
+      (await arabic.localPreview())?.items.length,
+      CatalogExpansion.candidates(ar).length,
+    );
     expect(urls, isEmpty);
     expect(
-      (await polish.loadHomePlaylist(supplementOnline: true)).map((c) => c.region),
+      (await polish.loadHomePlaylist(supplementOnline: true))
+          .map((c) => c.region),
       everyElement(pl),
     );
     expect(
-      (await arabic.loadHomePlaylist(supplementOnline: true)).map((c) => c.region),
+      (await arabic.loadHomePlaylist(supplementOnline: true))
+          .map((c) => c.region),
       everyElement(ar),
     );
-    expect(urls, [pl.playlistUrl, ...PublicCatalog.polishSources.map((s) => s.$1), ar.playlistUrl]);
+    expect(urls, [
+      pl.playlistUrl,
+      ...PublicCatalog.polishSources.map((s) => s.$1),
+      ar.playlistUrl,
+    ]);
     expect(supplements, 0);
     expect((await polish.localPreview())?.items.first.name, 'pl');
     expect((await arabic.localPreview())?.items.first.name, 'ar');
@@ -65,35 +77,73 @@ void main() {
       throwsFormatException,
     );
     expect(await arabic.loadSupplementalCatalog(), isEmpty);
-    expect(urls, [pl.playlistUrl, ...PublicCatalog.polishSources.map((s) => s.$1), ar.playlistUrl]);
+    expect(urls, [
+      pl.playlistUrl,
+      ...PublicCatalog.polishSources.map((s) => s.$1),
+      ar.playlistUrl,
+    ]);
   });
 
-  test('Polish extras add unique stations and tolerate one failed source', () async {
+  test('Polish preview keeps independent caches and marks stale', () async {
     const pl = ChannelRegion.poland;
-    SharedPreferences.setMockInitialValues({});
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final extra = PublicCatalog.polishSources.first.$2;
+    SharedPreferences.setMockInitialValues({
+      extra:
+          '${now - 7200000}\n${fixture('Independent').replaceAll('live.m3u8', 'extra.m3u8')}',
+    });
+    final prefs = await SharedPreferences.getInstance();
+    var requests = 0;
     final service = PlaylistService(
       region: pl,
-      client: MockClient((r) async {
-        if (r.url.toString() == PublicCatalog.polishSources.last.$1) {
-          return http.Response('offline', 503);
-        }
-        if (r.url.toString() == PublicCatalog.polishSources.first.$1) {
-          return http.Response(
-            '#EXTM3U\n#EXTINF:-1 tvg-id="New.pl",New Poland\nhttps://example.test/new.m3u8\n',
-            200,
-          );
-        }
-        return http.Response(fixture('Original'), 200);
+      client: MockClient((_) async {
+        requests++;
+        return http.Response('offline', 503);
       }),
     );
     addTearDown(service.close);
-    final items = await service.loadHomePlaylist(refresh: true);
-    expect(items.first.name, 'Original');
-    expect(items.where((c) => c.name == 'New Poland').length, 1);
-    expect(items.every((c) => c.region == pl), isTrue);
     final preview = await service.localPreview();
-    expect(preview?.items.any((c) => c.name == 'New Poland'), isTrue);
+    expect(preview?.stale, isTrue);
+    expect(preview?.items.any((c) => c.name == 'Independent'), isTrue);
+    expect(requests, 0);
+    await prefs.setString(pl.cacheKey, '$now\n${fixture('Primary')}');
+    // A stale supplement remains visible only as a stale preview.
+    final combined = await service.localPreview();
+    expect(combined?.stale, isTrue);
+    expect(combined?.items.first.name, 'Primary');
+    expect(combined?.items.any((c) => c.name == 'Independent'), isTrue);
+    expect(requests, 0);
   });
+
+  test(
+    'Polish extras add unique stations and tolerate one failed source',
+    () async {
+      const pl = ChannelRegion.poland;
+      SharedPreferences.setMockInitialValues({});
+      final service = PlaylistService(
+        region: pl,
+        client: MockClient((r) async {
+          if (r.url.toString() == PublicCatalog.polishSources.last.$1) {
+            return http.Response('offline', 503);
+          }
+          if (r.url.toString() == PublicCatalog.polishSources.first.$1) {
+            return http.Response(
+              '#EXTM3U\n#EXTINF:-1 tvg-id="New.pl",New Poland\nhttps://example.test/new.m3u8\n',
+              200,
+            );
+          }
+          return http.Response(fixture('Original'), 200);
+        }),
+      );
+      addTearDown(service.close);
+      final items = await service.loadHomePlaylist(refresh: true);
+      expect(items.first.name, 'Original');
+      expect(items.where((c) => c.name == 'New Poland').length, 1);
+      expect(items.every((c) => c.region == pl), isTrue);
+      final preview = await service.localPreview();
+      expect(preview?.items.any((c) => c.name == 'New Poland'), isTrue);
+    },
+  );
 
   test(
     'failed regional update retains valid cache and rejects oversized body',
@@ -148,5 +198,3 @@ void main() {
     },
   );
 }
-
-

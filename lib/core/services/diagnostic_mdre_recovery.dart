@@ -3,6 +3,7 @@ part of 'diagnostic_log.dart';
 /// Passive journal timing. Never acquires or releases a VPN connection.
 class _MdreRecovery {
   final admission = _MdreAdmission();
+  final receipts = _MdreReceipt();
   final _tail = ListQueue<_RecoveryTrace>();
   _RecoveryTrace? _trace;
   _MdreRun? _previous;
@@ -22,6 +23,7 @@ class _MdreRecovery {
 
   void _breakChain() {
     admission.invalidate();
+    receipts.invalidate();
     _trace = null;
     _previous = null;
     _loss = null;
@@ -219,6 +221,7 @@ class _MdreRecovery {
         wakeOk &&
         _trace != null;
     admission.start(r, priorFailed, wakeOk ? w.$1 : null);
+    receipts.start(r, priorFailed, wakeOk ? w.$1 : null, ticket);
     final lossOk =
         _loss != null &&
         p != null &&
@@ -274,6 +277,7 @@ class _MdreRecovery {
     final t = _trace;
     if (t == null || _owner != r) return;
     admission.stop(r, at, code, d);
+    receipts.stop(r, at, code, d);
     final fields =
         _v(d, Metric.evidenceRouteEpoch) == r.epoch &&
         _v(d, Metric.vpnStopStageDisconnected) == 1 &&
@@ -309,6 +313,7 @@ class _MdreRecovery {
     final t = _trace;
     if (t == null || _owner != r) return;
     admission.attempt(r, a.at);
+    receipts.attempt(a.at);
     t.firstAttemptAt ??= a.at;
     t.episodeAttemptAt ??= a.at;
     t.attempt = a;
@@ -359,6 +364,7 @@ class _MdreRecovery {
             ? r.endEpoch == r.epoch
             : r.outcome == 1 && r.endEpoch == r.readyEpoch);
     admission.finish(r, at, valid);
+    receipts.finish(r, at, valid);
     if (!valid) {
       if (t != null) {
         t.outcome = r.outcome;
@@ -448,4 +454,3 @@ class _RecoveryTrace {
   bool pendingV02 = false, admitted = false, incomplete = false;
   _MdreAttempt? attempt;
 }
-

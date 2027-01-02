@@ -6,6 +6,8 @@ part 'diagnostic_mdre_statistics.dart';
 part 'diagnostic_mdre_calibration.dart';
 part 'diagnostic_mdre_recovery.dart';
 part 'diagnostic_mdre_admission.dart';
+part 'diagnostic_mdre_receipt.dart';
+part 'diagnostic_catalog_evidence.dart';
 
 enum Event {
   appStart,
@@ -92,6 +94,7 @@ enum Event {
   playbackResume,
   vpnSmartDemand,
   vpnStopBarrier,
+  catalogEvidence,
 }
 
 enum Tag {
@@ -352,6 +355,13 @@ enum Metric {
   vpnStopFirstDirectMs,
   vpnStopFirstAcceptedMs,
   vpnStopAcceptedSpanMs,
+  catalogRegion,
+  catalogSource,
+  catalogOrigin,
+  catalogOutcome,
+  catalogEntries,
+  catalogUnique,
+  catalogUniqueUrls,
 
 }
 
@@ -456,6 +466,7 @@ class DiagnosticLog {
   final _counts = <Event, int>{};
   final _vpnCoverage = _VpnCoverage();
   final _mdre = _Mdre();
+  final _catalog = _CatalogEvidence();
   final _sourceRefreshCounts = <int, int>{};
   final _warmRouteCounts = <int, int>{};
   final _vpnStartupCounts = <int, int>{};
@@ -795,6 +806,8 @@ class DiagnosticLog {
     _revision++;
     try {
       _mdre.record(time, event, tag, failure?.kind, values);
+      if (event == Event.catalogEvidence) _catalog.record(time, values);
+      _catalog.playback(event, tag, values);
     } catch (_) {
       _mdre.errors++;
     }
@@ -988,6 +1001,8 @@ class DiagnosticLog {
         'count=Eindeutige Kandidaten bei Erfolg; supplementalCacheCount=Rückfallanzahl. '
         'supplementalMerge: count=Gesamtliste, supplementalCandidates=Zusatzkandidaten, '
         'supplementalAdded=neu eingefügt. Keine Aussage über die Wiedergabefähigkeit.',
+    ..._catalog.report(),
+    ..._mdre.recovery.receipts.report(),
     ..._mdre.recovery.admission.report(),
     ..._mdre.recovery.report(),
     ..._mdre.statistics.calibration.report(),
