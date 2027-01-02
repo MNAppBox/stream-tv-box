@@ -80,6 +80,19 @@ extension _VpnMode on VpnService {
     });
   }
 
+  void _logSmartWake(SmartConnectionWakeTicket ticket, int outcome,
+      int revision, int run, {int? generation, int? epoch}) {
+    DiagnosticLog.instance.add(Event.vpnRetryWake, tag: Tag.reconnect, data: {
+      Metric.vpnRetryTicket: ticket.serial,
+      Metric.vpnRetryWakeOutcome: outcome,
+      Metric.evidenceRun: run,
+      Metric.evidenceRevision: revision,
+      Metric.evidenceGeneration: generation ?? _connectionGeneration,
+      Metric.evidenceRouteEpoch: epoch ?? _evidenceRouteEpoch,
+      Metric.count: _smartRetry.failures,
+    });
+  }
+
   Future<void> _wakeSmartRetry(
       SmartConnectionWakeTicket ticket, int revision, int run) async {
     bool current() => _smartRetry.owns(ticket) &&
@@ -88,13 +101,19 @@ extension _VpnMode on VpnService {
         !_busy && _foreground;
 
     try {
-      if (!current()) return;
+      if (!current()) {
+        _logSmartWake(ticket, 2, revision, run);
+        return;
+      }
       if (_smartRetry.remaining(_clock.elapsedMilliseconds) > 0) {
         _armSmartRetry();
         return;
       }
       if (_initialization.pending || _disconnection.pending ||
           _smartObservationBusy) {
+        if (_smartRetry.changedWaitReason(3)) {
+          _logSmartWake(ticket, 3, revision, run);
+        }
         _armSmartRetry(pollMs: SmartConnectionRetry.routePollMs);
         return;
       }
@@ -110,13 +129,24 @@ extension _VpnMode on VpnService {
         } finally {
           _smartObservationBusy = false;
         }
-        if (!current()) return;
+        if (!current()) {
+          _logSmartWake(ticket, 2, revision, run,
+              generation: generation, epoch: epoch);
+          return;
+        }
         if (generation != _connectionGeneration || tunnel != _tunnelId ||
             epoch != _evidenceRouteEpoch) {
+          if (_smartRetry.changedWaitReason(5)) {
+            _logSmartWake(ticket, 5, revision, run,
+                generation: generation, epoch: epoch);
+          }
           _armSmartRetry(pollMs: SmartConnectionRetry.stalePollMs);
           return;
         }
         if (_isDisconnected && !route.isDirect && !route.isVpn) {
+          if (_smartRetry.changedWaitReason(4)) {
+            _logSmartWake(ticket, 4, revision, run);
+          }
           if (_smartRetry.waitingForRoute()) {
             DiagnosticLog.instance.add(Event.vpnRetryDeferred, tag: Tag.unknown,
               data: {Metric.durationMs: SmartConnectionRetry.routePollMs,
@@ -129,7 +159,7 @@ extension _VpnMode on VpnService {
         }
       }
       if (!current()) return;
-      await _run(smartAdmitted: true);
+      await _run(retryTicket: ticket);
     } finally {
       // Only clear our own ticket; a replacement may already be scheduled.
       if (_smartRetry.owns(ticket)) _smartRetry.cancelWake();

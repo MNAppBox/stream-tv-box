@@ -31,6 +31,11 @@ extension _AdaptiveConnection on _AdaptiveScreenState {
   Future<void> _finishDisconnect(Future<void> stopped) async {
     try {
       await stopped;
+      // _command marks a failed native stop even when its Future settles.
+      // Ready alone must not automatically reopen an unconfirmed player.
+      if (_stopUnconfirmed) _reconnect.hold();
+    } catch (_) {
+      _reconnect.hold();
     } finally {
       _networkStopping = false;
       if (mounted) _resumeConnection();

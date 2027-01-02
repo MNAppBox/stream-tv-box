@@ -189,6 +189,10 @@ class VpnService {
     if (_smartDemand == demanded) return;
     _smartDemand = demanded;
     if (!demanded) {
+      final cancelled = _smartRetry.retryTicket;
+      if (cancelled != null) {
+        _logSmartWake(cancelled, 6, _intent.revision, _evidenceRun);
+      }
       _smartRetry.dropDemand();
     } else {
       _ensureSmartDemandRetry();

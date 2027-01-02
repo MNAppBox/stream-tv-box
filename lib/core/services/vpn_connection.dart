@@ -470,17 +470,31 @@ extension _VpnConnection on VpnService {
     _settleGeoHandoff();
   }
 
-  Future<void> _run({bool rotate = false, bool smartAdmitted = false}) async {
+  Future<void> _run({bool rotate = false,
+      SmartConnectionWakeTicket? retryTicket}) async {
     if (_busy || !_enabled || !vpnRequested) return;
     final revision = _intent.revision;
-    final remaining = _smartRetry.remaining(_clock.elapsedMilliseconds);
+    final now = _clock.elapsedMilliseconds;
+    if (retryTicket != null &&
+        (!_smartRetryPermitted || !_foreground || ready.value ||
+         !_smartRetry.canAdmit(retryTicket, now))) {
+      return;
+    }
+    final remaining = _smartRetry.remaining(now);
     if (!ready.value && !rotate &&
-        (remaining > 0 || (_smartRetry.pending && !smartAdmitted))) {
+        (remaining > 0 || (_smartRetry.pending && retryTicket == null))) {
       if (_smartRetryPermitted) {
         _smartRetry.request(_clock.elapsedMilliseconds);
         if (!_smartRetry.retryActive) _armSmartRetry();
       }
       return;
+    }
+    final origin = retryTicket != null ? 2 : rotate ? 5 :
+        _standbyBudget.recovering ? 4 : !_standbyBudget.allowsFallback ? 3 :
+        ready.value ? 6 : 1;
+    if (retryTicket != null) {
+      // The next run is admitted synchronously below, under _busy.
+      _logSmartWake(retryTicket, 1, revision, _evidenceRun + 1);
     }
     _smartRetry.admitted();
     _idleLoss = null;
@@ -492,7 +506,19 @@ extension _VpnConnection on VpnService {
       ..reset()
       ..start();
     _attempts = _checkMs = 0;
-    _evidenceRun++;
+    final run = ++_evidenceRun;
+    final beginGeneration = _connectionGeneration;
+    final beginEpoch = _evidenceRouteEpoch;
+    final beginAt = _clock.elapsedMilliseconds;
+    log.add(Event.vpnRunOwnership, data: {
+      Metric.vpnRunOutcome: 0,
+      Metric.vpnRunOrigin: origin,
+      if (retryTicket != null) Metric.vpnRetryTicket: retryTicket.serial,
+      Metric.evidenceRun: run,
+      Metric.evidenceRevision: revision,
+      Metric.evidenceGeneration: beginGeneration,
+      Metric.evidenceRouteEpoch: beginEpoch,
+    });
     _handshakes.reset();
     _disconnects.reset();
     _previous = '';
@@ -978,7 +1004,8 @@ extension _VpnConnection on VpnService {
       log.add(
         Event.vpnFailure,
         failure: const Failure(Fault.unavailable),
-        data: {Metric.totalMs: _elapsed.elapsedMilliseconds},
+        data: {Metric.totalMs: _elapsed.elapsedMilliseconds,
+          ..._evidenceVpnContext()},
       );
       message.value = '$first\n$second\n$again';
     } catch (e) {
@@ -1013,6 +1040,22 @@ extension _VpnConnection on VpnService {
           _smartRetry.protect(_clock.elapsedMilliseconds);
         }
       }
+      final current = _intent.current(revision, vpn: true);
+      log.add(Event.vpnRunOwnership, data: {
+        Metric.vpnRunOutcome: !current ? 3 : !_enabled ? 4 :
+            ready.value && _isConnected ? 1 : 2,
+        Metric.vpnRunOrigin: origin,
+        if (retryTicket != null) Metric.vpnRetryTicket: retryTicket.serial,
+        Metric.evidenceRun: run,
+        Metric.evidenceRevision: revision,
+        Metric.evidenceGeneration: beginGeneration,
+        Metric.evidenceRouteEpoch: beginEpoch,
+        Metric.vpnRunEndRevision: _intent.revision,
+        Metric.vpnRunEndGeneration: _connectionGeneration,
+        Metric.vpnRunEndEpoch: _evidenceRouteEpoch,
+        Metric.count: _attempts,
+        Metric.durationMs: _clock.elapsedMilliseconds - beginAt,
+      });
       _finishMode(revision, slowSmartRetry: slowSmartRetry);
     }
   }

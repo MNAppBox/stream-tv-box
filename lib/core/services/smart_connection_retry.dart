@@ -4,8 +4,9 @@ enum SmartConnectionWake { retry, verified, direct }
 
 /// An opaque ownership token; remains valid during asynchronous observation.
 class SmartConnectionWakeTicket {
-  SmartConnectionWakeTicket._(this.kind);
+  SmartConnectionWakeTicket._(this.kind, this.serial);
   final SmartConnectionWake kind;
+  final int serial;
 }
 
 /// Sole automatic wake and retry scheduler. Never calls a native API.
@@ -20,11 +21,14 @@ class SmartConnectionRetry {
   SmartConnectionWakeTicket? _ticket;
   int? _guardUntil;
   int _failures = 0;
+  int _serial = 0;
+  int? _lastWaitReason;
   int? _due;
   bool _waitingForRoute = false;
 
   bool get active => _ticket != null;
   bool get retryActive => _ticket?.kind == SmartConnectionWake.retry;
+  SmartConnectionWakeTicket? get retryTicket => retryActive ? _ticket : null;
   bool owns(SmartConnectionWakeTicket ticket) => identical(_ticket, ticket);
 
   void schedule(
@@ -33,7 +37,7 @@ class SmartConnectionRetry {
     void Function(SmartConnectionWakeTicket) dispatch,
   ) {
     cancelWake();
-    final ticket = _ticket = SmartConnectionWakeTicket._(kind);
+    final ticket = _ticket = SmartConnectionWakeTicket._(kind, ++_serial);
     _timer = Timer(Duration(milliseconds: delayMs), () {
       if (owns(ticket)) dispatch(ticket);
     });
@@ -64,6 +68,7 @@ class SmartConnectionRetry {
     if (_ticket?.kind == SmartConnectionWake.retry) cancelWake();
     _due = null;
     _waitingForRoute = false;
+    _lastWaitReason = null;
     _failures = 0;
   }
 
@@ -92,6 +97,7 @@ class SmartConnectionRetry {
     protect(now);
     if (_failures < delaysMs.length) _failures++;
     _waitingForRoute = false;
+    _lastWaitReason = null;
     final delay = slow ? 120000 : delaysMs[_failures - 1];
     _due = now + delay;
     return delay;
@@ -104,6 +110,13 @@ class SmartConnectionRetry {
     return left > 0 ? left : 0;
   }
 
+  /// A wait reason is recorded once per contiguous state, not per poll.
+  bool changedWaitReason(int reason) {
+    if (_lastWaitReason == reason) return false;
+    _lastWaitReason = reason;
+    return true;
+  }
+
   /// Report the first unavailable snapshot per failed run, not every poll.
   bool waitingForRoute() {
     if (_waitingForRoute) return false;
@@ -111,11 +124,18 @@ class SmartConnectionRetry {
     return true;
   }
 
+  bool canAdmit(SmartConnectionWakeTicket ticket, int now) =>
+      owns(ticket) &&
+      ticket.kind == SmartConnectionWake.retry &&
+      pending &&
+      remaining(now) == 0;
+
   /// Consuming the timer does not reset consecutive failures.
   void admitted() {
     cancelWake();
     _due = null;
     _waitingForRoute = false;
+    _lastWaitReason = null;
   }
 
   void clear({bool keepGuard = false}) {
