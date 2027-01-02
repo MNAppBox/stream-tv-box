@@ -9,6 +9,14 @@ class VpnFailure implements Exception {
   final bool transient;
 }
 
+/// A typed group failure; unlike a generic VpnFailure, a permanent
+/// verification fault may not be retried by the legacy transient heuristic.
+class GeoVerificationFailure extends VpnFailure {
+  const GeoVerificationFailure(super.detail, {required this.kind,
+      super.transient});
+  final int kind; // 2 transport, 3 local busy, 4 validation/TLS, 5 stale
+}
+
 /// A mode owns its control-plane requests. Cancellation closes their sockets
 /// and prevents obsolete retries, without sharing connections across routes.
 class VpnRequestScope {
@@ -63,8 +71,9 @@ class GeoRecheck {
       (error.detail == localBusyDetail ||
           error.detail == 'L01 · $localBusyDetail');
 
-  static bool temporary(Object error) =>
-      error is TimeoutException ||
+  static bool temporary(Object error) => error is GeoVerificationFailure
+      ? error.transient
+      : error is TimeoutException ||
       error is FormatException ||
       error is VpnFailure &&
           (error.transient ||
@@ -353,3 +362,4 @@ class VpnNetwork {
     }
   }
 }
+

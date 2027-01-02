@@ -24,7 +24,7 @@ public final class UrgentResonanceQueue {
     // Monotonic, activity-lifetime job drain observations. No additional
     // worker, timer, DNS call or scheduler admission.
     private final GeoWorkerDrain drain = new GeoWorkerDrain();
-    private String token;
+    private String token, networkHandle;
     private boolean closed;
     private long lastSequence;
 
@@ -80,13 +80,23 @@ public final class UrgentResonanceQueue {
         return !closed && group != null && group.equals(token);
     }
 
+    public boolean ownsBound(String group, String handle) {
+        return owns(group) && handle != null && handle.equals(networkHandle);
+    }
+
     public boolean begin(String group, long sequence) {
+        return beginBound(group, sequence, null);
+    }
+
+    public boolean beginBound(String group, long sequence, String handle) {
         if (closed || group == null || group.isEmpty()) return false;
-        if (owns(group)) return sequence == lastSequence;
+        if (owns(group)) return sequence == lastSequence &&
+                java.util.Objects.equals(networkHandle, handle);
         if (sequence <= lastSequence) return false;
         lastSequence = sequence;
         cancelAll();
         token = group;
+        networkHandle = handle;
         return true;
     }
 
@@ -126,6 +136,7 @@ public final class UrgentResonanceQueue {
         if (!owns(group)) return new int[] {0};
         int before = executingCount(group);
         token = null;
+        networkHandle = null;
         ArrayList<Job> old = new ArrayList<>(jobs.values());
         jobs.clear();
         int dns = 0;
@@ -143,6 +154,7 @@ public final class UrgentResonanceQueue {
 
     public void cancelAll() {
         token = null;
+        networkHandle = null;
         ArrayList<Job> old = new ArrayList<>(jobs.values());
         jobs.clear();
         for (Job job : old) job.cancel();
@@ -187,3 +199,4 @@ public final class UrgentResonanceQueue {
         executor.shutdownNow();
     }
 }
+

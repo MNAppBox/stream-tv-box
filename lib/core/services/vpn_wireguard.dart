@@ -127,7 +127,7 @@ extension _VpnWireGuard on VpnService {
     message.value = 'WireGuard · Standortprüfung …';
     final generation = _connectionGeneration;
     await GeoRecheck.run(
-      _check,
+      _geoCheckForRetry(),
       stillCurrent: () =>
           _intent.current(revision, vpn: true) &&
           _wgUp &&
@@ -207,3 +207,4 @@ extension _VpnWireGuard on VpnService {
     return true;
   }
 }
+

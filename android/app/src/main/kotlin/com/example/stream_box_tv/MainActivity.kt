@@ -90,7 +90,11 @@ class MainActivity : FlutterActivity() {
                         val token = requireNotNull(call.argument<String>("token"))
                         val handle = requireNotNull(call.argument<String>("network"))
                         val sequence = requireNotNull(call.argument<Number>("sequence")).toLong()
-                        result.success(geoNetwork(handle) != null && geoResonance.begin(token, sequence))
+                        val owned = geoNetwork(handle) != null &&
+                            geoResonance.beginBound(token, sequence, handle)
+                        val counts = if (owned) geoResonance.status(token) else intArrayOf(-1, -1, -1, -1)
+                        result.success(mapOf("owned" to owned,
+                            "cleanWorkers" to (owned && counts.all { it == 0 })))
                     }
                     "vpnGeoCancel" -> {
                         val token = requireNotNull(call.argument<String>("token"))
@@ -109,8 +113,8 @@ class MainActivity : FlutterActivity() {
                     "vpnGeoResonance" -> {
                         val token = requireNotNull(call.argument<String>("token"))
                         val handle = requireNotNull(call.argument<String>("network"))
-                        if (!geoResonance.owns(token) || geoNetwork(handle) == null) {
-                            geoResonance.cancel(token)
+                        if (!geoResonance.ownsBound(token, handle) || geoNetwork(handle) == null) {
+                            if (geoResonance.ownsBound(token, handle)) geoResonance.cancel(token)
                             result.success(mapOf("geoResonanceOutcome" to 4))
                         } else {
                             val counts = geoResonance.status(token)
@@ -132,7 +136,7 @@ class MainActivity : FlutterActivity() {
                         val token = requireNotNull(call.argument<String>("token"))
                         val backup = call.argument<Boolean>("backup") == true
                         val network = geoNetwork(handle)
-                        if (!geoResonance.owns(token)) {
+                        if (!geoResonance.ownsBound(token, handle)) {
                             result.success(mapOf("error" to "Geo-Prüfung abgebrochen"))
                         } else if (network == null) {
                             result.success(mapOf("error" to "Tunnel getrennt"))
@@ -226,6 +230,9 @@ class MainActivity : FlutterActivity() {
                                     "geoProbeMs" to android.os.SystemClock.elapsedRealtime() - startedAt,
                                     "geoQueueWaitMs" to queueMs,
                                     "geoDnsMode" to dns.mode(),
+                                    "geoResolverWaitMs" to dns.resolverWaitMs(),
+                                    "geoDnsAnswers" to dns.answerCount(),
+                                    "geoDnsOutcome" to dns.outcome(),
                                     "geoConnectAttempts" to connects,
                                     "geoConnectFailures" to connectFailures
                                 ) + intervals.toMap()
@@ -503,3 +510,4 @@ class MainActivity : FlutterActivity() {
         super.onDestroy()
     }
 }
+

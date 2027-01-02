@@ -82,8 +82,19 @@ public final class UrgentResonanceQueueTest {
             check(first.get().finish() && second.get().finish(), "new completions accepted");
             check(!first.get().finish(), "duplicate completion rejected");
             check(q.status("third")[0] == 0 && q.status("third")[1] == 0, "empty group");
+            check(q.beginBound("bound", 4, "netA"), "bound group admitted");
+            check(q.ownsBound("bound", "netA"), "same handle owned");
+            check(!q.ownsBound("bound", "netB"), "different handle rejected");
+            check(!q.beginBound("bound", 4, "netB"), "duplicate cannot rebind");
+            check(q.ownsBound("bound", "netA"), "original binding preserved");
+            check(!q.beginBound("old", 1, "netB"), "obsolete group rejected");
+            q.cancel("bound");
+            check(!q.ownsBound("bound", "netA"), "cancel clears route ownership");
+            check(!q.beginBound("bound", 4, "netA"), "cancelled group not reopened");
+            check(q.beginBound("next", 5, "netB"), "new group new handle");
+            check(!q.ownsBound("next", "netA"), "new group cannot accept old path");
             q.close();
-            check(!q.begin("later", 4), "closed");
+            check(!q.begin("later", 6), "closed");
             System.out.println("UrgentResonanceQueue: " + checks + " checks passed");
         } finally {
             release.countDown();
@@ -91,3 +102,4 @@ public final class UrgentResonanceQueueTest {
         }
     }
 }
+

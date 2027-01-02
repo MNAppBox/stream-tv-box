@@ -328,6 +328,11 @@ enum Metric {
   vpnStopRouteKind,
   vpnStopReceiptSaved,
   vpnStopRevisionChanged,
+  geoEngineMode,
+  geoEngineFailure,
+  geoResolverWaitMs,
+  geoDnsAnswers,
+  geoDnsOutcome,
 }
 
 enum AppErrorKind {
@@ -869,6 +874,7 @@ class DiagnosticLog {
     'VPN-Routenprüfung: vpnRoutePhase=1 vor Länderprüfung, 2 nach Trennen; '
         'vpnTransport=1 VPN, 0 direkt; privateDnsActive und privateDnsStrict basieren auf Android-LinkProperties. '
         'geoResult=1 DE, 2 nicht DE, 3 keine gültige Antwort, 4 Route gewechselt, 5 lokale Geo-Prüfung belegt, 6 erwartetes Nicht-DE-Testland bestätigt. vpnAttemptDeferred=Versuchslimit erreicht; vpnRetryDeferred=automatische Wiederholung verzögert; geoHttpStage wie httpStage; geoHttpStatus=HTTP-Code; geoProbeResult=9 HTTP-Fehler. Fehlende Werte sind unbekannt.',
+    'IGVE: geoEngineMode=0 keine Zulassung, 1 gestaffelt, 2 sofortige Doppelprüfung bei freien Workern. geoEngineFailure=2 temporärer Transport, 3 lokale Belegung, 4 TLS/Antwort/HTTP nicht temporär, 5 ungültiger Besitzer/Pfad; nur Gruppenfehler. geoResolverWaitMs misst die gebundene DNS-Aufrufdauer, einschließlich App-Warten; geoDnsAnswers Anzahl, geoDnsOutcome=0 nicht beobachtet, 1 Antwort, 2 fehlgeschlagen, 3 App-Abbruch. Kein Nachweis der Resolver-Beendigung; keine Cache-Länderfreigabe.',
     'VPN-Stop-Barriere: vpnStopOutcome=1 nativer Stop + stabiler Direktpfad, 2 Stop quittiert aber Pfad unbestätigt, 3 nativer Stop fehlgeschlagen, 4 einmalige erneute Beobachtung nach Quittung erfolgreich, 5 erneute Beobachtung unbestätigt, 6 nativer Stop-Wartezeitlimit. vpnStopNativeMs und vpnStopRouteMs getrennt; vpnStopRouteKind=0 unbekannt, 1 direkt, 2 VPN; vpnStopStageDisconnected und vpnStopNativePending beschreiben den Endzustand. vpnStopReceiptSaved=1 einmalige Quittung gespeichert; vpnStopRevisionChanged=1 Absicht geändert. Keine Freigabe ohne stabile Pfadprüfung.',
     'VPN-Demand: vpnSmartDemand protokolliert geänderte Kombination aus resumeMode (1 Auto, 2 Always VPN, 3 Direkt), smartDemand (1 angefordert), smartDemandPlayer (1 Auswahl vorhanden, 0 keine Auswahl), vor Übergabe an VPN-Dienst; kein Nachweis nativer Zulassung.',
     'Playback-Reconnect: playbackResumeOutcome=1 Wartebeginn, 2 automatische/angeforderte Öffnung freigegeben (kein Bildnachweis), 3 gehalten, 4 Pause angefordert, 5 firstPlaying des ersten freigegebenen nativen Öffnungsversuchs derselben Auswahlrevision, 6 Wiedergabe angefordert. resumeMode=1 Auto, 2 Always VPN, 3 Direkt; resumeHadPlayer=1 bestehende Versuchskennung (kein Bildnachweis), 0 noch keine. resumeStopConfirmed=1 kein bekannter Fehler im nativen Stop-Aufruf; 0 unbestätigt. resumeRevision ist lokale Auswahlrevision, nicht VPN-Revision.',

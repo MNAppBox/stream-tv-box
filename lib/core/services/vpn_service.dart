@@ -15,6 +15,7 @@ import 'live_health.dart';
 import 'stream_speed.dart';
 import 'tunnel_wait.dart';
 import 'vpn_network.dart';
+import 'geo_verification_engine.dart';
 import 'vpn_route_quality.dart';
 import 'vpn_startup_reliability.dart';
 import 'smart_connection_retry.dart';

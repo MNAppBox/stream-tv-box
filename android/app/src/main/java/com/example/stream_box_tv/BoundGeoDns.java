@@ -21,6 +21,12 @@ import okhttp3.Dns;
 public final class BoundGeoDns implements Dns {
     private static final long DNS_WAIT_MS = 3600;
     private final Network network;
+    // Per-call observations, never store resolved IPs beyond lookup.
+    private volatile long resolverWaitMs;
+    private volatile int answerCount, outcome;
+    public long resolverWaitMs() { return resolverWaitMs; }
+    public int answerCount() { return answerCount; }
+    public int outcome() { return outcome; }
     private final AtomicBoolean cancelled = new AtomicBoolean();
     private final AtomicReference<GeoDnsWait<List<InetAddress>>> active =
             new AtomicReference<>();
@@ -42,16 +48,27 @@ public final class BoundGeoDns implements Dns {
     }
 
     @Override public List<InetAddress> lookup(String hostname) throws UnknownHostException {
-        if (cancelled.get()) throw GeoDnsWait.failure();
-        List<InetAddress> addresses;
-        if (Build.VERSION.SDK_INT >= 29) {
-            addresses = Api29.lookup(network, hostname, cancelled, active);
-        } else {
-            // Older Android has no public cancellable Network DNS API.
-            addresses = Arrays.asList(network.getAllByName(hostname));
+        final long started = android.os.SystemClock.elapsedRealtime();
+        outcome = 0;
+        answerCount = 0;
+        try {
+            if (cancelled.get()) throw GeoDnsWait.failure();
+            List<InetAddress> addresses;
+            if (Build.VERSION.SDK_INT >= 29) {
+                addresses = Api29.lookup(network, hostname, cancelled, active);
+            } else {
+                addresses = Arrays.asList(network.getAllByName(hostname));
+            }
+            if (cancelled.get() || addresses.isEmpty()) throw GeoDnsWait.failure();
+            answerCount = addresses.size();
+            outcome = 1;
+            return addresses;
+        } catch (UnknownHostException failure) {
+            outcome = cancelled.get() ? 3 : 2;
+            throw failure;
+        } finally {
+            resolverWaitMs = android.os.SystemClock.elapsedRealtime() - started;
         }
-        if (cancelled.get() || addresses.isEmpty()) throw GeoDnsWait.failure();
-        return addresses;
     }
 
     @TargetApi(29)
@@ -86,3 +103,4 @@ public final class BoundGeoDns implements Dns {
         }
     }
 }
+
