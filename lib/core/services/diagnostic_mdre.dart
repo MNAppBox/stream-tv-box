@@ -14,6 +14,7 @@ class _Mdre {
     Event.vpnReady,
     Event.vpnStopBarrier,
   };
+  final statistics = _MdreStatistics();
   final _runs = ListQueue<_MdreRun>();
   final _attempts = ListQueue<_MdreAttempt>();
   final _outcomes = List<int>.filled(5, 0);
@@ -44,6 +45,7 @@ class _Mdre {
     final a = _attempt;
     if (a == null) return;
     a.state = state;
+    if (_run != null) statistics.close(a, _run!);
     if (_attempts.length == 12) {
       _attempts.removeFirst();
       droppedAttempts++;
@@ -59,6 +61,7 @@ class _Mdre {
     Fault? fault,
     Map<Metric, num> data,
   ) {
+    statistics.observe(event, tag, data);
     if (!_events.contains(event)) return;
     int? v(Metric m) => _int(data, m);
     // Aggregate legacy Geo and direct-stop route events lack ownership by
@@ -95,6 +98,7 @@ class _Mdre {
       }
       _lastRun = run;
       starts++;
+      statistics.newRun();
       _run = _MdreRun(run, rev, gen, epoch, at, v(Metric.vpnRunOrigin));
       return;
     }
@@ -116,6 +120,7 @@ class _Mdre {
       r.outcome = result;
       r.endGeneration = v(Metric.vpnRunEndGeneration);
       r.endEpoch = v(Metric.vpnRunEndEpoch);
+      r.endAttempts = v(Metric.count);
       r.endRevision = v(Metric.vpnRunEndRevision);
       r.elapsed = at - r.at;
       if (_attempt != null) {
@@ -129,6 +134,7 @@ class _Mdre {
               : 'unresolved',
         );
       }
+      statistics.finish(r);
       _outcomes[result]++;
       _sample('Run outcome $result', r.elapsed);
       if (_runs.length == 10) {
@@ -158,6 +164,7 @@ class _Mdre {
       r.lastGeneration = gen;
       attempts++;
       _attempt = _MdreAttempt(run, rev, number, gen, at, tag);
+      _attempt!.diagnostic = v(Metric.evidenceDiagnostic) == 1 || v(Metric.vpnTrialCountry) != null;
       return;
     }
     if (event == Event.vpnStopBarrier) {
@@ -171,6 +178,7 @@ class _Mdre {
         return;
       }
       r.stop = code;
+      statistics.stopOwned(code, data);
       if (code != 1 && code != 4) stopUnconfirmed++;
       _sample('Stop native', v(Metric.vpnStopNativeMs));
       _sample('Stop route', v(Metric.vpnStopRouteMs));
@@ -205,6 +213,10 @@ class _Mdre {
       r.readyEpoch = epoch;
       a.readyEpoch = epoch;
       a.readyMs = v(Metric.totalMs);
+      a.readyGeoMs = v(Metric.geoMs);
+      a.readyTunnelMs = v(Metric.tunnelMs);
+      a.readyGeneration = gen;
+      a.diagnostic = a.diagnostic || v(Metric.evidenceDiagnostic) == 1 || v(Metric.vpnTrialCountry) != null;
       a.verifiedReady = true; // producer reports verified Ready, not our proof
       // Only a matching handshake and successful final Geo marker establish
       // a complete telemetry chain. Epoch changes at Ready are intentional.
@@ -217,6 +229,7 @@ class _Mdre {
         correlated++;
         a.complete = true;
       }
+      statistics.ready(a);
       _sample('Ready total (producer)', a.readyMs);
       _sample('Ready Geo (producer)', v(Metric.geoMs));
       _sample('Run to Ready (journal)', at - r.at);
@@ -309,7 +322,7 @@ class _Mdre {
       _geo[code]++;
       _sample('Geo group outcome $code', a.geoMs);
     } else if (event == Event.vpnRouteState) {
-      if (a.routeSeen) {
+      if (a.routeSeen || a.geoResult != null) {
         duplicates++;
         return;
       }
@@ -325,6 +338,7 @@ class _Mdre {
         duplicates++;
         return;
       }
+      statistics.probe(a, tag, data);
       _sample('Geo probe DNS', v(Metric.geoDnsMs));
       _sample('Geo resolver wait', v(Metric.geoResolverWaitMs));
       _sample('Geo probe TCP', v(Metric.geoConnectMs));
@@ -373,6 +387,7 @@ class _MdreRun {
   final int? origin;
   int lastAttempt = 0, lastGeneration;
   int? outcome, endGeneration, endEpoch, endRevision, elapsed, readyEpoch, stop;
+  int? endAttempts;
   bool ready = false;
   Fault? fault;
 }
@@ -391,6 +406,8 @@ class _MdreAttempt {
   int group = 0;
   int? handshakeGeneration, geoGeneration, geoEpoch, readyEpoch;
   int? handshakeMs, geoMs, geoResult, readyMs, failureMs;
+  int? readyGeoMs, readyTunnelMs, readyGeneration;
+  bool diagnostic = false;
   bool verifiedReady = false,
       complete = false,
       routeSeen = false,
