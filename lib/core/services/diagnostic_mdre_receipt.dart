@@ -13,7 +13,9 @@ class _MdreReceipt {
       other = 0,
       pairedZero = 0,
       pairedAfterAttempts = 0,
-      unmatched = 0;
+      unmatched = 0,
+      noReceipt = 0,
+      receiptNotAllowed = 0;
   ({int id, int at, int run, int attempts, int gen, int end})? _pending, _prior;
   ({int id, int at, int gen, int attempts})? _saved;
   int? _wake, _reuse, _attempt, _ticket;
@@ -100,14 +102,34 @@ class _MdreReceipt {
                   firstAccepted >= firstDirect &&
                   firstAccepted <= route &&
                   span <= route - firstAccepted);
-    if (!fields || !measurements || id == null || id <= 0) {
+    final unknown = v(Metric.vpnStopUnknownPolls),
+        rejectedDirect = v(Metric.vpnStopRejectedDirectPolls),
+        resetMissing = v(Metric.vpnStopResetMissing),
+        resetChanged = v(Metric.vpnStopResetChanged),
+        lastAccepted = v(Metric.vpnStopLastAcceptedMs);
+    final extraConsistent =
+        measurements &&
+        (unknown == null || unknown == polls! - direct! - vpn!) &&
+        (rejectedDirect == null || rejectedDirect == direct! - accepted!) &&
+        (resetMissing == null ||
+            resetChanged == null ||
+            resetMissing + resetChanged == resets) &&
+        (lastAccepted == null ||
+            (firstAccepted != null &&
+                lastAccepted >= firstAccepted &&
+                lastAccepted <= route!));
+    if (!fields || !measurements || !extraConsistent) {
       invalid++;
       return;
     }
     if (code == 2) {
       final kind = v(Metric.vpnStopRouteKind);
+      final saved = v(Metric.vpnStopReceiptSaved);
+      final allowed = v(Metric.vpnStopReceiptAllowed);
       if (v(Metric.vpnStopNativeAck) != 1 ||
-          v(Metric.vpnStopReceiptSaved) != 1 ||
+          (saved != 0 && saved != 1) ||
+          (saved == 1 && (id == null || id <= 0 || allowed == 0)) ||
+          (saved == 0 && id != null) ||
           v(Metric.vpnStopReceiptReused) != 0 ||
           v(Metric.vpnStopStable) != 0 ||
           (kind != 0 && kind != 1)) {
@@ -125,13 +147,20 @@ class _MdreReceipt {
       } else {
         other++;
       }
-      _saved = (id: id, at: at, gen: gen!, attempts: r.observedAttempts);
+      if (saved == 1) {
+        _saved = (id: id!, at: at, gen: gen!, attempts: r.observedAttempts);
+      } else {
+        noReceipt++;
+        if (allowed == 0) receiptNotAllowed++;
+      }
       _line(
-        '  Stop2 run=${r.id} rev=${r.revision} gen=$gen epoch=${r.epoch} receipt=$id attempts=${r.observedAttempts} nativeMs=$native routeMs=$route polls=$polls/$direct/$vpn/$accepted resets=$resets firstDirect=${firstDirect ?? "-"} firstAccepted=${firstAccepted ?? "-"} span=$span remainingAfterFirst=${firstAccepted == null ? "-" : route! - firstAccepted}',
+        '  Stop2 run=${r.id} rev=${r.revision} gen=$gen epoch=${r.epoch} receipt=${id ?? "-"} saved=$saved allowed=${allowed ?? "-"} attempts=${r.observedAttempts} nativeMs=$native routeMs=$route polls=$polls/$direct/$vpn/$accepted resets=$resets firstDirect=${firstDirect ?? "-"} firstAccepted=${firstAccepted ?? "-"} span=$span remainingAfterFirst=${firstAccepted == null ? "-" : route! - firstAccepted} unknown=${v(Metric.vpnStopUnknownPolls) ?? "-"} rejectedDirect=${v(Metric.vpnStopRejectedDirectPolls) ?? "-"} resetLost=${v(Metric.vpnStopResetMissing) ?? "-"} resetChanged=${v(Metric.vpnStopResetChanged) ?? "-"} lastAccepted=${v(Metric.vpnStopLastAcceptedMs) ?? "-"} extendedStart=${v(Metric.vpnStopExtendedStartMs) ?? "-"} extendedBudget=${v(Metric.vpnStopExtendedBudgetMs) ?? "-"}',
       );
     } else {
       final p = _prior;
       if (p == null ||
+          id == null ||
+          id <= 0 ||
           id != p.id ||
           gen != r.generation ||
           r.observedAttempts != 0 ||
@@ -202,8 +231,10 @@ class _MdreReceipt {
   Iterable<String> report() sync* {
     yield 'MDRE 1.5 · Stop-Receipt und Poll-Zeitlinie (nur Beobachtung)';
     yield 'Stop owned=$stops · Stop2 ohne direkt=$absent · direkt ohne akzeptiert=$noAccepted · akzeptierte Spanne unter 250 ms=$shortSpan · mit Reset=$resetSpan · sonst=$other · Felder ungültig/fehlend=$invalid';
+    yield 'Stop2 ohne gespeichertes Receipt=$noReceipt · explizit nicht erlaubt=$receiptNotAllowed';
     yield 'Receipt-Paare ohne Attempt=$pairedZero · nach Attempts=$pairedAfterAttempts · Stop4 nicht bestätigt=$unmatched · Stop2-Stop4: ${_MdreCalibration._summary(_gaps)}';
     yield* _tail;
     yield 'Nur korrelierte Runs mit gültigem Ende und nächstem Wake-Ticket; Poll-Spanne nicht physische Stabilitätsdauer; 250 ms nur diagnostischer Vergleich mit bestehender Barriere. Keine Tunnel-ID aus Receipt oder Epoch. Kein Eingriff.';
   }
 }
+

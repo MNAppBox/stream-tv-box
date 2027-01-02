@@ -169,8 +169,12 @@ extension _AdaptiveDiagnostics on _AdaptiveScreenState {
       failure: failure,
       data: {
         Metric.selection: _diagSelection,
-        if (event == Event.playerOpen || event == Event.firstPlaying)
+        if (event == Event.playerOpen || event == Event.firstPlaying) ...{
           Metric.catalogRegion: _channel.region.index + 1,
+          Metric.catalogStation: DiagnosticLog.instance.catalogStation(
+            _channel.region.index + 1, PublicCatalog.stationIdentity(_channel),
+          ),
+        },
         if (_vpn.trialActive) ...{
           Metric.vpnTrialCountry: _vpn.trialCountry!.metric,
           Metric.evidenceDiagnostic: 1,
@@ -308,3 +312,4 @@ extension _AdaptiveDiagnostics on _AdaptiveScreenState {
     );
   }
 }
+

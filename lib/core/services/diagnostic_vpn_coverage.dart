@@ -28,6 +28,7 @@ class _VpnCoverage {
       Metric.vpnStopReceiptReused: 1,
       Metric.vpnStopStable: 1,
       Metric.vpnStopRevisionChanged: 1,
+      Metric.vpnStopReceiptAllowed: 1,
     },
     Event.vpnRunOwnership: {Metric.vpnRunOutcome: 4, Metric.vpnRunOrigin: 6},
     Event.vpnRetryWake: {Metric.vpnRetryWakeOutcome: 6},
@@ -148,6 +149,13 @@ class _VpnCoverage {
         Metric.vpnStopVpnPolls,
         Metric.vpnStopAcceptedPolls,
         Metric.vpnStopResetCount,
+        Metric.vpnStopExtendedBudgetMs,
+        Metric.vpnStopExtendedStartMs,
+        Metric.vpnStopUnknownPolls,
+        Metric.vpnStopRejectedDirectPolls,
+        Metric.vpnStopResetMissing,
+        Metric.vpnStopResetChanged,
+        Metric.vpnStopLastAcceptedMs,
       ],
       if (event == Event.vpnGeoDrain) ...[
         Metric.geoDrainRetired,
@@ -227,5 +235,6 @@ class _VpnCoverage {
     }
   }
 }
+
 
 

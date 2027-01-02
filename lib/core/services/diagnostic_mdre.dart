@@ -139,6 +139,7 @@ class _Mdre {
       }
       statistics.finish(r);
       recovery.finish(r, at);
+      if (r.retainedReady) statistics.retained(r);
       _outcomes[result]++;
       _sample('Run outcome $result', r.elapsed);
       if (_runs.length == 10) {
@@ -170,7 +171,9 @@ class _Mdre {
       r.observedAttempts++;
       _attempt = _MdreAttempt(run, rev, number, gen, at, tag);
       recovery.attempt(r, _attempt!);
-      _attempt!.diagnostic = v(Metric.evidenceDiagnostic) == 1 || v(Metric.vpnTrialCountry) != null;
+      _attempt!.diagnostic =
+          v(Metric.evidenceDiagnostic) == 1 ||
+          v(Metric.vpnTrialCountry) != null;
       return;
     }
     if (event == Event.vpnStopBarrier) {
@@ -199,6 +202,44 @@ class _Mdre {
       if (fault != null) r.fault = fault;
       return;
     }
+    if (a == null &&
+        r.origin == 6 &&
+        number == 0 &&
+        (event == Event.vpnRouteState ||
+            event == Event.vpnGeo ||
+            event == Event.vpnGeoCheck)) {
+      final group = v(Metric.evidenceGeoGroup);
+      if (group == null ||
+          group == 0 ||
+          gen != r.generation ||
+          epoch != r.epoch ||
+          v(Metric.evidenceRouteIntent) != 1 ||
+          (r.verifyGroup != null && r.verifyGroup != group)) {
+        r.verifyInvalid = true;
+        stale++;
+        return;
+      }
+      r.verifyGroup = group;
+      if (event == Event.vpnRouteState) {
+        if (r.verifyRoute ||
+            r.verifyGeo != null ||
+            v(Metric.vpnTransport) != 1 ||
+            v(Metric.vpnRoutePhase) != 1) {
+          r.verifyInvalid = true;
+        } else {
+          r.verifyRoute = true;
+        }
+      } else if (event == Event.vpnGeoCheck) {
+        if (r.verifyGeo != null || !r.verifyRoute) r.verifyInvalid = true;
+        r.verifyGeo = v(Metric.geoResult);
+      } else if (r.verifyRoute &&
+          r.verifyGeo == null &&
+          data.containsKey(Metric.geoProbeResult)) {
+        _sample('Retained Geo probe DNS', v(Metric.geoDnsMs));
+        _sample('Retained Geo resolver wait', v(Metric.geoResolverWaitMs));
+      }
+      return;
+    }
     if (a == null) {
       missing++;
       return;
@@ -225,7 +266,10 @@ class _Mdre {
       a.readyTunnelMs = v(Metric.tunnelMs);
       a.readyStopMs = v(Metric.disconnectMs);
       a.readyGeneration = gen;
-      a.diagnostic = a.diagnostic || v(Metric.evidenceDiagnostic) == 1 || v(Metric.vpnTrialCountry) != null;
+      a.diagnostic =
+          a.diagnostic ||
+          v(Metric.evidenceDiagnostic) == 1 ||
+          v(Metric.vpnTrialCountry) != null;
       a.verifiedReady = true; // producer reports verified Ready, not our proof
       // Only a matching handshake and successful final Geo marker establish
       // a complete telemetry chain. Epoch changes at Ready are intentional.
@@ -237,6 +281,7 @@ class _Mdre {
           a.routeVpn) {
         correlated++;
         a.complete = true;
+        r.completeReady = !a.diagnostic;
       }
       statistics.ready(a);
       recovery.ready(r, a, at);
@@ -372,7 +417,7 @@ class _Mdre {
     }
     yield 'MDRE Run-Tail (max. 10; verworfen=$droppedRuns):';
     for (final r in [..._runs, if (_run != null) _run!]) {
-      yield 'run=${r.id} rev=${r.revision} gen=${r.generation}->${r.endGeneration ?? "-"} epoch=${r.epoch}->${r.endEpoch ?? "-"} endRev=${r.endRevision ?? "-"} origin=${r.origin ?? "-"} end=${r.outcome ?? "-"} elapsed=${r.elapsed ?? "-"} attempts=${r.lastAttempt} readyEpoch=${r.readyEpoch ?? "-"} stop=${r.stop ?? "-"} fault=${r.fault?.name ?? "-"}';
+      yield 'run=${r.id} rev=${r.revision} gen=${r.generation}->${r.endGeneration ?? "-"} epoch=${r.epoch}->${r.endEpoch ?? "-"} endRev=${r.endRevision ?? "-"} origin=${r.origin ?? "-"} end=${r.outcome ?? "-"} elapsed=${r.elapsed ?? "-"} attempts=${r.lastAttempt} readyEpoch=${r.readyEpoch ?? "-"} retained=${r.retainedReady ? 1 : 0} verifyGroup=${r.verifyGroup ?? "-"} verifyGeo=${r.verifyGeo ?? "-"} stop=${r.stop ?? "-"} fault=${r.fault?.name ?? "-"}';
     }
     yield 'MDRE Attempt-Tail (max. 12; verworfen=$droppedAttempts):';
     for (final a in [..._attempts, if (_attempt != null) _attempt!]) {
@@ -400,7 +445,9 @@ class _MdreRun {
   int lastAttempt = 0, observedAttempts = 0, lastGeneration;
   int? outcome, endGeneration, endEpoch, endRevision, elapsed, readyEpoch, stop;
   int? endAttempts, calibrationStop;
-  bool ready = false;
+  bool ready = false, completeReady = false, retainedReady = false;
+  bool verifyRoute = false, verifyInvalid = false;
+  int? verifyGroup, verifyGeo;
   Fault? fault;
 }
 
@@ -428,3 +475,4 @@ class _MdreAttempt {
   Fault? fault;
   final probes = <Tag>{};
 }
+

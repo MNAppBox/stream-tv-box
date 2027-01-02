@@ -140,6 +140,14 @@ class VpnEvidence {
     Metric.vpnStopFirstDirectMs,
     Metric.vpnStopFirstAcceptedMs,
     Metric.vpnStopAcceptedSpanMs,
+    Metric.vpnStopReceiptAllowed,
+    Metric.vpnStopExtendedBudgetMs,
+    Metric.vpnStopExtendedStartMs,
+    Metric.vpnStopUnknownPolls,
+    Metric.vpnStopRejectedDirectPolls,
+    Metric.vpnStopResetMissing,
+    Metric.vpnStopResetChanged,
+    Metric.vpnStopLastAcceptedMs,
 
     Metric.vpnStopRevisionChanged,
     Metric.uiPaused,
@@ -443,5 +451,6 @@ class VpnEvidenceStore {
     }
   }
 }
+
 
 

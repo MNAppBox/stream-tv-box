@@ -43,6 +43,11 @@ class PublicCatalog {
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
 
+  static String stationIdentity(Channel c) {
+    final id = _id(c);
+    return id.isNotEmpty ? 'id:$id' : 'name:${_name(c)}';
+  }
+
   /// Count only; does not change primary order or selection policy.
   static ({int identities, int urls}) counts(
     Iterable<Channel> channels,
@@ -51,8 +56,7 @@ class PublicCatalog {
     final ids = <String>{}, urls = <String>{};
     for (final c in channels) {
       if (c.region != region) continue;
-      final id = _id(c);
-      ids.add(id.isNotEmpty ? 'id:$id' : 'name:${_name(c)}');
+      ids.add(stationIdentity(c));
       urls.add(c.url);
     }
     return (identities: ids.length, urls: urls.length);
@@ -88,3 +92,4 @@ class PublicCatalog {
     return result;
   }
 }
+

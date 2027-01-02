@@ -16,7 +16,7 @@ class _MdreRecovery {
   (int, int, int)? _playing; // selection, attempt, epoch
   int _lastAt = -1;
   int pairedV02 = 0, zeroV02 = 0, lostAnchors = 0, rejected = 0;
-  int completed = 0, evicted = 0;
+  int completed = 0, evicted = 0, retained = 0;
   final _retryGap = ListQueue<int>();
 
   static int? _v(Map<Metric, num> d, Metric m) => _Mdre._int(d, m);
@@ -50,8 +50,10 @@ class _MdreRecovery {
       final hadReady =
           p != null &&
           p.outcome == 1 &&
-          p.ready &&
-          p.endEpoch == p.readyEpoch &&
+          (p.completeReady || p.retainedReady) &&
+          (p.retainedReady
+              ? p.endEpoch == p.epoch
+              : p.endEpoch == p.readyEpoch) &&
           p.endRevision == p.revision &&
           p.endGeneration != null &&
           v(Metric.evidenceRun) == p.id &&
@@ -354,6 +356,26 @@ class _MdreRecovery {
     }
     final t = _trace;
     _owner = null;
+    final prior = _previous;
+    r.retainedReady =
+        r.origin == 6 &&
+        r.outcome == 1 &&
+        r.observedAttempts == 0 &&
+        r.endAttempts == 0 &&
+        r.stop == null &&
+        r.endGeneration == r.generation &&
+        r.endRevision == r.revision &&
+        r.endEpoch == r.epoch &&
+        r.verifyRoute &&
+        r.verifyGeo == 1 &&
+        !r.verifyInvalid &&
+        prior != null &&
+        prior.id + 1 == r.id &&
+        (prior.completeReady || prior.retainedReady) &&
+        prior.outcome == 1 &&
+        prior.endRevision == r.revision &&
+        prior.endGeneration == r.generation &&
+        prior.endEpoch == r.epoch;
     final valid =
         t != null &&
         r.endAttempts == r.observedAttempts &&
@@ -362,7 +384,8 @@ class _MdreRecovery {
         r.endGeneration! >= r.lastGeneration &&
         (r.outcome == 2
             ? r.endEpoch == r.epoch
-            : r.outcome == 1 && r.endEpoch == r.readyEpoch);
+            : r.outcome == 1 &&
+                  (r.retainedReady || r.endEpoch == r.readyEpoch));
     admission.finish(r, at, valid);
     receipts.finish(r, at, valid);
     if (!valid) {
@@ -397,7 +420,10 @@ class _MdreRecovery {
       pairedV02++;
       _MdreCalibration._sample(_retryGap, t.wakeAt! - t.zeroEndAt!);
     }
-    if (r.outcome == 1 &&
+    if (r.retainedReady) {
+      retained++;
+      t.retained = true;
+    } else if (r.outcome == 1 &&
         t.readyAt != null &&
         r.endGeneration! >= (t.attempt?.readyGeneration ?? r.endGeneration!)) {
       completed++;
@@ -411,13 +437,13 @@ class _MdreRecovery {
 
   Iterable<String> report() sync* {
     yield 'MDRE 1.3 · V02-Zulassung und Recovery (nur Beobachtung)';
-    yield 'Stop2+Ende2 ohne Attempt=$zeroV02 · Folge Stop4+Attempt=$pairedV02 · VPN-Verlustanker=$lostAnchors · vollständige Ready-Abschlüsse=$completed · nicht zugeordnet=$rejected · Tail verworfen=$evicted';
+    yield 'Stop2+Ende2 ohne Attempt=$zeroV02 · Folge Stop4+Attempt=$pairedV02 · VPN-Verlustanker=$lostAnchors · vollständige Ready-Abschlüsse=$completed · verifiziert beibehalten=$retained · nicht zugeordnet=$rejected · Tail verworfen=$evicted';
     yield 'V02 Ende bis nächster RetryWake: ${_MdreCalibration._summary(_retryGap)}';
     for (final t in _tail) {
       final base = t.lossAt ?? t.initialWakeAt ?? t.at;
       String d(int? a, int? b) =>
           a != null && b != null && b >= a ? '${b - a}' : '-';
-      yield 'Recovery run=${t.firstRun}->${t.lastRun} rev=${t.revision} epoch=${t.epoch}->${t.readyEpoch ?? "-"} gen=${t.beginGeneration}->${t.readyGeneration ?? "-"} runs=${t.runs} end=${t.outcome ?? "-"} incomplete=${t.incomplete ? 1 : 0} anchor=${t.lossAt != null
+      yield 'Recovery run=${t.firstRun}->${t.lastRun} rev=${t.revision} epoch=${t.epoch}->${t.readyEpoch ?? "-"} gen=${t.beginGeneration}->${t.readyGeneration ?? "-"} runs=${t.runs} end=${t.outcome ?? "-"} incomplete=${t.incomplete ? 1 : 0} retained=${t.retained ? 1 : 0} anchor=${t.lossAt != null
           ? "vpnLost"
           : t.initialWakeAt != null
           ? "wake"
@@ -451,6 +477,10 @@ class _RecoveryTrace {
   int? episodeAttemptAt;
   int? firstAttemptAt, attemptAt, handshakeAt, geoAt, readyAt, readyEpoch;
   int? playerWaitAt, playAt, readyGeneration;
-  bool pendingV02 = false, admitted = false, incomplete = false;
+  bool pendingV02 = false,
+      admitted = false,
+      incomplete = false,
+      retained = false;
   _MdreAttempt? attempt;
 }
+

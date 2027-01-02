@@ -22,6 +22,7 @@ import '../core/services/source_failover.dart';
 import '../core/services/source_refresh.dart';
 import '../core/services/intelligent_recovery.dart';
 import '../core/services/playlist_service.dart';
+import '../core/services/public_catalog.dart';
 import '../core/services/supplemental_catalog.dart';
 import '../core/services/diagnostic_log.dart';
 import '../core/services/startup_media.dart' show StartupMediaWatch;
@@ -653,3 +654,4 @@ class _AdaptiveScreenState extends State<AdaptiveScreen>
   @override
   Widget build(BuildContext context) => _buildView(context);
 }
+

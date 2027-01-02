@@ -738,6 +738,7 @@ class VpnService {
     var nativeMs = 0, outcome = 3, receiptId = 0;
     final observation = VpnStopObservation();
     Stopwatch? settle;
+    int? extendedBudget, extendedStart;
     var last = const VpnRouteState();
     try {
       if (allowReceipt && receipt != null && owns(receipt)) {
@@ -802,6 +803,8 @@ class VpnService {
             _isDisconnected &&
             _elapsed.elapsedMilliseconds < cutoffMs;
         if (waitMs > 0 && current()) {
+          extendedBudget = waitMs;
+          extendedStart = routeWatch.elapsedMilliseconds;
           observation.resetWindow();
           stopped = await VpnRouteBarrier.wait(
             read: () async => last = await _readVpnRoute(),
@@ -853,6 +856,14 @@ class VpnService {
         Metric.vpnStopFirstDirectMs: observation.firstDirect,
         Metric.vpnStopFirstAcceptedMs: observation.firstAccepted,
         Metric.vpnStopAcceptedSpanMs: observation.maxSpan,
+        Metric.vpnStopReceiptAllowed: allowReceipt ? 1 : 0,
+        Metric.vpnStopExtendedBudgetMs: extendedBudget,
+        Metric.vpnStopExtendedStartMs: extendedStart,
+        Metric.vpnStopUnknownPolls: observation.unknown,
+        Metric.vpnStopRejectedDirectPolls: observation.rejectedDirect,
+        Metric.vpnStopResetMissing: observation.resetMissing,
+        Metric.vpnStopResetChanged: observation.resetChanged,
+        Metric.vpnStopLastAcceptedMs: observation.lastAccepted,
       });
       _disconnects.stop();
       DiagnosticLog.instance.add(
@@ -868,5 +879,6 @@ class VpnService {
 
   String _provider = '';
 }
+
 
 

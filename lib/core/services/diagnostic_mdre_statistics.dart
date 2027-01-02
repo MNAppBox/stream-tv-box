@@ -31,6 +31,8 @@ class _MdreStatistics {
   int stopOwnedCount = 0, stopConfirmed = 0, dnsExcluded = 0;
   int stopMissing = 0, handoffMissing = 0, idleMissing = 0;
   int idleStartMatched = 0, idleRecoveryMatched = 0, idleMismatch = 0;
+  int idleFailureMatched = 0, idleBudgetMatched = 0;
+  final _idleTerminal = ListQueue<String>();
   int handoffMatched = 0, handoffMismatch = 0;
   int playerOpened = 0, image = 0, playing = 0, playerMismatch = 0;
   int imageMeasured = 0, playingMeasured = 0;
@@ -68,6 +70,12 @@ class _MdreStatistics {
     if (!a.complete || a.diagnostic || a.readyEpoch == null) return;
     _ready = (run: a.run, epoch: a.readyEpoch!, generation: a.readyGeneration!);
     _player = null;
+  }
+
+  void retained(_MdreRun r) {
+    // Recovery observer validated continuity of a complete earlier chain.
+    if (!r.retainedReady) return;
+    _ready = (run: r.id, epoch: r.epoch, generation: r.generation);
   }
 
   void stopOwned(int code, Map<Metric, num> d) {
@@ -313,7 +321,27 @@ class _MdreStatistics {
           _lease = null;
         }
       } else {
-        if (epoch != l.epoch) idleMismatch++;
+        if (epoch != l.epoch) {
+          idleMismatch++;
+        } else if (code == 10 || code == 11) {
+          if (l.recoveryAt == null || l.budget == null) {
+            idleMismatch++;
+          } else {
+            final spent = elapsed - l.recoveryAt!;
+            if (code == 10 && elapsed <= limit && spent <= l.budget!) {
+              idleFailureMatched++;
+            } else if (code == 11) {
+              // Budget termination may be reported before the deadline.
+              idleBudgetMatched++;
+            }
+            if (_idleTerminal.length == 8) _idleTerminal.removeFirst();
+            _idleTerminal.addLast(
+              'lease=$id epoch=$epoch outcome=$code recoveryMs=$spent '
+              'originalRemainingMs=${limit - elapsed} '
+              'budgetRemainingMs=${l.budget! - spent}',
+            );
+          }
+        }
         _lease = null;
       }
       return;
@@ -395,6 +423,10 @@ class _MdreStatistics {
     yield 'V02 (raw) 1/2/3/4/5/6=${_stop.skip(1).join("/")} unbekannt=$stopMissing · Run/Revision zugeordnet=$stopOwnedCount · Stop-Pfadfelder komplett=$stopConfirmed';
     yield 'Handoff 1..5=${_handoff.skip(1).join("/")} unbekannt=$handoffMissing · Run+Auswahl+Epoch passend=$handoffMatched · nicht zuordenbar=$handoffMismatch';
     yield 'Idle 1..11=${_idle.skip(1).join("/")} unbekannt=$idleMissing · Start-Epoch passend=$idleStartMatched · Recovery Lease/Frist/Epoch passend=$idleRecoveryMatched · abweichend=$idleMismatch';
+    yield 'MDRE 1.6 Idle-Abschluss: Fehler innerhalb Fristen=$idleFailureMatched · Budget-Abschluss mit Lease=$idleBudgetMatched';
+    for (final terminal in _idleTerminal) {
+      yield '  $terminal';
+    }
     yield 'Native VPN (kein Warm-Direct) mit passender Ready-Epoch: Open=$playerOpened Frame=$image Playing=$playing abweichend=$playerMismatch · Frame gültig=$imageMeasured ${_summary(_imageMs.toList())} · Playing gültig=$playingMeasured ${_summary(_playingMs.toList())}';
     yield 'DNS ohne vollständige Probe/Pfadfelder ausgeschlossen=$dnsExcluded';
     for (final entry in _dns.entries) {
@@ -433,3 +465,4 @@ class _MdreDns {
   final outcomes = List<int>.filled(4, 0), valid = List<int>.filled(4, 0);
   final waits = List.generate(4, (index) => ListQueue<int>());
 }
+

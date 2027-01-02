@@ -396,7 +396,8 @@ class VpnRetryWindow {
 /// Diagnostic-only observation. No policy state and no exported handles.
 class VpnStopObservation {
   int polls = 0, direct = 0, vpn = 0, accepted = 0, resets = 0, maxSpan = 0;
-  int? firstDirect, firstAccepted, _start;
+  int unknown = 0, rejectedDirect = 0, resetMissing = 0, resetChanged = 0;
+  int? firstDirect, firstAccepted, lastAccepted, _start;
   String? _network;
 
   void resetWindow() {
@@ -409,20 +410,32 @@ class VpnStopObservation {
     if (state.isDirect) {
       direct++;
       firstDirect ??= at;
+      if (!acceptedNow) rejectedDirect++;
     } else if (state.isVpn) {
       vpn++;
+    } else {
+      unknown++;
     }
     if (!acceptedNow || (_start != null && _network != state.network)) {
-      if (_start != null) resets++;
+      if (_start != null) {
+        resets++;
+        if (!acceptedNow) {
+          resetMissing++; // acceptance lost, not necessarily physical loss
+        } else {
+          resetChanged++;
+        }
+      }
       resetWindow();
     }
     if (!acceptedNow) return;
     accepted++;
     firstAccepted ??= at;
+    lastAccepted = at;
     _start ??= at;
     _network = state.network;
     final span = at - _start!;
     if (span > maxSpan) maxSpan = span;
   }
 }
+
 

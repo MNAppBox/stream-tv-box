@@ -362,6 +362,15 @@ enum Metric {
   catalogEntries,
   catalogUnique,
   catalogUniqueUrls,
+  vpnStopReceiptAllowed,
+  vpnStopExtendedBudgetMs,
+  vpnStopExtendedStartMs,
+  vpnStopUnknownPolls,
+  vpnStopRejectedDirectPolls,
+  vpnStopResetMissing,
+  vpnStopResetChanged,
+  vpnStopLastAcceptedMs,
+  catalogStation,
 
 }
 
@@ -467,6 +476,7 @@ class DiagnosticLog {
   final _vpnCoverage = _VpnCoverage();
   final _mdre = _Mdre();
   final _catalog = _CatalogEvidence();
+  int? catalogStation(int region, String identity) => _catalog.station(region, identity);
   final _sourceRefreshCounts = <int, int>{};
   final _warmRouteCounts = <int, int>{};
   final _vpnStartupCounts = <int, int>{};
@@ -1113,6 +1123,7 @@ class TrafficDelta {
     };
   }
 }
+
 
 
 
